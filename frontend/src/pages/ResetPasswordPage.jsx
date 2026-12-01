@@ -5,9 +5,11 @@ import AuthLayout from "../components/auth/AuthLayout.jsx";
 import PasswordInput from "../components/auth/PasswordInput.jsx";
 import { getPasswordStrength } from "../utils/passwordStrength.js";
 import { resetPasswordWithToken } from "../services/authService.js";
+import { useAuth } from "../hooks/useAuth.js";
 
 const ResetPasswordPage = () => {
   const { token } = useParams();
+  const { refreshUser } = useAuth();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [errors, setErrors] = useState({});
@@ -50,6 +52,7 @@ const ResetPasswordPage = () => {
       });
       setPassword("");
       setConfirmPassword("");
+      await refreshUser();
     } catch (err) {
       setStatus({
         type: "error",

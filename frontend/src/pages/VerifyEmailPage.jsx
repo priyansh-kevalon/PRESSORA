@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, Loader2, Mail } from "lucide-react";
 import AuthLayout from "../components/auth/AuthLayout.jsx";
@@ -8,9 +8,14 @@ import {
 } from "../services/authService.js";
 import { useAuth } from "../hooks/useAuth.js";
 
+// Deduplicates single-use token verification across React StrictMode double-mounts.
+const verificationRequestCache = new Map();
+
 const VerifyEmailPage = () => {
   const { token } = useParams();
   const { isAuthenticated, refreshUser, getDashboardPathForRole, user } = useAuth();
+  const refreshUserRef = useRef(refreshUser);
+  refreshUserRef.current = refreshUser;
 
   const [verifying, setVerifying] = useState(Boolean(token));
   const [verifyResult, setVerifyResult] = useState(null);
@@ -25,39 +30,41 @@ const VerifyEmailPage = () => {
     }
 
     let active = true;
-    const runVerification = async () => {
-      setVerifying(true);
-      try {
-        const response = await verifyEmailToken(token);
-        if (active) {
-          setVerifyResult({
-            type: "success",
-            message: response?.message || "Email verified successfully.",
-          });
-          if (isAuthenticated) {
-            await refreshUser();
-          }
-        }
-      } catch (err) {
-        if (active) {
-          setVerifyResult({
-            type: "error",
-            message:
-              err.message || "Email verification token is invalid or has expired.",
-          });
-        }
-      } finally {
+    setVerifying(true);
+
+    let requestPromise = verificationRequestCache.get(token);
+    if (!requestPromise) {
+      requestPromise = verifyEmailToken(token);
+      verificationRequestCache.set(token, requestPromise);
+    }
+
+    requestPromise
+      .then(async (response) => {
+        if (!active) return;
+        setVerifyResult({
+          type: "success",
+          message: response?.message || "Email verified successfully.",
+        });
+        await refreshUserRef.current();
+      })
+      .catch((err) => {
+        if (!active) return;
+        setVerifyResult({
+          type: "error",
+          message:
+            err.message || "Email verification token is invalid or has expired.",
+        });
+      })
+      .finally(() => {
         if (active) {
           setVerifying(false);
         }
-      }
-    };
+      });
 
-    runVerification();
     return () => {
       active = false;
     };
-  }, [token, isAuthenticated, refreshUser]);
+  }, [token]);
 
   const handleResend = async (event) => {
     event.preventDefault();
