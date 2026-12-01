@@ -1,21 +1,21 @@
 import { Link } from "react-router-dom";
 
 const NotFoundPage = () => (
-  <div className="mx-auto max-w-md py-16 text-center">
-    <p className="text-xs font-semibold tracking-widest text-stone-500 uppercase">
+  <div className="mx-auto max-w-md px-4 py-20 text-center">
+    <p className="text-xs font-semibold tracking-widest text-blue-700 uppercase">
       404
     </p>
-    <h1 className="mt-2 font-serif text-3xl font-bold text-stone-900">
+    <h1 className="mt-2 font-serif text-3xl font-bold text-[#0B132B]">
       Page not found
     </h1>
-    <p className="mt-2 text-sm text-stone-600">
+    <p className="mt-2 text-sm text-slate-600">
       The requested route does not exist in this application.
     </p>
     <Link
       to="/"
-      className="mt-6 inline-block rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-stone-800"
+      className="mt-6 inline-block rounded-lg bg-[#0B132B] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#132043]"
     >
-      Return to System Status
+      Return to Home
     </Link>
   </div>
 );

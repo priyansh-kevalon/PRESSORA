@@ -28,32 +28,32 @@ const SystemStatusPage = () => {
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
       <Link
         to="/"
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-600 transition hover:text-[#111315]"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 transition hover:text-[#0B132B]"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         <span>Back to PRESSORA Home</span>
       </Link>
 
-      <section className="mt-6 border-b border-stone-200 pb-6">
-        <p className="text-xs font-semibold tracking-widest text-rose-800 uppercase">
+      <section className="mt-6 border-b border-slate-200 pb-6">
+        <p className="text-xs font-semibold tracking-widest text-blue-700 uppercase">
           Infrastructure Diagnostics
         </p>
-        <h1 className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#111315] sm:text-4xl">
+        <h1 className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#0B132B] sm:text-4xl">
           Live System Connectivity
         </h1>
-        <p className="mt-2 max-w-2xl text-sm text-stone-600">
+        <p className="mt-2 max-w-2xl text-sm text-slate-600">
           Real-time status reported by <code className="font-mono">GET /api/v1/health</code>{" "}
           for the Express backend and MongoDB instance.
         </p>
       </section>
 
-      <section className="mt-8 rounded-xl border border-stone-200 bg-white p-6 shadow-xs">
-        <div className="flex flex-col justify-between gap-4 border-b border-stone-100 pb-4 sm:flex-row sm:items-center">
+      <section className="mt-8 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-base font-semibold text-[#111315]">
+            <h2 className="text-base font-semibold text-[#0B132B]">
               API &amp; Database Health
             </h2>
-            <p className="mt-1 text-xs text-stone-500">
+            <p className="mt-1 text-xs text-slate-500">
               Live probe without mocked telemetry
             </p>
           </div>
@@ -61,7 +61,7 @@ const SystemStatusPage = () => {
             type="button"
             onClick={refresh}
             disabled={loading}
-            className="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-800 transition hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {loading ? "Checking..." : "Refresh Status"}
           </button>
@@ -82,30 +82,30 @@ const SystemStatusPage = () => {
 
         {!loading && (
           <dl className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-lg border border-stone-100 bg-stone-50 p-4">
-              <dt className="text-xs font-medium text-stone-500">Backend API</dt>
+            <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
+              <dt className="text-xs font-medium text-slate-500">Backend API</dt>
               <dd className="mt-2">
                 <StatusBadge variant={apiBadge.variant} label={apiBadge.label} />
               </dd>
             </div>
 
-            <div className="rounded-lg border border-stone-100 bg-stone-50 p-4">
-              <dt className="text-xs font-medium text-stone-500">MongoDB</dt>
+            <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
+              <dt className="text-xs font-medium text-slate-500">MongoDB</dt>
               <dd className="mt-2">
                 <StatusBadge variant={dbBadge.variant} label={dbBadge.label} />
               </dd>
             </div>
 
-            <div className="rounded-lg border border-stone-100 bg-stone-50 p-4">
-              <dt className="text-xs font-medium text-stone-500">Environment</dt>
-              <dd className="mt-2 text-sm font-semibold text-[#111315]">
+            <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
+              <dt className="text-xs font-medium text-slate-500">Environment</dt>
+              <dd className="mt-2 text-sm font-semibold text-[#0B132B]">
                 {health?.environment || "—"}
               </dd>
             </div>
 
-            <div className="rounded-lg border border-stone-100 bg-stone-50 p-4">
-              <dt className="text-xs font-medium text-stone-500">API Uptime</dt>
-              <dd className="mt-2 text-sm font-semibold text-[#111315]">
+            <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
+              <dt className="text-xs font-medium text-slate-500">API Uptime</dt>
+              <dd className="mt-2 text-sm font-semibold text-[#0B132B]">
                 {typeof health?.uptimeSeconds === "number"
                   ? `${health.uptimeSeconds}s`
                   : "—"}
@@ -115,8 +115,8 @@ const SystemStatusPage = () => {
         )}
 
         {!loading && message && (
-          <p className="mt-4 text-xs text-stone-500">
-            Server message: <span className="text-stone-700">{message}</span>
+          <p className="mt-4 text-xs text-slate-500">
+            Server message: <span className="text-slate-700">{message}</span>
           </p>
         )}
       </section>
