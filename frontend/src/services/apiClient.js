@@ -13,37 +13,102 @@ export class ApiClientError extends Error {
   }
 }
 
+let cachedCsrfToken = "";
+
+export const setCachedCsrfToken = (token) => {
+  cachedCsrfToken = token || "";
+};
+
+const readCookie = (name) => {
+  if (typeof document === "undefined") return "";
+  const prefix = `${name}=`;
+  const parts = document.cookie.split(";");
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return "";
+};
+
+const ensureCsrfToken = async () => {
+  const fromCookie = readCookie("pressora_csrf");
+  if (fromCookie) {
+    cachedCsrfToken = fromCookie;
+    return fromCookie;
+  }
+  if (cachedCsrfToken) {
+    return cachedCsrfToken;
+  }
+
+  const response = await axios.get("/api/auth/csrf-token", {
+    withCredentials: true,
+  });
+  const token = response?.data?.data?.csrfToken || "";
+  cachedCsrfToken = token;
+  return token;
+};
+
+const attachResponseInterceptor = (instance) => {
+  instance.interceptors.response.use(
+    (response) => response.data,
+    (error) => {
+      if (error.response) {
+        const { status, data } = error.response;
+        const message =
+          data?.message || `Request failed with status code ${status}`;
+        return Promise.reject(
+          new ApiClientError(message, status, data?.errors || [])
+        );
+      }
+
+      if (error.request) {
+        return Promise.reject(
+          new ApiClientError(
+            "Unable to reach the PRESSORA backend service.",
+            null
+          )
+        );
+      }
+
+      return Promise.reject(new ApiClientError(error.message));
+    }
+  );
+};
+
 const apiClient = axios.create({
   baseURL: env.apiBaseUrl,
   timeout: 10000,
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
 });
 
-apiClient.interceptors.response.use(
-  (response) => response.data,
-  (error) => {
-    if (error.response) {
-      const { status, data } = error.response;
-      const message =
-        data?.message || `Request failed with status code ${status}`;
-      return Promise.reject(
-        new ApiClientError(message, status, data?.errors || [])
-      );
-    }
+export const authApiClient = axios.create({
+  baseURL: "/api",
+  timeout: 10000,
+  withCredentials: true,
+  headers: {
+    "Content-Type": "application/json",
+  },
+});
 
-    if (error.request) {
-      return Promise.reject(
-        new ApiClientError(
-          "Unable to reach the PRESSORA backend service.",
-          null
-        )
-      );
-    }
+const MUTATING_METHODS = new Set(["post", "put", "patch", "delete"]);
 
-    return Promise.reject(new ApiClientError(error.message));
+authApiClient.interceptors.request.use(async (config) => {
+  const method = (config.method || "get").toLowerCase();
+  if (MUTATING_METHODS.has(method)) {
+    const csrfToken = await ensureCsrfToken();
+    if (csrfToken) {
+      config.headers["X-CSRF-Token"] = csrfToken;
+    }
   }
-);
+  return config;
+});
+
+attachResponseInterceptor(apiClient);
+attachResponseInterceptor(authApiClient);
 
 export default apiClient;

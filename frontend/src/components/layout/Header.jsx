@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, Menu, X } from "lucide-react";
+import { ArrowRight, LayoutDashboard, LogOut, Menu, X } from "lucide-react";
 import BrandLogo from "../common/BrandLogo.jsx";
 import { NAV_ITEMS } from "../../data/navigationData.js";
+import { useAuth } from "../../hooks/useAuth.js";
 
 const Header = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, isAuthenticated, logout, getDashboardPathForRole } = useAuth();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -20,6 +23,14 @@ const Header = () => {
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  const handleLogout = async () => {
+    setMobileOpen(false);
+    await logout();
+    navigate("/login", { replace: true });
+  };
+
+  const dashboardPath = getDashboardPathForRole(user?.role);
 
   return (
     <header
@@ -58,25 +69,47 @@ const Header = () => {
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">
-          <NavLink
-            to="/login"
-            className={({ isActive }) =>
-              `rounded-lg px-4 py-2 text-sm font-medium transition ${
-                isActive
-                  ? "bg-slate-100 text-blue-700"
-                  : "text-slate-700 hover:bg-slate-100 hover:text-[#0B132B]"
-              }`
-            }
-          >
-            Login
-          </NavLink>
-          <Link
-            to="/register"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-[#132043]"
-          >
-            <span>Get Started</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
+          {isAuthenticated ? (
+            <>
+              <Link
+                to={dashboardPath}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 transition hover:bg-blue-100"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{user?.role} Dashboard</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-[#132043]"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Logout</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <NavLink
+                to="/login"
+                className={({ isActive }) =>
+                  `rounded-lg px-4 py-2 text-sm font-medium transition ${
+                    isActive
+                      ? "bg-slate-100 text-blue-700"
+                      : "text-slate-700 hover:bg-slate-100 hover:text-[#0B132B]"
+                  }`
+                }
+              >
+                Login
+              </NavLink>
+              <Link
+                to="/register"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-[#132043]"
+              >
+                <span>Get Started</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -119,19 +152,39 @@ const Header = () => {
                 </NavLink>
               ))}
               <div className="mt-4 flex flex-col gap-2.5 border-t border-slate-200 pt-4">
-                <Link
-                  to="/login"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center text-sm font-medium text-[#0B132B] transition hover:bg-slate-50"
-                >
-                  Login
-                </Link>
-                <Link
-                  to="/register"
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#132043]"
-                >
-                  <span>Get Started</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </Link>
+                {isAuthenticated ? (
+                  <>
+                    <Link
+                      to={dashboardPath}
+                      className="w-full rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-center text-sm font-semibold text-blue-800"
+                    >
+                      {user?.role} Dashboard
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full rounded-lg bg-[#0B132B] px-4 py-2.5 text-center text-sm font-medium text-white"
+                    >
+                      Logout
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      to="/login"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center text-sm font-medium text-[#0B132B] transition hover:bg-slate-50"
+                    >
+                      Login
+                    </Link>
+                    <Link
+                      to="/register"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#132043]"
+                    >
+                      <span>Get Started</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                  </>
+                )}
               </div>
             </nav>
           </motion.div>
