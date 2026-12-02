@@ -79,6 +79,68 @@ const articleSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    sourceInfo: {
+      url: { type: String, default: "", trim: true, maxlength: 500 },
+      attribution: { type: String, default: "", trim: true, maxlength: 240 },
+    },
+    aiMetadata: {
+      isAiGenerated: { type: Boolean, default: false },
+      requiresHumanVerification: { type: Boolean, default: false },
+      humanVerifiedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+      },
+      humanVerifiedAt: { type: Date, default: null },
+      provider: { type: String, default: "", trim: true },
+      model: { type: String, default: "", trim: true },
+      historyId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "AiGenerationHistory",
+        default: null,
+      },
+      writingTone: { type: String, default: "", trim: true },
+      missingInformation: { type: [String], default: [] },
+      unverifiedClaims: { type: [String], default: [] },
+    },
+    seoMetadata: {
+      seoTitle: { type: String, default: "", trim: true, maxlength: 120 },
+      metaDescription: { type: String, default: "", trim: true, maxlength: 320 },
+      focusKeyword: { type: String, default: "", trim: true, maxlength: 100 },
+      secondaryKeywords: { type: [String], default: [] },
+      suggestedSlug: { type: String, default: "", trim: true, maxlength: 160 },
+    },
+    featuredImage: {
+      url: { type: String, default: "", trim: true, maxlength: 500 },
+      caption: { type: String, default: "", trim: true, maxlength: 300 },
+      altText: { type: String, default: "", trim: true, maxlength: 240 },
+    },
+    translations: {
+      type: [
+        {
+          language: { type: String, required: true, trim: true, maxlength: 60 },
+          title: { type: String, required: true, trim: true, maxlength: 240 },
+          summary: { type: String, default: "", trim: true, maxlength: 800 },
+          content: { type: String, default: "" },
+          seoTitle: { type: String, default: "", trim: true, maxlength: 120 },
+          seoDescription: { type: String, default: "", trim: true, maxlength: 320 },
+          status: {
+            type: String,
+            enum: ["draft", "reviewed", "approved"],
+            default: "draft",
+          },
+          provider: { type: String, default: "", trim: true },
+          model: { type: String, default: "", trim: true },
+          translatedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+          },
+          updatedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,

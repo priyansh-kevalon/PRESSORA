@@ -46,6 +46,24 @@ const env = {
     password: process.env.SMTP_PASSWORD || "",
     from: process.env.EMAIL_FROM || "",
   },
+  ai: {
+    provider: (process.env.AI_PROVIDER || "").trim().toLowerCase(),
+    apiKey: (process.env.AI_API_KEY || "").trim(),
+    model: (process.env.AI_MODEL || "").trim(),
+    baseUrl: (process.env.AI_API_BASE_URL || "").trim().replace(/\/+$/, ""),
+    timeoutMs: Math.max(
+      Number.parseInt(process.env.AI_TIMEOUT_MS || "30000", 10) || 30000,
+      1000
+    ),
+    maxRetries: Math.min(
+      Math.max(Number.parseInt(process.env.AI_MAX_RETRIES || "2", 10) || 2, 0),
+      4
+    ),
+    rateLimitMax: Math.max(
+      Number.parseInt(process.env.AI_RATE_LIMIT_MAX || "30", 10) || 30,
+      1
+    ),
+  },
 };
 
 export default env;

@@ -13,6 +13,7 @@ import dashboardRoutes from "./routes/dashboardRoutes.js";
 import newspaperRoutes from "./routes/newspaperRoutes.js";
 import editionRoutes from "./routes/editionRoutes.js";
 import mediaRoutes from "./routes/mediaRoutes.js";
+import aiRoutes from "./routes/aiRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -69,6 +70,7 @@ const createApp = () => {
   app.use("/api/newspapers", newspaperRoutes);
   app.use("/api/editions", editionRoutes);
   app.use("/api/media", mediaRoutes);
+  app.use("/api/ai", aiRoutes);
   app.use(env.apiPrefix, apiRoutes);
 
   app.use(notFound);

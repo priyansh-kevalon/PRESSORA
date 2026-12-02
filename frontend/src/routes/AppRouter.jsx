@@ -31,6 +31,7 @@ import NewspaperDetailsPage from "../pages/NewspaperDetailsPage.jsx";
 import EditionsPage from "../pages/EditionsPage.jsx";
 import CreateEditionPage from "../pages/CreateEditionPage.jsx";
 import EditionDetailPage from "../pages/EditionDetailPage.jsx";
+import AiNewsroomPage from "../pages/AiNewsroomPage.jsx";
 import DashboardModulePage from "../pages/DashboardModulePage.jsx";
 import SystemStatusPage from "../pages/SystemStatusPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
@@ -112,15 +113,10 @@ const AppRouter = () => (
         element={<OrganizationSettingsPage />}
       />
 
+      <Route path="ai-newsroom" element={<AiNewsroomPage />} />
       <Route
         path="ai-generator"
-        element={
-          <DashboardModulePage
-            category="Automation"
-            title="AI News Generator"
-            description="Source-grounded article drafting and multi-headline generation scoped to your organization's house stylebook."
-          />
-        }
+        element={<Navigate to="/dashboard/ai-newsroom" replace />}
       />
       <Route
         path="sources"

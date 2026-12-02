@@ -256,6 +256,11 @@ export const fetchRecentArticles = async ({
             fullName: doc.reviewedBy.fullName,
           }
         : null,
+      aiMetadata: doc.aiMetadata || null,
+      seoMetadata: doc.seoMetadata || null,
+      translationsCount: Array.isArray(doc.translations)
+        ? doc.translations.length
+        : 0,
       publishedAt: doc.publishedAt,
       createdAt: doc.createdAt,
       updatedAt: doc.updatedAt,
@@ -544,6 +549,17 @@ export const transitionArticleStatus = async ({
     ].includes(nextStatus)
   ) {
     article.reviewedBy = user._id;
+  }
+
+  if (
+    [ARTICLE_STATUSES.APPROVED, ARTICLE_STATUSES.PUBLISHED].includes(
+      nextStatus
+    ) &&
+    article.aiMetadata?.isAiGenerated &&
+    !article.aiMetadata.humanVerifiedAt
+  ) {
+    article.aiMetadata.humanVerifiedBy = user._id;
+    article.aiMetadata.humanVerifiedAt = new Date();
   }
 
   if (nextStatus === ARTICLE_STATUSES.PUBLISHED && !article.publishedAt) {

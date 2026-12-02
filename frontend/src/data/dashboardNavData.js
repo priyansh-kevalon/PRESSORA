@@ -11,7 +11,7 @@ export const DASHBOARD_NAV_GROUPS = [
   {
     group: "Automation & Print",
     items: [
-      { id: "ai-generator", label: "AI News Generator", to: "/dashboard/ai-generator", icon: "Sparkles" },
+      { id: "ai-newsroom", label: "AI Newsroom", to: "/dashboard/ai-newsroom", icon: "Sparkles" },
       { id: "sources", label: "News Sources", to: "/dashboard/sources", icon: "Rss" },
       { id: "newspapers", label: "Newspapers", to: "/dashboard/newspapers", icon: "Newspaper" },
       { id: "editions", label: "Editions", to: "/dashboard/editions", icon: "Layers" },

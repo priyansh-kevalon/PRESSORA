@@ -1,4 +1,5 @@
 import rateLimit from "express-rate-limit";
+import env from "../config/env.js";
 
 const createLimiterHandler = (message) => (_req, res) => {
   res.status(429).json({
@@ -32,5 +33,19 @@ export const authActionRateLimiter = rateLimit({
   legacyHeaders: false,
   handler: createLimiterHandler(
     "Too many authentication requests from this IP. Please try again later."
+  ),
+});
+
+/**
+ * Per-user rate limiter for AI generation endpoints.
+ */
+export const aiRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => env.ai.rateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || "anonymous-ai",
+  handler: createLimiterHandler(
+    "AI newsroom rate limit reached. Please wait a few minutes before running another AI request."
   ),
 });

@@ -40,11 +40,11 @@ const QuickActionsBar = ({
         </button>
 
         <Link
-          to="/dashboard/ai-generator"
+          to="/dashboard/ai-newsroom"
           className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold text-[#0B132B] transition hover:border-blue-300 hover:bg-blue-50/40"
         >
           <Sparkles className="h-4 w-4 shrink-0 text-blue-700" />
-          <span>Generate AI News</span>
+          <span>AI Newsroom</span>
         </Link>
 
         <Link

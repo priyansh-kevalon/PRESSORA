@@ -21,7 +21,7 @@ router.post(
   protect,
   verifyCsrf,
   requireOrganization(),
-  authorizeOrganizationPermissions(PERMISSIONS.NEWSPAPERS_MANAGE),
+  authorizeOrganizationPermissions(PERMISSIONS.ARTICLES_CREATE),
   uploadSingleImageMiddleware,
   uploadImage
 );
