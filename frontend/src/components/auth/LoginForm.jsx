@@ -5,7 +5,7 @@ import PasswordInput from "./PasswordInput.jsx";
 import { useAuth } from "../../hooks/useAuth.js";
 
 const LoginForm = () => {
-  const { login, getDashboardPathForRole } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -45,7 +45,6 @@ const LoginForm = () => {
         rememberMe,
       });
 
-      const loggedInUser = response?.data?.user;
       setStatus({
         type: "success",
         message: response?.message || "Signed in successfully.",
@@ -53,9 +52,7 @@ const LoginForm = () => {
 
       const fromPath = location.state?.from?.pathname;
       const destination =
-        fromPath && fromPath !== "/login"
-          ? fromPath
-          : getDashboardPathForRole(loggedInUser?.role);
+        fromPath && fromPath !== "/login" ? fromPath : "/dashboard";
 
       navigate(destination, { replace: true });
     } catch (err) {

@@ -93,7 +93,7 @@ const AppRouter = () => (
       <Route
         path="users"
         element={
-          <RoleProtectedRoute allowedRoles={["Admin"]}>
+          <RoleProtectedRoute allowedRoles={["Admin"]} scope="global">
             <UserManagementPage />
           </RoleProtectedRoute>
         }

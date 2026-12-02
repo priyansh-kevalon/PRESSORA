@@ -11,16 +11,18 @@ import {
 } from "../services/apiClient.js";
 
 export const OrganizationProvider = ({ children }) => {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const [organizations, setOrganizations] = useState([]);
   const [activeOrgId, setActiveOrgId] = useState(getActiveOrganizationId);
   const [loading, setLoading] = useState(false);
+  const [initializedForUserId, setInitializedForUserId] = useState(null);
 
   const refreshOrganizations = useCallback(async () => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !user?.id) {
       setOrganizations([]);
       setActiveOrganizationId("");
       setActiveOrgId("");
+      setInitializedForUserId(null);
       return [];
     }
 
@@ -41,12 +43,15 @@ export const OrganizationProvider = ({ children }) => {
       return [];
     } finally {
       setLoading(false);
+      setInitializedForUserId(user.id);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
-    refreshOrganizations();
-  }, [refreshOrganizations]);
+    if (!authLoading) {
+      refreshOrganizations();
+    }
+  }, [authLoading, refreshOrganizations]);
 
   const switchOrganization = useCallback((orgId) => {
     setActiveOrganizationId(orgId);
@@ -77,13 +82,16 @@ export const OrganizationProvider = ({ children }) => {
   );
 
   const activeRole = activeOrganization?.membershipRole || user?.role || "Journalist";
+  const isReady =
+    !authLoading &&
+    (!isAuthenticated || (initializedForUserId === user?.id && !loading));
 
   const value = useMemo(
     () => ({
       organizations,
       activeOrganization,
       activeRole,
-      loading,
+      loading: !isReady,
       switchOrganization,
       createOrganization,
       refreshOrganizations,
@@ -92,7 +100,7 @@ export const OrganizationProvider = ({ children }) => {
       organizations,
       activeOrganization,
       activeRole,
-      loading,
+      isReady,
       switchOrganization,
       createOrganization,
       refreshOrganizations,

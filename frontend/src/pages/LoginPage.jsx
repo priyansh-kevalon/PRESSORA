@@ -5,7 +5,7 @@ import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 
 const LoginPage = () => {
-  const { isAuthenticated, loading, user, getDashboardPathForRole } = useAuth();
+  const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
     return (
@@ -16,7 +16,7 @@ const LoginPage = () => {
   }
 
   if (isAuthenticated) {
-    return <Navigate to={getDashboardPathForRole(user?.role)} replace />;
+    return <Navigate to="/dashboard" replace />;
   }
 
   return (
