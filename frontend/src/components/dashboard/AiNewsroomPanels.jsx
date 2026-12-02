@@ -17,6 +17,7 @@ import {
   categorizeAiNews,
   correctAiGrammar,
   fetchAiHistory,
+  fetchAiHistoryById,
   fetchAiUsageAnalytics,
   generateAiHeadlines,
   generateAiNews,
@@ -24,6 +25,7 @@ import {
   rewriteAiArticle,
   summarizeAiNews,
   translateAiArticle,
+  updateAiArticle,
 } from "../../services/aiService.js";
 import { hasRolePermission, PERMISSIONS } from "../../utils/permissions.js";
 
@@ -307,7 +309,48 @@ export const AiNewsGeneratorPanel = ({
               {result.data.headline}
             </h3>
             <p className="mt-1 text-slate-600">{result.data.summary}</p>
+            <p className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 leading-relaxed whitespace-pre-line text-slate-700">
+              {result.data.content}
+            </p>
           </div>
+
+          {result.data.alternativeHeadlines?.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-white p-3">
+              <p className="font-semibold text-[#0B132B]">
+                Alternative Headlines (click to adopt):
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {result.data.alternativeHeadlines.map((alt) => (
+                  <button
+                    key={alt}
+                    type="button"
+                    onClick={() =>
+                      setResult((prev) => ({
+                        ...prev,
+                        data: { ...prev.data, headline: alt },
+                      }))
+                    }
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-left text-[11px] text-slate-700 hover:border-blue-300 hover:text-blue-700"
+                  >
+                    {alt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {result.data.suppliedFacts?.length > 0 && (
+            <div className="rounded-lg border border-emerald-200 bg-white p-3">
+              <p className="font-semibold text-emerald-900">
+                Supplied Source Facts Used:
+              </p>
+              <ul className="mt-1 list-disc pl-4 text-emerald-800">
+                {result.data.suppliedFacts.map((fact) => (
+                  <li key={fact}>{fact}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {result.data.missingInformation?.length > 0 && (
             <div className="rounded-lg border border-amber-200 bg-white p-3">
@@ -1259,10 +1302,36 @@ export const TranslationStudioPanel = ({
             </span>
             <button
               type="button"
-              onClick={() => onAttachTranslation(translated)}
+              onClick={async () => {
+                onAttachTranslation(translated);
+                if (draft.savedArticleId) {
+                  try {
+                    await updateAiArticle(draft.savedArticleId, {
+                      translation: {
+                        language: translated.targetLanguage,
+                        title: translated.headline,
+                        summary: translated.summary,
+                        content: translated.content,
+                        seoTitle: translated.seoTitle,
+                        seoDescription: translated.seoDescription,
+                        status: translated.status || "draft",
+                        provider: translated.provider || "",
+                        model: translated.model || "",
+                      },
+                    });
+                    onHistoryRecorded?.();
+                  } catch (err) {
+                    setError(
+                      err.message || "Unable to persist translation to MongoDB."
+                    );
+                  }
+                }
+              }}
               className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white"
             >
-              Save Translation to Article
+              {draft.savedArticleId
+                ? "Save Translation to DB"
+                : "Save Translation to Article"}
             </button>
           </div>
           <input
@@ -1324,8 +1393,22 @@ export const AiHistoryPanel = ({ role, refreshTick }) => {
   const [scope, setScope] = useState("mine");
   const [history, setHistory] = useState([]);
   const [usageStats, setUsageStats] = useState(null);
+  const [selectedDetail, setSelectedDetail] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const handleInspect = async (historyId) => {
+    setLoadingDetail(true);
+    try {
+      const res = await fetchAiHistoryById(historyId);
+      setSelectedDetail(res?.data?.item || null);
+    } catch (err) {
+      setError(err.message || "Unable to inspect history record.");
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -1409,6 +1492,45 @@ export const AiHistoryPanel = ({ role, refreshTick }) => {
         </div>
       )}
 
+      {loadingDetail && (
+        <div className="flex items-center gap-2 text-slate-500">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>Loading history record detail...</span>
+        </div>
+      )}
+
+      {selectedDetail && (
+        <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-mono font-bold text-[#0B132B]">
+              {selectedDetail.operationType} · {selectedDetail.durationMs}ms
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedDetail(null)}
+              className="text-[11px] font-semibold text-slate-600 hover:underline"
+            >
+              Close
+            </button>
+          </div>
+          {selectedDetail.inputReference?.snippet && (
+            <p className="text-slate-600">
+              <strong>Input:</strong> {selectedDetail.inputReference.snippet}
+            </p>
+          )}
+          {selectedDetail.outputReference?.summary && (
+            <p className="text-slate-700">
+              <strong>Output:</strong> {selectedDetail.outputReference.summary}
+            </p>
+          )}
+          {selectedDetail.status === "failed" && selectedDetail.errorMessage && (
+            <p className="text-rose-700">
+              <strong>Error:</strong> {selectedDetail.errorMessage}
+            </p>
+          )}
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center gap-2 py-6 text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -1442,11 +1564,20 @@ export const AiHistoryPanel = ({ role, refreshTick }) => {
                   item.inputReference?.topic ||
                   "AI Desk Assist"}
               </p>
-              <p className="text-[11px] text-slate-500">
-                {item.language}
-                {item.targetLanguage ? ` → ${item.targetLanguage}` : ""} ·{" "}
-                {item.provider || "N/A"} ({item.status})
-              </p>
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <p className="text-[11px] text-slate-500">
+                  {item.language}
+                  {item.targetLanguage ? ` → ${item.targetLanguage}` : ""} ·{" "}
+                  {item.provider || "N/A"} ({item.status})
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleInspect(item.id)}
+                  className="text-[11px] font-semibold text-blue-700 hover:underline"
+                >
+                  Inspect
+                </button>
+              </div>
             </li>
           ))}
         </ul>

@@ -367,6 +367,38 @@ export const saveAiArticleToOrganization = async ({
   return formatSavedAiArticle(article);
 };
 
+export const getAiArticleById = async ({
+  organizationId,
+  articleId,
+  membershipRole,
+  user,
+}) => {
+  const article = await Article.findById(articleId);
+
+  if (!article) {
+    throw new ApiError(404, "Article not found.");
+  }
+
+  if (article.organization.toString() !== organizationId.toString()) {
+    throw new ApiError(
+      403,
+      "Access denied. This article belongs to a different organization."
+    );
+  }
+
+  const isPrivileged = [USER_ROLES.ADMIN, USER_ROLES.EDITOR].includes(
+    membershipRole
+  );
+  if (!isPrivileged && !article.author.equals(user._id)) {
+    throw new ApiError(
+      403,
+      "Access denied. Journalists can only load their own articles into AI Newsroom."
+    );
+  }
+
+  return formatSavedAiArticle(article);
+};
+
 export const updateAiArticleInOrganization = async ({
   organizationId,
   membershipRole,

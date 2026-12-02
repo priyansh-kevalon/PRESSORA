@@ -538,9 +538,21 @@ const AiArticleEditorPanel = ({
                     {(imgSuggestions.searchKeywords || []).join(", ")}
                   </span>
                 </p>
+                {imgSuggestions.suggestedDescriptions?.length > 0 && (
+                  <p className="text-slate-700">
+                    <strong>Visual Brief:</strong>{" "}
+                    {imgSuggestions.suggestedDescriptions[0]}
+                  </p>
+                )}
                 <p className="text-slate-700">
-                  Alt Text Idea: {imgSuggestions.suggestedAltText}
+                  <strong>Alt Text Idea:</strong>{" "}
+                  {imgSuggestions.suggestedAltText}
                 </p>
+                {imgSuggestions.licensingReminder && (
+                  <p className="text-amber-800">
+                    {imgSuggestions.licensingReminder}
+                  </p>
+                )}
                 {imgSuggestions.suggestedCaptions?.[0] && (
                   <button
                     type="button"

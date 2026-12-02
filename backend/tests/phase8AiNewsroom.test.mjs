@@ -652,6 +652,24 @@ test("Phase 8 AI Newsroom, Mocked Provider Services, Security & Workflow Integra
     assert.equal(dbArt.status, ARTICLE_STATUSES.APPROVED);
     assert.ok(dbArt.aiMetadata.humanVerifiedAt);
     assert.equal(dbArt.aiMetadata.humanVerifiedBy.toString(), org1Editor.user.id);
+
+    // Article hydration endpoint enforces tenant isolation
+    const loadSameOrg = await org1Editor.client.request(
+      "GET",
+      `/api/ai/articles/${savedAiArticleId}`,
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(loadSameOrg.status, 200);
+    assert.equal(loadSameOrg.body.data.article.translations.length, 1);
+
+    const loadCrossOrg = await org2Admin.client.request(
+      "GET",
+      `/api/ai/articles/${savedAiArticleId}`,
+      null,
+      { headers: { "x-organization-id": org2.id } }
+    );
+    assert.equal(loadCrossOrg.status, 403);
   });
 
   await t.test("AI history isolation, Admin usage analytics & AI rate limiting work properly", async () => {

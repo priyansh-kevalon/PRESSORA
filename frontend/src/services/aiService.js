@@ -41,6 +41,9 @@ export const fetchAiHistoryById = async (id) =>
 export const fetchAiUsageAnalytics = async () =>
   authApiClient.get("/ai/usage");
 
+export const fetchAiArticleById = async (articleId) =>
+  authApiClient.get(`/ai/articles/${articleId}`);
+
 export const saveAiArticle = async (payload) =>
   authApiClient.post("/ai/articles/save", payload);
 

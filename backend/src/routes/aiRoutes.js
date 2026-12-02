@@ -5,6 +5,7 @@ import {
   correctGrammar,
   generateHeadlines,
   generateNews,
+  getAiArticle,
   getAiHistory,
   getAiHistoryItem,
   getAiStatus,
@@ -26,6 +27,7 @@ import {
   requireOrganization,
 } from "../middlewares/organizationMiddleware.js";
 import {
+  validateArticleIdParam,
   validateCategorize,
   validateDuplicateCheck,
   validateGenerateHeadlines,
@@ -152,6 +154,12 @@ router.get(
 );
 
 // Article Workflow Persistence
+router.get(
+  "/articles/:articleId",
+  authorizeOrganizationPermissions(PERMISSIONS.AI_NEWSROOM_USE),
+  validateArticleIdParam,
+  getAiArticle
+);
 router.post(
   "/articles/save",
   verifyCsrf,

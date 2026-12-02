@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -28,7 +29,7 @@ import {
   TranslationStudioPanel,
 } from "../components/dashboard/AiNewsroomPanels.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
-import { fetchAiStatus } from "../services/aiService.js";
+import { fetchAiArticleById, fetchAiStatus } from "../services/aiService.js";
 import {
   fetchNewspaperCategories,
   fetchNewspapers,
@@ -89,6 +90,8 @@ const INITIAL_DRAFT = {
 };
 
 const AiNewsroomPage = () => {
+  const [searchParams] = useSearchParams();
+  const articleIdParam = searchParams.get("articleId") || "";
   const { activeOrganization, activeRole } = useOrganization();
   const orgId = activeOrganization?.id || "";
 
@@ -107,21 +110,43 @@ const AiNewsroomPage = () => {
     }
     setLoading(true);
     try {
-      const [statusRes, npRes] = await Promise.all([
-        fetchAiStatus(),
-        fetchNewspapers({ limit: 50 }),
-      ]);
+      const requests = [fetchAiStatus(), fetchNewspapers({ limit: 50 })];
+      if (articleIdParam) {
+        requests.push(fetchAiArticleById(articleIdParam).catch(() => null));
+      }
+      const [statusRes, npRes, artRes] = await Promise.all(requests);
       setAiStatus(statusRes?.data || null);
       const npList = (npRes?.data?.newspapers || []).filter(
         (n) => n.status !== "Archived"
       );
       setNewspapers(npList);
+
+      const loadedArticle = artRes?.data?.article;
+      if (loadedArticle) {
+        setDraft({
+          savedArticleId: loadedArticle.id,
+          savedStatus: loadedArticle.status,
+          title: loadedArticle.title || "",
+          summary: loadedArticle.summary || "",
+          content: loadedArticle.content || "",
+          section: loadedArticle.section || "General",
+          language: loadedArticle.language || "English",
+          newspaperId: loadedArticle.newspaper || "",
+          categoryId: loadedArticle.category || "",
+          sourceInfo: loadedArticle.sourceInfo || { url: "", attribution: "" },
+          seoMetadata: loadedArticle.seoMetadata || INITIAL_DRAFT.seoMetadata,
+          featuredImage:
+            loadedArticle.featuredImage || INITIAL_DRAFT.featuredImage,
+          aiMetadata: loadedArticle.aiMetadata || INITIAL_DRAFT.aiMetadata,
+          translations: loadedArticle.translations || [],
+        });
+      }
     } catch {
       setAiStatus({ configured: false });
     } finally {
       setLoading(false);
     }
-  }, [orgId]);
+  }, [orgId, articleIdParam]);
 
   useEffect(() => {
     loadContext();

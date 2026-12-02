@@ -16,6 +16,7 @@ import {
 import { checkOrganizationDuplicates } from "../services/ai/aiDuplicateService.js";
 import { suggestArticleImages } from "../services/ai/aiImageService.js";
 import {
+  getAiArticleById,
   getAiHistoryById,
   getOrganizationAiUsageSummary,
   listAiHistory,
@@ -629,6 +630,19 @@ export const saveAiArticle = asyncHandler(async (req, res) => {
         "AI-assisted article saved cleanly to organization workflow."
       )
     );
+});
+
+export const getAiArticle = asyncHandler(async (req, res) => {
+  const article = await getAiArticleById({
+    organizationId: req.organization._id,
+    articleId: req.params.articleId,
+    membershipRole: req.membership.role,
+    user: req.user,
+  });
+
+  res
+    .status(200)
+    .json(new ApiResponse(200, { article }, "Article loaded for AI Newsroom."));
 });
 
 export const updateAiArticle = asyncHandler(async (req, res) => {

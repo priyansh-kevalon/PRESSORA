@@ -208,6 +208,11 @@ export const validateSaveAiArticle = [
   handleValidationErrors,
 ];
 
+export const validateArticleIdParam = [
+  param("articleId").isMongoId().withMessage("Invalid article ID"),
+  handleValidationErrors,
+];
+
 export const validateUpdateAiArticle = [
   param("articleId").isMongoId().withMessage("Invalid article ID"),
   body("title").optional().trim().isLength({ min: 3, max: 200 }),

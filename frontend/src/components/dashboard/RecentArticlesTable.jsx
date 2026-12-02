@@ -1,4 +1,5 @@
-import { FileText } from "lucide-react";
+import { Link } from "react-router-dom";
+import { FileText, Sparkles } from "lucide-react";
 import ArticleStatusBadge from "./ArticleStatusBadge.jsx";
 
 const RecentArticlesTable = ({
@@ -60,10 +61,44 @@ const RecentArticlesTable = ({
               {articles.map((article) => (
                 <tr key={article.id} className="hover:bg-slate-50/70">
                   <td className="py-3.5 pr-4">
-                    <p className="font-medium text-[#0B132B]">{article.title}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {article.section}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium text-[#0B132B]">{article.title}</p>
+                      {article.aiMetadata?.isAiGenerated && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            article.aiMetadata?.humanVerifiedAt
+                              ? "bg-emerald-50 text-emerald-800"
+                              : "bg-amber-50 text-amber-900"
+                          }`}
+                        >
+                          <Sparkles className="h-2.5 w-2.5" />
+                          {article.aiMetadata?.humanVerifiedAt
+                            ? "AI Verified"
+                            : "AI · Review Needed"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span>{article.section}</span>
+                      {article.language && article.language !== "English" && (
+                        <span>· {article.language}</span>
+                      )}
+                      {article.translationsCount > 0 && (
+                        <span>
+                          · {article.translationsCount} translation(s)
+                        </span>
+                      )}
+                      {["Draft", "Submitted", "Rejected"].includes(
+                        article.status
+                      ) && (
+                        <Link
+                          to={`/dashboard/ai-newsroom?articleId=${article.id}`}
+                          className="font-semibold text-blue-700 hover:underline"
+                        >
+                          Edit in AI Newsroom
+                        </Link>
+                      )}
+                    </div>
                   </td>
                   <td className="py-3.5 pr-4">
                     <ArticleStatusBadge status={article.status} />
