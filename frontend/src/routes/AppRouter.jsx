@@ -24,6 +24,8 @@ import DashboardAnalyticsPage from "../pages/DashboardAnalyticsPage.jsx";
 import DashboardNewsroomPage from "../pages/DashboardNewsroomPage.jsx";
 import OrganizationSettingsPage from "../pages/OrganizationSettingsPage.jsx";
 import UserManagementPage from "../pages/UserManagementPage.jsx";
+import UserProfilePage from "../pages/UserProfilePage.jsx";
+import AcceptInvitationPage from "../pages/AcceptInvitationPage.jsx";
 import DashboardModulePage from "../pages/DashboardModulePage.jsx";
 import SystemStatusPage from "../pages/SystemStatusPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
@@ -46,6 +48,7 @@ const AppRouter = () => (
       <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
       <Route path="/verify-email/:token" element={<VerifyEmailPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/invitations/accept/:token" element={<AcceptInvitationPage />} />
 
       <Route path="/system-status" element={<SystemStatusPage />} />
       <Route path="*" element={<NotFoundPage />} />
@@ -93,11 +96,12 @@ const AppRouter = () => (
       <Route
         path="users"
         element={
-          <RoleProtectedRoute allowedRoles={["Admin"]} scope="global">
+          <RoleProtectedRoute allowedRoles={["Admin"]}>
             <UserManagementPage />
           </RoleProtectedRoute>
         }
       />
+      <Route path="profile" element={<UserProfilePage />} />
       <Route
         path="settings/organization"
         element={<OrganizationSettingsPage />}

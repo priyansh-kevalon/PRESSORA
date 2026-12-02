@@ -106,3 +106,34 @@ export const sendPasswordResetEmail = async ({ to, fullName, rawToken }) => {
     `,
   });
 };
+
+export const sendOrganizationInvitationEmail = async ({
+  to,
+  fullName,
+  organizationName,
+  inviterName,
+  role,
+  rawToken,
+}) => {
+  const acceptUrl = `${env.frontendUrl.replace(/\/$/, "")}/invitations/accept/${rawToken}`;
+  const greetingName = fullName || to;
+
+  return sendEmail({
+    to,
+    subject: `You're invited to join ${organizationName} on PRESSORA`,
+    text: `Hello ${greetingName},\n\n${inviterName} has invited you to join "${organizationName}" on PRESSORA as ${role}.\n\nAccept your invitation using the link below (expires in 7 days):\n${acceptUrl}\n\nIf you were not expecting this invitation, you can ignore this email.`,
+    html: `
+      <div style="font-family: Inter, Arial, sans-serif; color: #0F172A; max-width: 560px; margin: 0 auto;">
+        <h2 style="font-family: Georgia, serif; color: #0B132B;">Join ${organizationName} on PRESSORA</h2>
+        <p>Hello ${greetingName},</p>
+        <p><strong>${inviterName}</strong> has invited you to join the <strong>${organizationName}</strong> newsroom workspace with the <strong>${role}</strong> role.</p>
+        <p style="margin: 24px 0;">
+          <a href="${acceptUrl}" style="background-color: #0B132B; color: #ffffff; padding: 12px 20px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: 600;">
+            Accept Invitation
+          </a>
+        </p>
+        <p style="font-size: 12px; color: #475569;">This invitation expires in 7 days. If the button does not work, open:<br />${acceptUrl}</p>
+      </div>
+    `,
+  });
+};

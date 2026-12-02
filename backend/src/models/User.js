@@ -80,6 +80,24 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    profileImage: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [500, "Profile image URL cannot exceed 500 characters"],
+    },
+    jobTitle: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [100, "Job title cannot exceed 100 characters"],
+    },
+    bio: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [400, "Bio cannot exceed 400 characters"],
+    },
   },
   {
     timestamps: true,
@@ -120,6 +138,9 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     emailVerifiedAt: this.emailVerifiedAt,
     lastLoginAt: this.lastLoginAt,
     isActive: this.isActive,
+    profileImage: this.profileImage || "",
+    jobTitle: this.jobTitle || "",
+    bio: this.bio || "",
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

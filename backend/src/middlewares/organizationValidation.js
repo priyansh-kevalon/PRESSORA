@@ -5,6 +5,9 @@ import { MEMBERSHIP_STATUSES } from "../models/OrganizationMembership.js";
 import { USER_ROLES } from "../models/User.js";
 import { ARTICLE_STATUSES } from "../models/Article.js";
 
+const STRONG_PASSWORD_REGEX =
+  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
+
 export const validateCreateOrganization = [
   body("name")
     .trim()
@@ -58,6 +61,16 @@ export const validateAddMember = [
     .optional()
     .isIn(Object.values(USER_ROLES))
     .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+  body("status")
+    .optional()
+    .isIn([MEMBERSHIP_STATUSES.ACTIVE, MEMBERSHIP_STATUSES.SUSPENDED])
+    .withMessage("Initial member status must be active or suspended"),
+  handleValidationErrors,
+];
+
+export const validateMemberIdParam = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  param("membershipId").isMongoId().withMessage("Invalid membership ID"),
   handleValidationErrors,
 ];
 
@@ -70,8 +83,94 @@ export const validateUpdateMember = [
     .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
   body("status")
     .optional()
-    .isIn(Object.values(MEMBERSHIP_STATUSES))
-    .withMessage("Invalid membership status"),
+    .isIn([MEMBERSHIP_STATUSES.ACTIVE, MEMBERSHIP_STATUSES.SUSPENDED])
+    .withMessage("Status must be active or suspended"),
+  handleValidationErrors,
+];
+
+export const validateCreateInvitation = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  body("fullName")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage("Full name must be between 2 and 100 characters"),
+  body("email")
+    .trim()
+    .notEmpty()
+    .withMessage("Invitation email is required")
+    .isEmail()
+    .withMessage("Please provide a valid email address")
+    .normalizeEmail(),
+  body("role")
+    .optional()
+    .isIn(Object.values(USER_ROLES))
+    .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+  handleValidationErrors,
+];
+
+export const validateInvitationIdParam = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  param("invitationId").isMongoId().withMessage("Invalid invitation ID"),
+  handleValidationErrors,
+];
+
+export const validateAcceptInvitation = [
+  param("token")
+    .trim()
+    .isLength({ min: 32, max: 128 })
+    .withMessage("Invalid invitation token format"),
+  body("fullName")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage("Full name must be between 2 and 100 characters"),
+  body("password")
+    .optional({ checkFalsy: true })
+    .matches(STRONG_PASSWORD_REGEX)
+    .withMessage(
+      "Password must be at least 8 characters and include uppercase, lowercase, number, and special character"
+    ),
+  body("confirmPassword")
+    .optional({ checkFalsy: true })
+    .custom((value, { req }) => !req.body.password || value === req.body.password)
+    .withMessage("Passwords do not match"),
+  body("acceptTerms")
+    .optional()
+    .custom((value) => value === true || value === "true")
+    .withMessage("You must accept the Terms and Conditions"),
+  handleValidationErrors,
+];
+
+export const validateProfileUpdate = [
+  body("fullName")
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage("Full name must be between 2 and 100 characters"),
+  body("profileImage")
+    .optional()
+    .trim()
+    .isLength({ max: 500 })
+    .withMessage("Profile image URL cannot exceed 500 characters"),
+  body("jobTitle")
+    .optional()
+    .trim()
+    .isLength({ max: 100 })
+    .withMessage("Job title cannot exceed 100 characters"),
+  body("bio")
+    .optional()
+    .trim()
+    .isLength({ max: 400 })
+    .withMessage("Bio cannot exceed 400 characters"),
+  body("role")
+    .not()
+    .exists()
+    .withMessage("Role cannot be modified via personal profile update"),
+  body("email")
+    .not()
+    .exists()
+    .withMessage("Email cannot be modified via personal profile update"),
   handleValidationErrors,
 ];
 

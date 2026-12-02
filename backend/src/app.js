@@ -8,6 +8,7 @@ import apiRoutes from "./routes/index.js";
 import authRoutes from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import organizationRoutes from "./routes/organizationRoutes.js";
+import invitationRoutes from "./routes/invitationRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
@@ -60,6 +61,7 @@ const createApp = () => {
   app.use("/api/auth", authRoutes);
   app.use("/api/users", userRoutes);
   app.use("/api/organizations", organizationRoutes);
+  app.use("/api/invitations", invitationRoutes);
   app.use("/api/dashboard", dashboardRoutes);
   app.use(env.apiPrefix, apiRoutes);
 

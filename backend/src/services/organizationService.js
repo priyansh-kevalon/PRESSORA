@@ -4,8 +4,13 @@ import Organization, { ORGANIZATION_STATUSES } from "../models/Organization.js";
 import OrganizationMembership, {
   MEMBERSHIP_STATUSES,
 } from "../models/OrganizationMembership.js";
+import OrganizationInvitation, {
+  INVITATION_STATUSES,
+} from "../models/OrganizationInvitation.js";
 import User, { USER_ROLES } from "../models/User.js";
+import Article from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
+import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
 
 const slugify = (text) =>
   String(text || "")
@@ -183,42 +188,330 @@ export const updateOrganizationDetails = async (organization, updates, actorId) 
   return organization.toSafeObject();
 };
 
-export const listMembersOfOrganization = async (organizationId) => {
+const enrichAndFilterMemberships = async ({
+  organizationIds,
+  search = "",
+  role = "",
+  status = "",
+  sortBy = "joinedAt",
+  sortOrder = "asc",
+  page = 1,
+  limit = 10,
+}) => {
   const memberships = await OrganizationMembership.find({
-    organization: organizationId,
+    organization: { $in: organizationIds },
   })
-    .populate("user", "fullName email role isEmailVerified isActive")
+    .populate(
+      "user",
+      "fullName email profileImage jobTitle isEmailVerified isActive lastLoginAt"
+    )
+    .populate("organization", "name slug status")
     .sort({ createdAt: 1 });
 
-  return memberships
-    .filter((m) => m.user)
-    .map((m) => ({
+  const validMemberships = memberships.filter(
+    (m) =>
+      m.user &&
+      m.organization &&
+      m.organization.status !== ORGANIZATION_STATUSES.ARCHIVED
+  );
+
+  const orgIdObjs = organizationIds.map((id) => new mongoose.Types.ObjectId(id));
+
+  const [activityAgg, articleAgg, pendingInvitations] = await Promise.all([
+    EditorialActivity.aggregate([
+      { $match: { organization: { $in: orgIdObjs } } },
+      {
+        $group: {
+          _id: { org: "$organization", actor: "$actor" },
+          lastActivityAt: { $max: "$createdAt" },
+        },
+      },
+    ]),
+    Article.aggregate([
+      { $match: { organization: { $in: orgIdObjs } } },
+      {
+        $group: {
+          _id: { org: "$organization", author: "$author" },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    OrganizationInvitation.countDocuments({
+      organization: { $in: orgIdObjs },
+      status: INVITATION_STATUSES.PENDING,
+      expiresAt: { $gt: new Date() },
+    }),
+  ]);
+
+  const activityMap = new Map();
+  for (const row of activityAgg) {
+    activityMap.set(
+      `${row._id.org.toString()}:${row._id.actor.toString()}`,
+      row.lastActivityAt
+    );
+  }
+
+  const articleCountMap = new Map();
+  for (const row of articleAgg) {
+    articleCountMap.set(
+      `${row._id.org.toString()}:${row._id.author.toString()}`,
+      row.count
+    );
+  }
+
+  const allEnriched = validMemberships.map((m) => {
+    const key = `${m.organization._id.toString()}:${m.user._id.toString()}`;
+    const orgActivity = activityMap.get(key) || null;
+    const lastLogin = m.user.lastLoginAt || null;
+    let lastActivityAt = orgActivity;
+    if (lastLogin && (!lastActivityAt || lastLogin > lastActivityAt)) {
+      lastActivityAt = lastLogin;
+    }
+
+    return {
       id: m._id.toString(),
       role: m.role,
       status: m.status,
       createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+      lastActivityAt,
+      articleCount: articleCountMap.get(key) || 0,
+      organization: {
+        id: m.organization._id.toString(),
+        name: m.organization.name,
+        slug: m.organization.slug,
+      },
       user: {
         id: m.user._id.toString(),
         fullName: m.user.fullName,
         email: m.user.email,
+        profileImage: m.user.profileImage || "",
+        jobTitle: m.user.jobTitle || "",
         isEmailVerified: m.user.isEmailVerified,
       },
-    }));
+    };
+  });
+
+  const stats = {
+    totalUsers: allEnriched.length,
+    activeUsers: allEnriched.filter((m) => m.status === MEMBERSHIP_STATUSES.ACTIVE)
+      .length,
+    suspendedUsers: allEnriched.filter(
+      (m) => m.status === MEMBERSHIP_STATUSES.SUSPENDED
+    ).length,
+    pendingInvitations,
+  };
+
+  let filtered = allEnriched;
+  if (search && search.trim()) {
+    const needle = search.trim().toLowerCase();
+    filtered = filtered.filter(
+      (m) =>
+        m.user.fullName.toLowerCase().includes(needle) ||
+        m.user.email.toLowerCase().includes(needle)
+    );
+  }
+
+  if (role && Object.values(USER_ROLES).includes(role)) {
+    filtered = filtered.filter((m) => m.role === role);
+  }
+
+  if (status && Object.values(MEMBERSHIP_STATUSES).includes(status)) {
+    filtered = filtered.filter((m) => m.status === status);
+  }
+
+  const direction = sortOrder === "desc" ? -1 : 1;
+  filtered.sort((a, b) => {
+    switch (sortBy) {
+      case "name":
+        return a.user.fullName.localeCompare(b.user.fullName) * direction;
+      case "email":
+        return a.user.email.localeCompare(b.user.email) * direction;
+      case "role":
+        return a.role.localeCompare(b.role) * direction;
+      case "status":
+        return a.status.localeCompare(b.status) * direction;
+      case "lastActivity": {
+        const tA = a.lastActivityAt ? new Date(a.lastActivityAt).getTime() : 0;
+        const tB = b.lastActivityAt ? new Date(b.lastActivityAt).getTime() : 0;
+        return (tA - tB) * direction;
+      }
+      case "joinedAt":
+      default: {
+        const tA = new Date(a.createdAt).getTime();
+        const tB = new Date(b.createdAt).getTime();
+        return (tA - tB) * direction;
+      }
+    }
+  });
+
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 10, 1), 100);
+  const safePage = Math.max(Number.parseInt(page, 10) || 1, 1);
+  const total = filtered.length;
+  const totalPages = Math.max(Math.ceil(total / safeLimit), 1);
+  const currentPage = Math.min(safePage, totalPages);
+  const start = (currentPage - 1) * safeLimit;
+  const pagedMembers = filtered.slice(start, start + safeLimit);
+
+  return {
+    members: pagedMembers,
+    stats,
+    pagination: {
+      total,
+      page: currentPage,
+      limit: safeLimit,
+      totalPages,
+    },
+  };
+};
+
+export const listMembersOfOrganization = async (
+  organizationId,
+  queryOptions = {}
+) => {
+  return enrichAndFilterMemberships({
+    organizationIds: [organizationId.toString()],
+    ...queryOptions,
+  });
+};
+
+export const listMembersAcrossAdminOrganizations = async (
+  userId,
+  queryOptions = {}
+) => {
+  const adminMemberships = await OrganizationMembership.find({
+    user: userId,
+    role: USER_ROLES.ADMIN,
+    status: MEMBERSHIP_STATUSES.ACTIVE,
+  }).populate("organization", "status");
+
+  const adminOrgIds = adminMemberships
+    .filter(
+      (m) =>
+        m.organization &&
+        m.organization.status === ORGANIZATION_STATUSES.ACTIVE
+    )
+    .map((m) => m.organization._id.toString());
+
+  if (adminOrgIds.length === 0) {
+    throw new ApiError(
+      403,
+      "You must hold an active Admin membership in at least one organization."
+    );
+  }
+
+  let targetOrgIds = adminOrgIds;
+  if (
+    queryOptions.organizationId &&
+    queryOptions.organizationId !== "all"
+  ) {
+    if (!adminOrgIds.includes(queryOptions.organizationId)) {
+      throw new ApiError(
+        403,
+        "Access denied. You do not hold Admin permissions for the requested organization."
+      );
+    }
+    targetOrgIds = [queryOptions.organizationId];
+  }
+
+  return enrichAndFilterMemberships({
+    organizationIds: targetOrgIds,
+    ...queryOptions,
+  });
+};
+
+export const getOrganizationMemberDetails = async ({
+  organization,
+  membershipId,
+}) => {
+  const membership = await OrganizationMembership.findOne({
+    _id: membershipId,
+    organization: organization._id,
+  }).populate(
+    "user",
+    "fullName email profileImage jobTitle bio isEmailVerified lastLoginAt createdAt"
+  );
+
+  if (!membership || !membership.user) {
+    throw new ApiError(404, "Organization membership not found.");
+  }
+
+  const [articles, activities] = await Promise.all([
+    Article.find({
+      organization: organization._id,
+      author: membership.user._id,
+    })
+      .sort({ updatedAt: -1 })
+      .limit(10),
+    EditorialActivity.find({
+      organization: organization._id,
+      actor: membership.user._id,
+    })
+      .sort({ createdAt: -1 })
+      .limit(15),
+  ]);
+
+  return {
+    member: {
+      id: membership._id.toString(),
+      role: membership.role,
+      status: membership.status,
+      createdAt: membership.createdAt,
+      updatedAt: membership.updatedAt,
+      organization: organization.toSafeObject(),
+      user: {
+        id: membership.user._id.toString(),
+        fullName: membership.user.fullName,
+        email: membership.user.email,
+        profileImage: membership.user.profileImage || "",
+        jobTitle: membership.user.jobTitle || "",
+        bio: membership.user.bio || "",
+        isEmailVerified: membership.user.isEmailVerified,
+        lastLoginAt: membership.user.lastLoginAt,
+        createdAt: membership.user.createdAt,
+      },
+    },
+    articles: articles.map((a) => ({
+      id: a._id.toString(),
+      title: a.title,
+      section: a.section,
+      status: a.status,
+      updatedAt: a.updatedAt,
+    })),
+    activities: activities.map((act) => ({
+      id: act._id.toString(),
+      action: act.action,
+      summary: act.summary,
+      createdAt: act.createdAt,
+    })),
+  };
 };
 
 export const addMemberToOrganization = async ({
   organization,
   email,
-  role,
+  role = USER_ROLES.JOURNALIST,
+  status = MEMBERSHIP_STATUSES.ACTIVE,
   actorId,
+  actorRole = USER_ROLES.ADMIN,
 }) => {
+  if (
+    role === USER_ROLES.ADMIN &&
+    !roleHasPermission(actorRole, PERMISSIONS.ORG_ASSIGN_ADMIN)
+  ) {
+    throw new ApiError(
+      403,
+      "Permission denied. Only organization Admins can assign the Admin role."
+    );
+  }
+
   const normalizedEmail = email.trim().toLowerCase();
   const targetUser = await User.findOne({ email: normalizedEmail });
 
   if (!targetUser) {
     throw new ApiError(
       404,
-      "No registered PRESSORA user found with that email address."
+      "No registered PRESSORA user found with that email address. Send an email invitation instead."
     );
   }
 
@@ -237,8 +530,8 @@ export const addMemberToOrganization = async ({
   const membership = await OrganizationMembership.create({
     user: targetUser._id,
     organization: organization._id,
-    role: role || USER_ROLES.JOURNALIST,
-    status: MEMBERSHIP_STATUSES.ACTIVE,
+    role,
+    status,
     invitedBy: actorId,
   });
 
@@ -246,7 +539,7 @@ export const addMemberToOrganization = async ({
     organization: organization._id,
     actor: actorId,
     action: "member_added",
-    summary: `Added ${targetUser.fullName} as ${membership.role}`,
+    summary: `Added ${targetUser.fullName} as ${membership.role} (${membership.status})`,
   });
 
   return {
@@ -254,13 +547,35 @@ export const addMemberToOrganization = async ({
     role: membership.role,
     status: membership.status,
     createdAt: membership.createdAt,
+    organization: {
+      id: organization._id.toString(),
+      name: organization.name,
+      slug: organization.slug,
+    },
     user: {
       id: targetUser._id.toString(),
       fullName: targetUser.fullName,
       email: targetUser.email,
+      profileImage: targetUser.profileImage || "",
       isEmailVerified: targetUser.isEmailVerified,
     },
   };
+};
+
+const ensureAnotherActiveAdminExists = async (organizationId, excludeMembershipId) => {
+  const otherActiveAdmins = await OrganizationMembership.countDocuments({
+    organization: organizationId,
+    role: USER_ROLES.ADMIN,
+    status: MEMBERSHIP_STATUSES.ACTIVE,
+    _id: { $ne: excludeMembershipId },
+  });
+
+  if (otherActiveAdmins === 0) {
+    throw new ApiError(
+      400,
+      "Cannot demote, suspend, or remove the last active Admin of the organization."
+    );
+  }
 };
 
 export const updateOrganizationMemberRole = async ({
@@ -269,49 +584,126 @@ export const updateOrganizationMemberRole = async ({
   role,
   status,
   actorId,
+  actorRole = USER_ROLES.ADMIN,
 }) => {
   const membership = await OrganizationMembership.findOne({
     _id: membershipId,
     organization: organization._id,
-  }).populate("user", "fullName email isEmailVerified");
+  }).populate("user", "fullName email profileImage isEmailVerified");
 
   if (!membership) {
     throw new ApiError(404, "Organization membership not found.");
   }
 
   if (
-    membership.user._id.equals(actorId) &&
-    membership.role === USER_ROLES.ADMIN &&
-    role &&
-    role !== USER_ROLES.ADMIN
+    role === USER_ROLES.ADMIN &&
+    !roleHasPermission(actorRole, PERMISSIONS.ORG_ASSIGN_ADMIN)
   ) {
     throw new ApiError(
-      400,
-      "You cannot demote your own Admin membership in this organization."
+      403,
+      "Permission denied. You cannot assign Admin privileges."
     );
   }
+
+  const isCurrentlyActiveAdmin =
+    membership.role === USER_ROLES.ADMIN &&
+    membership.status === MEMBERSHIP_STATUSES.ACTIVE;
+
+  const willLoseAdmin =
+    (role && role !== USER_ROLES.ADMIN) ||
+    (status && status !== MEMBERSHIP_STATUSES.ACTIVE);
+
+  if (isCurrentlyActiveAdmin && willLoseAdmin) {
+    await ensureAnotherActiveAdminExists(organization._id, membership._id);
+  }
+
+  const previousRole = membership.role;
+  const previousStatus = membership.status;
 
   if (role) membership.role = role;
   if (status) membership.status = status;
   await membership.save();
 
-  await EditorialActivity.create({
-    organization: organization._id,
-    actor: actorId,
-    action: "member_role_updated",
-    summary: `Updated ${membership.user.fullName}'s organization role to ${membership.role}`,
-  });
+  if (role && role !== previousRole) {
+    await EditorialActivity.create({
+      organization: organization._id,
+      actor: actorId,
+      action: "member_role_updated",
+      summary: `Changed ${membership.user.fullName}'s role from ${previousRole} to ${membership.role}`,
+    });
+  }
+
+  if (status && status !== previousStatus) {
+    const action =
+      status === MEMBERSHIP_STATUSES.SUSPENDED
+        ? "member_suspended"
+        : "member_reactivated";
+    const verb =
+      status === MEMBERSHIP_STATUSES.SUSPENDED ? "Suspended" : "Reactivated";
+    await EditorialActivity.create({
+      organization: organization._id,
+      actor: actorId,
+      action,
+      summary: `${verb} ${membership.user.fullName} in ${organization.name}`,
+    });
+  }
 
   return {
     id: membership._id.toString(),
     role: membership.role,
     status: membership.status,
     createdAt: membership.createdAt,
+    organization: {
+      id: organization._id.toString(),
+      name: organization.name,
+      slug: organization.slug,
+    },
     user: {
       id: membership.user._id.toString(),
       fullName: membership.user.fullName,
       email: membership.user.email,
+      profileImage: membership.user.profileImage || "",
       isEmailVerified: membership.user.isEmailVerified,
     },
   };
+};
+
+export const removeMemberFromOrganization = async ({
+  organization,
+  membershipId,
+  actorId,
+}) => {
+  const membership = await OrganizationMembership.findOne({
+    _id: membershipId,
+    organization: organization._id,
+  }).populate("user", "fullName email");
+
+  if (!membership) {
+    throw new ApiError(404, "Organization membership not found.");
+  }
+
+  if (membership.user._id.equals(actorId)) {
+    throw new ApiError(
+      400,
+      "You cannot remove your own active membership from this panel."
+    );
+  }
+
+  if (
+    membership.role === USER_ROLES.ADMIN &&
+    membership.status === MEMBERSHIP_STATUSES.ACTIVE
+  ) {
+    await ensureAnotherActiveAdminExists(organization._id, membership._id);
+  }
+
+  await OrganizationMembership.deleteOne({ _id: membership._id });
+
+  await EditorialActivity.create({
+    organization: organization._id,
+    actor: actorId,
+    action: "member_removed",
+    summary: `Removed ${membership.user.fullName} (${membership.user.email}) from ${organization.name}`,
+  });
+
+  return { removedMembershipId: membership._id.toString() };
 };

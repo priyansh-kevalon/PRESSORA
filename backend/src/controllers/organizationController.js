@@ -3,11 +3,20 @@ import asyncHandler from "../utils/asyncHandler.js";
 import {
   addMemberToOrganization,
   createOrganizationForUser,
+  getOrganizationMemberDetails,
+  listMembersAcrossAdminOrganizations,
   listMembersOfOrganization,
   listOrganizationsForUser,
+  removeMemberFromOrganization,
   updateOrganizationDetails,
   updateOrganizationMemberRole,
 } from "../services/organizationService.js";
+import {
+  cancelOrganizationInvitation,
+  createOrganizationInvitation,
+  listOrganizationInvitations,
+  resendOrganizationInvitation,
+} from "../services/invitationService.js";
 
 /**
  * POST /api/organizations
@@ -53,8 +62,30 @@ export const getMyOrganizations = asyncHandler(async (req, res) => {
 });
 
 /**
+ * GET /api/organizations/managed/members
+ * Admin-only cross-org member directory across organizations where the user holds Admin role.
+ */
+export const getManagedOrganizationMembers = asyncHandler(async (req, res) => {
+  const result = await listMembersAcrossAdminOrganizations(req.user._id, {
+    organizationId: req.query.organizationId || "all",
+    search: req.query.search || "",
+    role: req.query.role || "",
+    status: req.query.status || "",
+    sortBy: req.query.sortBy || "joinedAt",
+    sortOrder: req.query.sortOrder || "asc",
+    page: req.query.page || 1,
+    limit: req.query.limit || 10,
+  });
+
+  res
+    .status(200)
+    .json(
+      new ApiResponse(200, result, "Managed organization members retrieved.")
+    );
+});
+
+/**
  * GET /api/organizations/:id
- * Returns details for a specific organization after membership verification.
  */
 export const getOrganizationById = asyncHandler(async (req, res) => {
   res.status(200).json(
@@ -75,7 +106,6 @@ export const getOrganizationById = asyncHandler(async (req, res) => {
 
 /**
  * PATCH /api/organizations/:id
- * Admin-only: updates organization metadata.
  */
 export const updateOrganization = asyncHandler(async (req, res) => {
   const updated = await updateOrganizationDetails(
@@ -97,17 +127,24 @@ export const updateOrganization = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/organizations/:id/members
- * Editor/Admin: lists members in the verified organization.
  */
 export const getOrganizationMembers = asyncHandler(async (req, res) => {
-  const members = await listMembersOfOrganization(req.organization._id);
+  const result = await listMembersOfOrganization(req.organization._id, {
+    search: req.query.search || "",
+    role: req.query.role || "",
+    status: req.query.status || "",
+    sortBy: req.query.sortBy || "joinedAt",
+    sortOrder: req.query.sortOrder || "asc",
+    page: req.query.page || 1,
+    limit: req.query.limit || 20,
+  });
 
   res.status(200).json(
     new ApiResponse(
       200,
       {
-        count: members.length,
-        members,
+        count: result.members.length,
+        ...result,
       },
       "Organization members retrieved."
     )
@@ -115,15 +152,30 @@ export const getOrganizationMembers = asyncHandler(async (req, res) => {
 });
 
 /**
+ * GET /api/organizations/:id/members/:membershipId
+ */
+export const getOrganizationMemberDetail = asyncHandler(async (req, res) => {
+  const details = await getOrganizationMemberDetails({
+    organization: req.organization,
+    membershipId: req.params.membershipId,
+  });
+
+  res
+    .status(200)
+    .json(new ApiResponse(200, details, "Member details retrieved."));
+});
+
+/**
  * POST /api/organizations/:id/members
- * Admin-only: adds an existing user to the organization with a role.
  */
 export const addOrganizationMember = asyncHandler(async (req, res) => {
   const member = await addMemberToOrganization({
     organization: req.organization,
     email: req.body.email,
     role: req.body.role,
+    status: req.body.status,
     actorId: req.user._id,
+    actorRole: req.membership.role,
   });
 
   res
@@ -135,7 +187,6 @@ export const addOrganizationMember = asyncHandler(async (req, res) => {
 
 /**
  * PATCH /api/organizations/:id/members/:membershipId
- * Admin-only: updates a member's organization role or status.
  */
 export const updateOrganizationMember = asyncHandler(async (req, res) => {
   const member = await updateOrganizationMemberRole({
@@ -144,6 +195,7 @@ export const updateOrganizationMember = asyncHandler(async (req, res) => {
     role: req.body.role,
     status: req.body.status,
     actorId: req.user._id,
+    actorRole: req.membership.role,
   });
 
   res
@@ -155,4 +207,100 @@ export const updateOrganizationMember = asyncHandler(async (req, res) => {
         "Organization membership updated."
       )
     );
+});
+
+/**
+ * DELETE /api/organizations/:id/members/:membershipId
+ */
+export const deleteOrganizationMember = asyncHandler(async (req, res) => {
+  const result = await removeMemberFromOrganization({
+    organization: req.organization,
+    membershipId: req.params.membershipId,
+    actorId: req.user._id,
+  });
+
+  res
+    .status(200)
+    .json(
+      new ApiResponse(200, result, "Member removed from organization.")
+    );
+});
+
+/**
+ * GET /api/organizations/:id/invitations
+ */
+export const getOrganizationInvitations = asyncHandler(async (req, res) => {
+  const invitations = await listOrganizationInvitations({
+    organizationId: req.organization._id,
+    status: req.query.status || "",
+    search: req.query.search || "",
+  });
+
+  res.status(200).json(
+    new ApiResponse(
+      200,
+      { count: invitations.length, invitations },
+      "Organization invitations retrieved."
+    )
+  );
+});
+
+/**
+ * POST /api/organizations/:id/invitations
+ */
+export const createInvitation = asyncHandler(async (req, res) => {
+  const result = await createOrganizationInvitation({
+    organization: req.organization,
+    inviterUser: req.user,
+    inviterRole: req.membership.role,
+    email: req.body.email,
+    fullName: req.body.fullName || "",
+    role: req.body.role,
+  });
+
+  res.status(201).json(
+    new ApiResponse(
+      201,
+      result,
+      result.emailDelivered
+        ? "Invitation email sent successfully."
+        : "Invitation created (SMTP not configured; email delivery skipped)."
+    )
+  );
+});
+
+/**
+ * POST /api/organizations/:id/invitations/:invitationId/resend
+ */
+export const resendInvitation = asyncHandler(async (req, res) => {
+  const result = await resendOrganizationInvitation({
+    organization: req.organization,
+    invitationId: req.params.invitationId,
+    actorUser: req.user,
+  });
+
+  res.status(200).json(
+    new ApiResponse(
+      200,
+      result,
+      result.emailDelivered
+        ? "Invitation resent successfully."
+        : "Invitation token refreshed (SMTP not configured; email delivery skipped)."
+    )
+  );
+});
+
+/**
+ * DELETE /api/organizations/:id/invitations/:invitationId
+ */
+export const cancelInvitation = asyncHandler(async (req, res) => {
+  const invitation = await cancelOrganizationInvitation({
+    organization: req.organization,
+    invitationId: req.params.invitationId,
+    actorId: req.user._id,
+  });
+
+  res
+    .status(200)
+    .json(new ApiResponse(200, { invitation }, "Invitation cancelled."));
 });

@@ -1,5 +1,6 @@
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { roleHasPermission } from "../config/permissions.js";
 import {
   resolveDefaultOrganizationForUser,
   validateOrganizationAccess,
@@ -75,3 +76,31 @@ export const authorizeOrganizationRoles = (...allowedRoles) => (req, _res, next)
 
   return next();
 };
+
+/**
+ * Enforces centralized fine-grained organization permissions on the backend.
+ */
+export const authorizeOrganizationPermissions =
+  (...requiredPermissions) =>
+  (req, _res, next) => {
+    if (!req.membership) {
+      return next(
+        new ApiError(403, "Active organization membership is required.")
+      );
+    }
+
+    const missing = requiredPermissions.filter(
+      (perm) => !roleHasPermission(req.membership.role, perm)
+    );
+
+    if (missing.length > 0) {
+      return next(
+        new ApiError(
+          403,
+          `Permission denied. Missing required capability: ${missing.join(", ")}.`
+        )
+      );
+    }
+
+    return next();
+  };

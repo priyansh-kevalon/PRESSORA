@@ -1,0 +1,55 @@
+import { USER_ROLES } from "../models/User.js";
+
+export const PERMISSIONS = Object.freeze({
+  ORG_MEMBERS_VIEW: "org:members:view",
+  ORG_MEMBERS_MANAGE: "org:members:manage",
+  ORG_INVITATIONS_VIEW: "org:invitations:view",
+  ORG_INVITATIONS_MANAGE: "org:invitations:manage",
+  ORG_SETTINGS_MANAGE: "org:settings:manage",
+  ORG_ACTIVITY_VIEW: "org:activity:view",
+  ORG_ASSIGN_ADMIN: "org:roles:assign_admin",
+  ARTICLES_CREATE: "articles:create",
+  ARTICLES_EDIT_OWN: "articles:edit_own",
+  ARTICLES_SUBMIT: "articles:submit",
+  ARTICLES_REVIEW: "articles:review",
+  ARTICLES_APPROVE: "articles:approve",
+  ARTICLES_PUBLISH: "articles:publish",
+});
+
+export const ROLE_PERMISSIONS = Object.freeze({
+  [USER_ROLES.ADMIN]: Object.freeze([
+    PERMISSIONS.ORG_MEMBERS_VIEW,
+    PERMISSIONS.ORG_MEMBERS_MANAGE,
+    PERMISSIONS.ORG_INVITATIONS_VIEW,
+    PERMISSIONS.ORG_INVITATIONS_MANAGE,
+    PERMISSIONS.ORG_SETTINGS_MANAGE,
+    PERMISSIONS.ORG_ACTIVITY_VIEW,
+    PERMISSIONS.ORG_ASSIGN_ADMIN,
+    PERMISSIONS.ARTICLES_CREATE,
+    PERMISSIONS.ARTICLES_EDIT_OWN,
+    PERMISSIONS.ARTICLES_SUBMIT,
+    PERMISSIONS.ARTICLES_REVIEW,
+    PERMISSIONS.ARTICLES_APPROVE,
+    PERMISSIONS.ARTICLES_PUBLISH,
+  ]),
+  [USER_ROLES.EDITOR]: Object.freeze([
+    PERMISSIONS.ORG_MEMBERS_VIEW,
+    PERMISSIONS.ORG_ACTIVITY_VIEW,
+    PERMISSIONS.ARTICLES_CREATE,
+    PERMISSIONS.ARTICLES_EDIT_OWN,
+    PERMISSIONS.ARTICLES_SUBMIT,
+    PERMISSIONS.ARTICLES_REVIEW,
+    PERMISSIONS.ARTICLES_APPROVE,
+    PERMISSIONS.ARTICLES_PUBLISH,
+  ]),
+  [USER_ROLES.JOURNALIST]: Object.freeze([
+    PERMISSIONS.ARTICLES_CREATE,
+    PERMISSIONS.ARTICLES_EDIT_OWN,
+    PERMISSIONS.ARTICLES_SUBMIT,
+  ]),
+});
+
+export const getPermissionsForRole = (role) => ROLE_PERMISSIONS[role] || [];
+
+export const roleHasPermission = (role, permission) =>
+  getPermissionsForRole(role).includes(permission);

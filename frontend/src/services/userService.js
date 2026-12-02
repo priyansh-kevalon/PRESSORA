@@ -15,3 +15,11 @@ export const fetchAllUsers = async () => {
 export const updateUserRole = async (userId, role) => {
   return authApiClient.patch(`/users/${userId}/role`, { role });
 };
+
+export const fetchMyDetailedProfile = async () => {
+  return authApiClient.get("/users/me/profile");
+};
+
+export const updateMyProfile = async (payload) => {
+  return authApiClient.patch("/users/me/profile", payload);
+};

@@ -5,6 +5,7 @@ import OrganizationMembership, {
   MEMBERSHIP_STATUSES,
 } from "../models/OrganizationMembership.js";
 import { USER_ROLES } from "../models/User.js";
+import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
 
 const WORKFLOW_ORDER = [
   ARTICLE_STATUSES.DRAFT,
@@ -385,11 +386,13 @@ export const transitionArticleStatus = async ({
     throw new ApiError(404, "Article not found in this organization.");
   }
 
-  if (membership.role === USER_ROLES.JOURNALIST) {
+  const canReview = roleHasPermission(membership.role, PERMISSIONS.ARTICLES_APPROVE);
+
+  if (!canReview) {
     if (!article.author.equals(user._id)) {
       throw new ApiError(
         403,
-        "Journalists can only update the status of their own articles."
+        "You can only submit your own articles for editorial review."
       );
     }
 

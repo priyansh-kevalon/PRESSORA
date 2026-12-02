@@ -61,11 +61,9 @@ const SidebarContent = ({ onClose }) => {
 
       <nav aria-label="Dashboard navigation" className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
         {DASHBOARD_NAV_GROUPS.map((group) => {
-          const visibleItems = group.items.filter((item) => {
-            if (!item.roles) return true;
-            if (item.id === "users") return item.roles.includes(user?.role);
-            return item.roles.includes(effectiveRole);
-          });
+          const visibleItems = group.items.filter(
+            (item) => !item.roles || item.roles.includes(effectiveRole)
+          );
 
           if (visibleItems.length === 0) return null;
 

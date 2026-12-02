@@ -327,6 +327,14 @@ const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
                 </div>
                 <div className="mt-1 space-y-1 text-xs">
                   <Link
+                    to="/dashboard/profile"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 hover:bg-slate-100"
+                  >
+                    <User className="h-3.5 w-3.5" />
+                    <span>My Profile</span>
+                  </Link>
+                  <Link
                     to="/dashboard/settings/organization"
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 hover:bg-slate-100"

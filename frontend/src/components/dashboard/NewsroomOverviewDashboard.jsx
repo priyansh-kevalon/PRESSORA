@@ -150,15 +150,13 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
 
           {effectiveRole === "Admin" && (
             <>
-              {user?.role === "Admin" && (
-                <Link
-                  to="/dashboard/users"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-[#0B132B] transition hover:bg-slate-50"
-                >
-                  <Users className="h-3.5 w-3.5 text-blue-700" />
-                  <span>Manage Users</span>
-                </Link>
-              )}
+              <Link
+                to="/dashboard/users"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-[#0B132B] transition hover:bg-slate-50"
+              >
+                <Users className="h-3.5 w-3.5 text-blue-700" />
+                <span>Manage Users</span>
+              </Link>
               <Link
                 to="/dashboard/settings/organization"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-[#132043]"
