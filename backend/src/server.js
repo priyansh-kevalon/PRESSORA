@@ -1,6 +1,10 @@
 import env from "./config/env.js";
 import { connectDB, disconnectDB } from "./config/db.js";
 import createApp from "./app.js";
+import {
+  startRssScheduler,
+  stopRssScheduler,
+} from "./services/news/rssSchedulerService.js";
 
 let server;
 
@@ -8,6 +12,7 @@ const startServer = async () => {
   await connectDB();
 
   const app = createApp();
+  startRssScheduler();
 
   server = app.listen(env.port, () => {
     console.log(
@@ -18,6 +23,8 @@ const startServer = async () => {
 
 const shutdown = async (signal) => {
   console.log(`\n[SERVER] ${signal} received. Shutting down gracefully...`);
+
+  stopRssScheduler();
 
   if (server) {
     await new Promise((resolve) => server.close(resolve));

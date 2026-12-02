@@ -1,10 +1,22 @@
 import dns from "node:dns/promises";
 import net from "node:net";
+import env from "../../config/env.js";
 import ApiError from "../../utils/ApiError.js";
 
 const MAX_REDIRECTS = 2;
 const FETCH_TIMEOUT_MS = 6000;
 const MAX_RESPONSE_BYTES = 256 * 1024; // 256 KB
+
+let testFetchTransport = null;
+let testDnsLookup = null;
+
+export const setUrlFetcherMocksForTesting = ({ fetchFn = null, dnsLookupFn = null } = {}) => {
+  if (env.isProduction) {
+    throw new Error("URL fetcher test mocks cannot be used in production mode.");
+  }
+  testFetchTransport = fetchFn;
+  testDnsLookup = dnsLookupFn;
+};
 
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
@@ -43,7 +55,12 @@ export const isPrivateOrReservedIp = (rawIp) => {
   }
   if (version === 6) {
     if (ip === "::" || ip === "::1") return true;
-    if (ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("ff")) {
+    if (
+      ip.startsWith("fe80:") ||
+      ip.startsWith("fc") ||
+      ip.startsWith("fd") ||
+      ip.startsWith("ff")
+    ) {
       return true;
     }
     return false;
@@ -93,7 +110,8 @@ export const assertSafeExternalUrl = async (rawUrl) => {
 
   let records;
   try {
-    records = await dns.lookup(hostname, { all: true });
+    const lookup = !env.isProduction && testDnsLookup ? testDnsLookup : dns.lookup;
+    records = await lookup(hostname, { all: true });
   } catch {
     throw new ApiError(400, "Unable to resolve source URL hostname.");
   }
@@ -114,32 +132,70 @@ export const assertSafeExternalUrl = async (rawUrl) => {
   return parsed;
 };
 
-const extractPlainTextFromHtml = (html = "") => {
-  const withoutScripts = String(html)
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<[^>]+>/g, " ");
+const readResponseWithLimit = async (response, maxBytes) => {
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const buf = await response.arrayBuffer();
+    if (buf.byteLength > maxBytes) {
+      throw new ApiError(
+        400,
+        `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
+      );
+    }
+    return new TextDecoder("utf-8", { fatal: false }).decode(buf);
+  }
 
-  return withoutScripts.replace(/\s+/g, " ").trim().slice(0, 12000);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new ApiError(
+        400,
+        `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
+      );
+    }
+    chunks.push(value);
+  }
+
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(combined);
 };
 
-export const fetchSafeSourceContent = async (rawUrl) => {
+export const fetchSafeExternalText = async (
+  rawUrl,
+  {
+    accept = "text/html, text/plain;q=0.9",
+    timeoutMs = FETCH_TIMEOUT_MS,
+    maxBytes = MAX_RESPONSE_BYTES,
+    allowedContentTypes = ["text/html", "text/plain"],
+  } = {}
+) => {
   let currentUrl = (await assertSafeExternalUrl(rawUrl)).toString();
+  const activeFetch = !env.isProduction && testFetchTransport ? testFetchTransport : fetch;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     let response;
     try {
-      response = await fetch(currentUrl, {
+      response = await activeFetch(currentUrl, {
         method: "GET",
         redirect: "manual",
         signal: controller.signal,
         headers: {
           "User-Agent": "PRESSORA-Editorial-Bot/1.0",
-          Accept: "text/html, text/plain;q=0.9",
+          Accept: accept,
         },
       });
     } catch (err) {
@@ -162,42 +218,154 @@ export const fetchSafeSourceContent = async (rawUrl) => {
     }
 
     if (!response.ok) {
+      const upstreamStatus =
+        response.status === 429 || response.status >= 500
+          ? response.status
+          : 400;
       throw new ApiError(
-        400,
+        upstreamStatus,
         `Source URL responded with HTTP status ${response.status}.`
       );
     }
 
     const contentType = (response.headers.get("content-type") || "").toLowerCase();
-    if (
-      !contentType.includes("text/html") &&
-      !contentType.includes("text/plain")
-    ) {
+    const matchesAllowed =
+      allowedContentTypes.length === 0 ||
+      allowedContentTypes.some((type) => contentType.includes(type));
+
+    if (!matchesAllowed) {
       throw new ApiError(
         400,
-        "Source URL must return readable HTML or plain text content."
+        `Source URL returned unsupported content type (${contentType || "unknown"}).`
       );
     }
 
-    const arrayBuf = await response.arrayBuffer();
-    if (arrayBuf.byteLength > MAX_RESPONSE_BYTES) {
-      throw new ApiError(400, "Source page exceeds maximum fetch size (256KB).");
-    }
-
-    const rawText = new TextDecoder("utf-8", { fatal: false }).decode(arrayBuf);
-    const cleaned = extractPlainTextFromHtml(rawText);
-    if (cleaned.length < 40) {
-      throw new ApiError(
-        400,
-        "Source URL did not contain enough readable article text."
-      );
-    }
-
+    const rawText = await readResponseWithLimit(response, maxBytes);
     return {
       finalUrl: currentUrl,
-      extractedText: cleaned,
+      contentType,
+      rawText,
     };
   }
 
   throw new ApiError(400, "Unable to fetch source URL safely.");
+};
+
+const extractPlainTextFromHtml = (html = "", limit = 12000) => {
+  const withoutScripts = String(html)
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ");
+
+  return withoutScripts.replace(/\s+/g, " ").trim().slice(0, limit);
+};
+
+const decodeBasicEntities = (text = "") =>
+  String(text)
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const extractMetaAttribute = (html, keys = []) => {
+  for (const key of keys) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const patterns = [
+      new RegExp(
+        `<meta[^>]+(?:name|property)=["']${escaped}["'][^>]+content=["']([^"']+)["'][^>]*>`,
+        "i"
+      ),
+      new RegExp(
+        `<meta[^>]+content=["']([^"']+)["'][^>]+(?:name|property)=["']${escaped}["'][^>]*>`,
+        "i"
+      ),
+    ];
+    for (const pattern of patterns) {
+      const match = html.match(pattern);
+      if (match && match[1]) {
+        return decodeBasicEntities(match[1]);
+      }
+    }
+  }
+  return "";
+};
+
+export const extractHtmlMetadataAndExcerpt = (html = "", baseUrl = "") => {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const htmlLangMatch = html.match(/<html[^>]+lang=["']([^"']+)["']/i);
+  const rawTitle =
+    extractMetaAttribute(html, ["og:title", "twitter:title"]) ||
+    (titleMatch ? decodeBasicEntities(titleMatch[1]) : "");
+
+  const metaDescription = extractMetaAttribute(html, [
+    "og:description",
+    "description",
+    "twitter:description",
+  ]);
+  const author = extractMetaAttribute(html, ["author", "article:author", "parsely-author"]);
+  const publishedRaw = extractMetaAttribute(html, [
+    "article:published_time",
+    "publishdate",
+    "pubdate",
+    "og:updated_time",
+  ]);
+
+  let imageUrl = extractMetaAttribute(html, ["og:image", "twitter:image"]);
+  if (imageUrl && baseUrl) {
+    try {
+      const resolved = new URL(imageUrl, baseUrl);
+      imageUrl = ["http:", "https:"].includes(resolved.protocol)
+        ? resolved.toString()
+        : "";
+    } catch {
+      imageUrl = "";
+    }
+  }
+
+  const plainExcerpt = extractPlainTextFromHtml(html, 900);
+  const excerpt = (metaDescription || plainExcerpt).slice(0, 900).trim();
+
+  let publishedAt = null;
+  if (publishedRaw) {
+    const parsedDate = new Date(publishedRaw);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      publishedAt = parsedDate;
+    }
+  }
+
+  return {
+    headline: rawTitle.slice(0, 260),
+    excerpt,
+    author: author.slice(0, 160),
+    publishedAt,
+    imageUrl: imageUrl.slice(0, 600),
+    langHint: (htmlLangMatch?.[1] || "").slice(0, 32),
+  };
+};
+
+export const fetchSafeSourceContent = async (rawUrl) => {
+  const { finalUrl, rawText } = await fetchSafeExternalText(rawUrl, {
+    accept: "text/html, text/plain;q=0.9",
+    timeoutMs: FETCH_TIMEOUT_MS,
+    maxBytes: MAX_RESPONSE_BYTES,
+    allowedContentTypes: ["text/html", "text/plain"],
+  });
+
+  const cleaned = extractPlainTextFromHtml(rawText, 12000);
+  if (cleaned.length < 40) {
+    throw new ApiError(
+      400,
+      "Source URL did not contain enough readable article text."
+    );
+  }
+
+  return {
+    finalUrl,
+    extractedText: cleaned,
+  };
 };

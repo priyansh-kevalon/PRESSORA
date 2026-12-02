@@ -32,6 +32,11 @@ import EditionsPage from "../pages/EditionsPage.jsx";
 import CreateEditionPage from "../pages/CreateEditionPage.jsx";
 import EditionDetailPage from "../pages/EditionDetailPage.jsx";
 import AiNewsroomPage from "../pages/AiNewsroomPage.jsx";
+import NewsSourcesPage from "../pages/NewsSourcesPage.jsx";
+import NewsSourceDetailPage from "../pages/NewsSourceDetailPage.jsx";
+import NewsSourceHistoryPage from "../pages/NewsSourceHistoryPage.jsx";
+import CollectedNewsPage from "../pages/CollectedNewsPage.jsx";
+import NewsImportPage from "../pages/NewsImportPage.jsx";
 import DashboardModulePage from "../pages/DashboardModulePage.jsx";
 import SystemStatusPage from "../pages/SystemStatusPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
@@ -120,14 +125,13 @@ const AppRouter = () => (
       />
       <Route
         path="sources"
-        element={
-          <DashboardModulePage
-            category="Ingestion"
-            title="News Sources"
-            description="Configure wire feeds, press briefings, and beat document intake sources for your newsroom."
-          />
-        }
+        element={<Navigate to="/dashboard/news-sources" replace />}
       />
+      <Route path="news-sources" element={<NewsSourcesPage />} />
+      <Route path="news-sources/:id" element={<NewsSourceDetailPage />} />
+      <Route path="news-sources/:id/history" element={<NewsSourceHistoryPage />} />
+      <Route path="collected-news" element={<CollectedNewsPage />} />
+      <Route path="news-import" element={<NewsImportPage />} />
       <Route path="newspapers" element={<NewspapersPage />} />
       <Route
         path="newspapers/:newspaperId"

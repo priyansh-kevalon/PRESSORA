@@ -12,7 +12,8 @@ export const DASHBOARD_NAV_GROUPS = [
     group: "Automation & Print",
     items: [
       { id: "ai-newsroom", label: "AI Newsroom", to: "/dashboard/ai-newsroom", icon: "Sparkles" },
-      { id: "sources", label: "News Sources", to: "/dashboard/sources", icon: "Rss" },
+      { id: "sources", label: "News Sources", to: "/dashboard/news-sources", icon: "Rss" },
+      { id: "collected-news", label: "Collected News", to: "/dashboard/collected-news", icon: "Newspaper" },
       { id: "newspapers", label: "Newspapers", to: "/dashboard/newspapers", icon: "Newspaper" },
       { id: "editions", label: "Editions", to: "/dashboard/editions", icon: "Layers" },
       { id: "media", label: "Media Library", to: "/dashboard/media", icon: "Image" },

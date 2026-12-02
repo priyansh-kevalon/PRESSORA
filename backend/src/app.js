@@ -14,6 +14,9 @@ import newspaperRoutes from "./routes/newspaperRoutes.js";
 import editionRoutes from "./routes/editionRoutes.js";
 import mediaRoutes from "./routes/mediaRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
+import newsSourceRoutes from "./routes/newsSourceRoutes.js";
+import collectedNewsRoutes from "./routes/collectedNewsRoutes.js";
+import newsImportRoutes from "./routes/newsImportRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -71,6 +74,9 @@ const createApp = () => {
   app.use("/api/editions", editionRoutes);
   app.use("/api/media", mediaRoutes);
   app.use("/api/ai", aiRoutes);
+  app.use("/api/news-sources", newsSourceRoutes);
+  app.use("/api/collected-news", collectedNewsRoutes);
+  app.use("/api/news-import", newsImportRoutes);
   app.use(env.apiPrefix, apiRoutes);
 
   app.use(notFound);

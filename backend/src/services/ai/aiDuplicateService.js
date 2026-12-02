@@ -25,14 +25,14 @@ const STOP_WORDS = new Set([
   "as",
 ]);
 
-const normalizeWords = (text = "") =>
+export const normalizeWords = (text = "") =>
   String(text)
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
     .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
 
-const computeJaccard = (setA, setB) => {
+export const computeJaccard = (setA, setB) => {
   if (setA.size === 0 || setB.size === 0) return 0;
   let intersection = 0;
   for (const item of setA) {
@@ -51,7 +51,7 @@ const buildBigrams = (str = "") => {
   return grams;
 };
 
-const computeDice = (textA, textB) => {
+export const computeDice = (textA, textB) => {
   const a = buildBigrams(textA);
   const b = buildBigrams(textB);
   if (a.size === 0 || b.size === 0) return 0;
@@ -60,6 +60,34 @@ const computeDice = (textA, textB) => {
     if (b.has(g)) overlap += 1;
   }
   return (2 * overlap) / (a.size + b.size);
+};
+
+export const computeTextSimilarity = ({
+  titleA = "",
+  bodyA = "",
+  titleB = "",
+  bodyB = "",
+}) => {
+  const titleWordsA = new Set(normalizeWords(titleA));
+  const titleWordsB = new Set(normalizeWords(titleB));
+  const titleJaccard = computeJaccard(titleWordsA, titleWordsB);
+  const titleDice = computeDice(titleA, titleB);
+  const titleScore = Math.max(titleJaccard, titleDice);
+
+  const bodyTokensA = new Set(normalizeWords(`${titleA} ${bodyA}`));
+  const bodyTokensB = new Set(normalizeWords(`${titleB} ${bodyB}`));
+  const bodyJaccard = computeJaccard(bodyTokensA, bodyTokensB);
+
+  const combinedScore = Number(
+    Math.min(1, titleScore * 0.6 + bodyJaccard * 0.4).toFixed(3)
+  );
+
+  return {
+    titleScore,
+    bodyJaccard,
+    combinedScore,
+    similarityScore: Math.round(combinedScore * 100),
+  };
 };
 
 export const checkOrganizationDuplicates = async ({

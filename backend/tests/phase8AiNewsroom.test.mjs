@@ -226,7 +226,23 @@ test("Phase 8 AI Newsroom, Mocked Provider Services, Security & Workflow Integra
       );
       assert.equal(statusRes.status, 200);
       assert.equal(statusRes.body.data.configured, false);
+      assert.ok(statusRes.body.data.configurationIssue);
 
+      // Unsupported provider also reports clear configurationIssue and returns 503
+      env.ai.provider = "unsupported_vendor";
+      env.ai.apiKey = "dummy-test-value-never-used";
+      const badProviderStatus = await org1Admin.client.request(
+        "GET",
+        "/api/ai/status",
+        null,
+        { headers: { "x-organization-id": org1.id } }
+      );
+      assert.equal(badProviderStatus.status, 200);
+      assert.equal(badProviderStatus.body.data.configured, false);
+      assert.match(badProviderStatus.body.data.configurationIssue, /Unsupported AI_PROVIDER/i);
+
+      env.ai.provider = "";
+      env.ai.apiKey = "";
       const genRes = await org1Journalist.client.request(
         "POST",
         "/api/ai/news/generate",
@@ -343,6 +359,43 @@ test("Phase 8 AI Newsroom, Mocked Provider Services, Security & Workflow Integra
     );
     assert.equal(retryRes.status, 200);
     assert.equal(attempts, 2);
+
+    // Invalid upstream credentials (HTTP 401) must fail cleanly on first attempt without retrying
+    const origFetch = globalThis.fetch;
+    env.ai.provider = "openai";
+    env.ai.apiKey = "invalid-credential-sample";
+    setAiProviderTransportForTesting(null);
+    let upstreamCalls = 0;
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).includes("api.openai.com")) {
+        upstreamCalls += 1;
+        return new Response(JSON.stringify({ error: { message: "Incorrect API key" } }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return origFetch(url, opts);
+    };
+    try {
+      const invalidAuthRes = await org1Journalist.client.request(
+        "POST",
+        "/api/ai/summarize",
+        {
+          content:
+            "The city council approved a 12 million dollar transit modernization fund on Tuesday.",
+        },
+        { headers: { "x-organization-id": org1.id } }
+      );
+      assert.equal(invalidAuthRes.status, 502);
+      assert.equal(upstreamCalls, 1);
+      assert.match(invalidAuthRes.body.message, /rejected authentication credentials/i);
+      assert.equal(invalidAuthRes.body.message.includes("invalid-credential-sample"), false);
+    } finally {
+      globalThis.fetch = origFetch;
+      env.ai.provider = "";
+      env.ai.apiKey = "";
+    }
+
     env.ai.maxRetries = origRetries;
   });
 

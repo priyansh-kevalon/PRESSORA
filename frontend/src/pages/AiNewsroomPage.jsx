@@ -30,6 +30,7 @@ import {
 } from "../components/dashboard/AiNewsroomPanels.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
 import { fetchAiArticleById, fetchAiStatus } from "../services/aiService.js";
+import { fetchCollectedNewsById } from "../services/newsSourceService.js";
 import {
   fetchNewspaperCategories,
   fetchNewspapers,
@@ -92,6 +93,7 @@ const INITIAL_DRAFT = {
 const AiNewsroomPage = () => {
   const [searchParams] = useSearchParams();
   const articleIdParam = searchParams.get("articleId") || "";
+  const collectedNewsIdParam = searchParams.get("collectedNewsId") || "";
   const { activeOrganization, activeRole } = useOrganization();
   const orgId = activeOrganization?.id || "";
 
@@ -113,15 +115,21 @@ const AiNewsroomPage = () => {
       const requests = [fetchAiStatus(), fetchNewspapers({ limit: 50 })];
       if (articleIdParam) {
         requests.push(fetchAiArticleById(articleIdParam).catch(() => null));
+      } else if (collectedNewsIdParam) {
+        requests.push(
+          fetchCollectedNewsById(collectedNewsIdParam).catch(() => null)
+        );
       }
-      const [statusRes, npRes, artRes] = await Promise.all(requests);
+      const [statusRes, npRes, extraRes] = await Promise.all(requests);
       setAiStatus(statusRes?.data || null);
       const npList = (npRes?.data?.newspapers || []).filter(
         (n) => n.status !== "Archived"
       );
       setNewspapers(npList);
 
-      const loadedArticle = artRes?.data?.article;
+      const loadedArticle = articleIdParam ? extraRes?.data?.article : null;
+      const loadedCollected = !loadedArticle ? extraRes?.data?.item : null;
+
       if (loadedArticle) {
         setDraft({
           savedArticleId: loadedArticle.id,
@@ -140,13 +148,40 @@ const AiNewsroomPage = () => {
           aiMetadata: loadedArticle.aiMetadata || INITIAL_DRAFT.aiMetadata,
           translations: loadedArticle.translations || [],
         });
+      } else if (loadedCollected) {
+        setDraft({
+          ...INITIAL_DRAFT,
+          title: loadedCollected.headline || "",
+          summary:
+            loadedCollected.shortSummary || loadedCollected.excerpt || "",
+          content:
+            loadedCollected.content ||
+            loadedCollected.excerpt ||
+            loadedCollected.shortSummary ||
+            "",
+          section: loadedCollected.category || "General",
+          language: loadedCollected.language || "English",
+          sourceInfo: {
+            url: loadedCollected.originalUrl || "",
+            attribution: `Collected from ${
+              loadedCollected.source?.name ||
+              loadedCollected.sourceNameSnapshot ||
+              "External Source"
+            }`,
+          },
+          aiMetadata: {
+            ...INITIAL_DRAFT.aiMetadata,
+            isAiGenerated: false,
+            requiresHumanVerification: true,
+          },
+        });
       }
     } catch {
       setAiStatus({ configured: false });
     } finally {
       setLoading(false);
     }
-  }, [orgId, articleIdParam]);
+  }, [orgId, articleIdParam, collectedNewsIdParam]);
 
   useEffect(() => {
     loadContext();

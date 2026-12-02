@@ -49,3 +49,17 @@ export const aiRateLimiter = rateLimit({
     "AI newsroom rate limit reached. Please wait a few minutes before running another AI request."
   ),
 });
+
+/**
+ * Per-user rate limiter for manual RSS/URL fetch & import operations.
+ */
+export const newsIngestionRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => env.rss.importRateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || "anonymous-ingestion",
+  handler: createLimiterHandler(
+    "News source fetch/import rate limit reached. Please wait a few minutes before trying again."
+  ),
+});

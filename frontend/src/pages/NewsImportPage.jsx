@@ -1,0 +1,548 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  FileText,
+  Globe,
+  Rss,
+} from "lucide-react";
+import { useOrganization } from "../hooks/useOrganization.js";
+import {
+  fetchNewsSources,
+  importManualNews,
+  importNewsFromRss,
+  importNewsFromUrl,
+} from "../services/newsSourceService.js";
+
+const NewsImportPage = () => {
+  const { activeOrganization } = useOrganization();
+  const orgId = activeOrganization?.id || "";
+
+  const [activeTab, setActiveTab] = useState("url");
+  const [sources, setSources] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [resultBanner, setResultBanner] = useState({ type: "", message: "" });
+
+  const [urlForm, setUrlForm] = useState({
+    url: "",
+    headline: "",
+    sourceId: "",
+    category: "",
+    language: "English",
+  });
+
+  const [rssForm, setRssForm] = useState({
+    feedUrl: "",
+    sourceName: "",
+    limit: 10,
+    category: "General",
+    language: "English",
+  });
+
+  const [manualForm, setManualForm] = useState({
+    headline: "",
+    excerpt: "",
+    content: "",
+    author: "",
+    originalUrl: "",
+    sourceId: "",
+    category: "General",
+    language: "English",
+    city: "",
+    state: "",
+    country: "",
+  });
+
+  useEffect(() => {
+    if (!orgId) return;
+    fetchNewsSources({ limit: 50 })
+      .then((res) => setSources(res?.data?.sources || []))
+      .catch(() => setSources([]));
+  }, [orgId]);
+
+  const handleUrlSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setResultBanner({ type: "", message: "" });
+    try {
+      const res = await importNewsFromUrl({
+        url: urlForm.url.trim(),
+        ...(urlForm.headline.trim() && { headline: urlForm.headline.trim() }),
+        ...(urlForm.sourceId && { sourceId: urlForm.sourceId }),
+        ...(urlForm.category.trim() && { category: urlForm.category.trim() }),
+        language: urlForm.language,
+      });
+      setResultBanner({
+        type: "success",
+        message: `Imported "${res?.data?.item?.headline}" to Collected News.`,
+      });
+      setUrlForm({
+        url: "",
+        headline: "",
+        sourceId: "",
+        category: "",
+        language: "English",
+      });
+    } catch (err) {
+      setResultBanner({
+        type: "error",
+        message:
+          err?.response?.data?.message || "Failed to import from Article URL.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRssSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setResultBanner({ type: "", message: "" });
+    try {
+      const res = await importNewsFromRss({
+        feedUrl: rssForm.feedUrl.trim(),
+        ...(rssForm.sourceName.trim() && {
+          sourceName: rssForm.sourceName.trim(),
+        }),
+        limit: Number.parseInt(rssForm.limit, 10) || 10,
+        category: rssForm.category,
+        language: rssForm.language,
+      });
+      setResultBanner({
+        type: "success",
+        message: `Imported ${res?.data?.itemsImported || 0} items (${res?.data?.duplicatesSkipped || 0} duplicates skipped) from "${res?.data?.feedTitle || "RSS"}".`,
+      });
+      setRssForm((p) => ({ ...p, feedUrl: "" }));
+    } catch (err) {
+      setResultBanner({
+        type: "error",
+        message:
+          err?.response?.data?.message || "Failed to import RSS feed URL.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleManualSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setResultBanner({ type: "", message: "" });
+    try {
+      const locationLabel = [
+        manualForm.city,
+        manualForm.state,
+        manualForm.country,
+      ]
+        .map((v) => v.trim())
+        .filter(Boolean)
+        .join(", ");
+
+      const res = await importManualNews({
+        headline: manualForm.headline.trim(),
+        excerpt: manualForm.excerpt.trim(),
+        content: manualForm.content.trim(),
+        author: manualForm.author.trim(),
+        ...(manualForm.originalUrl.trim() && {
+          originalUrl: manualForm.originalUrl.trim(),
+        }),
+        ...(manualForm.sourceId && { sourceId: manualForm.sourceId }),
+        category: manualForm.category,
+        language: manualForm.language,
+        location: {
+          city: manualForm.city.trim(),
+          state: manualForm.state.trim(),
+          country: manualForm.country.trim(),
+          label: locationLabel,
+        },
+      });
+      setResultBanner({
+        type: "success",
+        message: `Collected manual story "${res?.data?.item?.headline}".`,
+      });
+      setManualForm({
+        headline: "",
+        excerpt: "",
+        content: "",
+        author: "",
+        originalUrl: "",
+        sourceId: "",
+        category: "General",
+        language: "English",
+        city: "",
+        state: "",
+        country: "",
+      });
+    } catch (err) {
+      setResultBanner({
+        type: "error",
+        message:
+          err?.response?.data?.message || "Failed to save manual news entry.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs sm:flex-row sm:items-center">
+        <div>
+          <Link
+            to="/dashboard/news-sources"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#0B132B]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to News Sources
+          </Link>
+          <h1 className="mt-2 font-serif text-2xl font-bold text-[#0B132B]">
+            Manual &amp; URL News Import
+          </h1>
+          <p className="mt-1 text-xs text-slate-500">
+            Safely ingest article metadata, on-demand RSS feeds, or field
+            reporter submissions into your organization&apos;s Collected News
+            queue.
+          </p>
+        </div>
+
+        <Link
+          to="/dashboard/collected-news"
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-[#0B132B] hover:bg-slate-50"
+        >
+          View Collected Queue →
+        </Link>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: "url", label: "Import Article URL", icon: Globe },
+          { id: "rss", label: "Import RSS Feed URL", icon: Rss },
+          { id: "manual", label: "Manual News Entry", icon: FileText },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id);
+                setResultBanner({ type: "", message: "" });
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
+                active
+                  ? "bg-[#0B132B] text-white"
+                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {resultBanner.message && (
+        <div
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium ${
+            resultBanner.type === "error"
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-emerald-200 bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            {resultBanner.type === "success" && (
+              <CheckCircle2 className="h-4 w-4" />
+            )}
+            {resultBanner.message}
+          </span>
+          <Link
+            to="/dashboard/collected-news"
+            className="font-semibold underline"
+          >
+            Open Collected News
+          </Link>
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+        {activeTab === "url" && (
+          <form onSubmit={handleUrlSubmit} className="space-y-4">
+            <p className="text-xs text-slate-500">
+              Extracts headline, meta description/excerpt, author, and canonical
+              link cleanly with SSRF protection (never scrapes paywalled full
+              text).
+            </p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Public Article URL *
+                </label>
+                <input
+                  type="url"
+                  required
+                  value={urlForm.url}
+                  onChange={(e) =>
+                    setUrlForm((p) => ({ ...p, url: e.target.value }))
+                  }
+                  placeholder="https://example.org/news/policy-update"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Headline Override (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={urlForm.headline}
+                  onChange={(e) =>
+                    setUrlForm((p) => ({ ...p, headline: e.target.value }))
+                  }
+                  placeholder="Leave blank to extract from page title"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Associate Registered Source (Optional)
+                </label>
+                <select
+                  value={urlForm.sourceId}
+                  onChange={(e) =>
+                    setUrlForm((p) => ({ ...p, sourceId: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Auto-detect hostname</option>
+                  {sources.map((s) => (
+                    <option key={s._id} value={s._id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Category Hint
+                </label>
+                <input
+                  type="text"
+                  value={urlForm.category}
+                  onChange={(e) =>
+                    setUrlForm((p) => ({ ...p, category: e.target.value }))
+                  }
+                  placeholder="Optional (auto-categorized if blank)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Language
+                </label>
+                <select
+                  value={urlForm.language}
+                  onChange={(e) =>
+                    setUrlForm((p) => ({ ...p, language: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="English">English</option>
+                  <option value="Gujarati">Gujarati</option>
+                  <option value="Hindi">Hindi</option>
+                </select>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-xl bg-[#0B132B] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#132043] disabled:opacity-50"
+            >
+              {submitting ? "Importing..." : "Import URL Metadata"}
+            </button>
+          </form>
+        )}
+
+        {activeTab === "rss" && (
+          <form onSubmit={handleRssSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  RSS / Atom Feed URL *
+                </label>
+                <input
+                  type="url"
+                  required
+                  value={rssForm.feedUrl}
+                  onChange={(e) =>
+                    setRssForm((p) => ({ ...p, feedUrl: e.target.value }))
+                  }
+                  placeholder="https://example.org/rss.xml"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Source Label (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={rssForm.sourceName}
+                  onChange={(e) =>
+                    setRssForm((p) => ({ ...p, sourceName: e.target.value }))
+                  }
+                  placeholder="Regional Wire Feed"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Max Items to Import
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={rssForm.limit}
+                  onChange={(e) =>
+                    setRssForm((p) => ({ ...p, limit: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-xl bg-[#0B132B] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#132043] disabled:opacity-50"
+            >
+              {submitting ? "Fetching Feed..." : "Import RSS Items"}
+            </button>
+          </form>
+        )}
+
+        {activeTab === "manual" && (
+          <form onSubmit={handleManualSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Headline *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={260}
+                  value={manualForm.headline}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, headline: e.target.value }))
+                  }
+                  placeholder="Municipal water pipeline upgrade announced..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Short Excerpt / Lead Summary
+                </label>
+                <textarea
+                  rows={2}
+                  value={manualForm.excerpt}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, excerpt: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Press Release / Field Notes Content
+                </label>
+                <textarea
+                  rows={4}
+                  value={manualForm.content}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, content: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Reporter / Attribution Author
+                </label>
+                <input
+                  type="text"
+                  value={manualForm.author}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, author: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Reference URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={manualForm.originalUrl}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, originalUrl: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Category
+                </label>
+                <input
+                  type="text"
+                  value={manualForm.category}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, category: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Language
+                </label>
+                <select
+                  value={manualForm.language}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, language: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="English">English</option>
+                  <option value="Gujarati">Gujarati</option>
+                  <option value="Hindi">Hindi</option>
+                </select>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-xl bg-[#0B132B] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#132043] disabled:opacity-50"
+            >
+              {submitting ? "Saving..." : "Submit Manual News Entry"}
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default NewsImportPage;

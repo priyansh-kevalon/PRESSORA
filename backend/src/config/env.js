@@ -64,6 +64,30 @@ const env = {
       1
     ),
   },
+  rss: {
+    schedulerEnabled: process.env.RSS_SCHEDULER_ENABLED !== "false",
+    pollIntervalMs: Math.max(
+      Number.parseInt(process.env.RSS_POLL_INTERVAL_MS || "60000", 10) || 60000,
+      5000
+    ),
+    fetchTimeoutMs: Math.max(
+      Number.parseInt(process.env.RSS_FETCH_TIMEOUT_MS || "10000", 10) || 10000,
+      1000
+    ),
+    maxFeedBytes: Math.max(
+      Number.parseInt(process.env.RSS_MAX_FEED_BYTES || "1048576", 10) ||
+        1048576,
+      65536
+    ),
+    lockLeaseMs: Math.max(
+      Number.parseInt(process.env.RSS_LOCK_LEASE_MS || "120000", 10) || 120000,
+      15000
+    ),
+    importRateLimitMax: Math.max(
+      Number.parseInt(process.env.RSS_IMPORT_RATE_LIMIT_MAX || "40", 10) || 40,
+      1
+    ),
+  },
 };
 
 export default env;

@@ -34,12 +34,31 @@ export const getAiConfig = () => {
   const provider = env.ai.provider;
   const apiKey = env.ai.apiKey;
   const model = env.ai.model || DEFAULT_MODELS[provider] || "";
-  const configured = Boolean(
-    provider && apiKey && SUPPORTED_PROVIDERS.has(provider)
-  );
+
+  let configurationIssue = "";
+  if (!provider && !apiKey) {
+    configurationIssue = "AI_PROVIDER and AI_API_KEY are not set.";
+  } else if (!provider) {
+    configurationIssue = "AI_PROVIDER is not set.";
+  } else if (!SUPPORTED_PROVIDERS.has(provider)) {
+    configurationIssue = `Unsupported AI_PROVIDER "${provider}". Supported: ${Array.from(
+      SUPPORTED_PROVIDERS
+    ).join(", ")}.`;
+  } else if (!apiKey) {
+    configurationIssue = `AI_API_KEY is missing for provider "${provider}".`;
+  } else if (
+    env.ai.baseUrl &&
+    !/^https?:\/\/.+/i.test(env.ai.baseUrl)
+  ) {
+    configurationIssue =
+      "AI_API_BASE_URL must begin with http:// or https://.";
+  }
+
+  const configured = !configurationIssue;
 
   return {
     configured,
+    configurationIssue,
     provider,
     model,
     baseUrl: env.ai.baseUrl,
@@ -58,8 +77,47 @@ export const getPublicAiStatus = (isAdmin = false) => {
       model: cfg.model || null,
       timeoutMs: cfg.timeoutMs,
       maxRetries: cfg.maxRetries,
+      ...(cfg.configurationIssue && {
+        configurationIssue: cfg.configurationIssue,
+      }),
     }),
   };
+};
+
+const buildProviderHttpError = (status) => {
+  if (status === 401 || status === 403) {
+    const err = new ApiError(
+      502,
+      `AI provider rejected authentication credentials (HTTP ${status}). Verify AI_API_KEY and AI_PROVIDER.`
+    );
+    err.httpStatus = status;
+    return err;
+  }
+
+  if (status === 404) {
+    const err = new ApiError(
+      502,
+      "Configured AI model or endpoint was not found by provider (HTTP 404). Verify AI_MODEL and AI_API_BASE_URL."
+    );
+    err.httpStatus = status;
+    return err;
+  }
+
+  if (status === 400) {
+    const err = new ApiError(
+      502,
+      "AI provider rejected the request payload or model configuration (HTTP 400)."
+    );
+    err.httpStatus = status;
+    return err;
+  }
+
+  const err = new ApiError(
+    RETRYABLE_STATUSES.has(status) ? 503 : 502,
+    `AI provider returned temporary or upstream error (HTTP ${status}).`
+  );
+  err.httpStatus = status;
+  return err;
 };
 
 const parseJsonFromModelText = (rawText) => {
@@ -142,12 +200,7 @@ const callOpenAiCompatible = async ({ cfg, systemPrompt, userPrompt, temperature
   );
 
   if (!response.ok) {
-    const err = new ApiError(
-      RETRYABLE_STATUSES.has(response.status) ? 503 : 502,
-      `AI provider returned HTTP ${response.status}.`
-    );
-    err.httpStatus = response.status;
-    throw err;
+    throw buildProviderHttpError(response.status);
   }
 
   const data = await response.json().catch(() => null);
@@ -188,12 +241,7 @@ const callGemini = async ({ cfg, systemPrompt, userPrompt, temperature }) => {
   );
 
   if (!response.ok) {
-    const err = new ApiError(
-      RETRYABLE_STATUSES.has(response.status) ? 503 : 502,
-      `AI provider returned HTTP ${response.status}.`
-    );
-    err.httpStatus = response.status;
-    throw err;
+    throw buildProviderHttpError(response.status);
   }
 
   const data = await response.json().catch(() => null);
@@ -233,12 +281,7 @@ const callAnthropic = async ({ cfg, systemPrompt, userPrompt, temperature }) => 
   );
 
   if (!response.ok) {
-    const err = new ApiError(
-      RETRYABLE_STATUSES.has(response.status) ? 503 : 502,
-      `AI provider returned HTTP ${response.status}.`
-    );
-    err.httpStatus = response.status;
-    throw err;
+    throw buildProviderHttpError(response.status);
   }
 
   const data = await response.json().catch(() => null);
