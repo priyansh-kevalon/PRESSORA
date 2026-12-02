@@ -186,6 +186,19 @@ export const validateCreateArticle = [
     .trim()
     .isLength({ max: 60 })
     .withMessage("Section cannot exceed 60 characters"),
+  body("newspaperId")
+    .optional({ nullable: true, checkFalsy: true })
+    .isMongoId()
+    .withMessage("Invalid newspaper ID"),
+  body("categoryId")
+    .optional({ nullable: true, checkFalsy: true })
+    .isMongoId()
+    .withMessage("Invalid category ID"),
+  body("language")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ min: 2, max: 60 })
+    .withMessage("Language must be between 2 and 60 characters"),
   body("summary")
     .optional()
     .trim()

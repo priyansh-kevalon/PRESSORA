@@ -127,6 +127,10 @@ authApiClient.interceptors.request.use(async (config) => {
     config.headers["X-Organization-Id"] = cachedOrganizationId;
   }
 
+  if (typeof FormData !== "undefined" && config.data instanceof FormData) {
+    delete config.headers["Content-Type"];
+  }
+
   return config;
 });
 

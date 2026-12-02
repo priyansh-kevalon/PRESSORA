@@ -26,6 +26,11 @@ import OrganizationSettingsPage from "../pages/OrganizationSettingsPage.jsx";
 import UserManagementPage from "../pages/UserManagementPage.jsx";
 import UserProfilePage from "../pages/UserProfilePage.jsx";
 import AcceptInvitationPage from "../pages/AcceptInvitationPage.jsx";
+import NewspapersPage from "../pages/NewspapersPage.jsx";
+import NewspaperDetailsPage from "../pages/NewspaperDetailsPage.jsx";
+import EditionsPage from "../pages/EditionsPage.jsx";
+import CreateEditionPage from "../pages/CreateEditionPage.jsx";
+import EditionDetailPage from "../pages/EditionDetailPage.jsx";
 import DashboardModulePage from "../pages/DashboardModulePage.jsx";
 import SystemStatusPage from "../pages/SystemStatusPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
@@ -127,26 +132,21 @@ const AppRouter = () => (
           />
         }
       />
+      <Route path="newspapers" element={<NewspapersPage />} />
       <Route
-        path="newspapers"
+        path="newspapers/:newspaperId"
+        element={<NewspaperDetailsPage />}
+      />
+      <Route path="editions" element={<EditionsPage />} />
+      <Route
+        path="editions/create"
         element={
-          <DashboardModulePage
-            category="Print Production"
-            title="Newspapers"
-            description="Define broadsheet and tabloid publication templates, section grids, and masthead layouts."
-          />
+          <RoleProtectedRoute allowedRoles={["Admin", "Editor"]}>
+            <CreateEditionPage />
+          </RoleProtectedRoute>
         }
       />
-      <Route
-        path="editions"
-        element={
-          <DashboardModulePage
-            category="Distribution"
-            title="Editions"
-            description="Schedule daily print cutoffs, regional language editions, and synchronized PDF e-paper exports."
-          />
-        }
-      />
+      <Route path="editions/:editionId" element={<EditionDetailPage />} />
       <Route
         path="media"
         element={

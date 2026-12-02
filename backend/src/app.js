@@ -10,6 +10,9 @@ import userRoutes from "./routes/userRoutes.js";
 import organizationRoutes from "./routes/organizationRoutes.js";
 import invitationRoutes from "./routes/invitationRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
+import newspaperRoutes from "./routes/newspaperRoutes.js";
+import editionRoutes from "./routes/editionRoutes.js";
+import mediaRoutes from "./routes/mediaRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -63,6 +66,9 @@ const createApp = () => {
   app.use("/api/organizations", organizationRoutes);
   app.use("/api/invitations", invitationRoutes);
   app.use("/api/dashboard", dashboardRoutes);
+  app.use("/api/newspapers", newspaperRoutes);
+  app.use("/api/editions", editionRoutes);
+  app.use("/api/media", mediaRoutes);
   app.use(env.apiPrefix, apiRoutes);
 
   app.use(notFound);

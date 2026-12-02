@@ -1,6 +1,9 @@
 import ApiError from "../utils/ApiError.js";
 import Article, { ARTICLE_STATUSES } from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
+import Newspaper, { NEWSPAPER_STATUSES } from "../models/Newspaper.js";
+import NewspaperCategory from "../models/NewspaperCategory.js";
+import Edition, { EDITION_STATUSES } from "../models/Edition.js";
 import OrganizationMembership, {
   MEMBERSHIP_STATUSES,
 } from "../models/OrganizationMembership.js";
@@ -36,6 +39,20 @@ const buildEmptyOverview = (user) => ({
     mySubmitted: 0,
     myPublished: 0,
   },
+  newspaperStats: {
+    totalNewspapers: 0,
+    activeNewspapers: 0,
+    inactiveNewspapers: 0,
+    archivedNewspapers: 0,
+  },
+  editionStats: {
+    totalEditions: 0,
+    draftEditions: 0,
+    readyForReviewEditions: 0,
+    scheduledEditions: 0,
+    publishedEditions: 0,
+  },
+  recentEditions: [],
   memberCount: 0,
 });
 
@@ -51,7 +68,14 @@ export const fetchDashboardOverview = async ({
   const orgMatch = { organization: organization._id };
   const personalMatch = { organization: organization._id, author: user._id };
 
-  const [orgCounts, personalCounts, memberCount] = await Promise.all([
+  const [
+    orgCounts,
+    personalCounts,
+    memberCount,
+    newspaperCounts,
+    editionCounts,
+    recentEditions,
+  ] = await Promise.all([
     Article.aggregate([
       { $match: orgMatch },
       { $group: { _id: "$status", count: { $sum: 1 } } },
@@ -64,6 +88,18 @@ export const fetchDashboardOverview = async ({
       organization: organization._id,
       status: MEMBERSHIP_STATUSES.ACTIVE,
     }),
+    Newspaper.aggregate([
+      { $match: orgMatch },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    Edition.aggregate([
+      { $match: orgMatch },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    Edition.find(orgMatch)
+      .populate("newspaper", "name slug primaryColor")
+      .sort({ publicationDate: -1, updatedAt: -1 })
+      .limit(5),
   ]);
 
   const toMap = (rows) =>
@@ -74,6 +110,8 @@ export const fetchDashboardOverview = async ({
 
   const orgMap = toMap(orgCounts);
   const myMap = toMap(personalCounts);
+  const newsMap = toMap(newspaperCounts);
+  const edMap = toMap(editionCounts);
 
   const draftArticles = orgMap[ARTICLE_STATUSES.DRAFT] || 0;
   const submitted = orgMap[ARTICLE_STATUSES.SUBMITTED] || 0;
@@ -97,6 +135,9 @@ export const fetchDashboardOverview = async ({
   const myPublished = myMap[ARTICLE_STATUSES.PUBLISHED] || 0;
   const myArticles = Object.values(myMap).reduce((sum, n) => sum + n, 0);
 
+  const totalNewspapers = Object.values(newsMap).reduce((sum, n) => sum + n, 0);
+  const totalEditions = Object.values(edMap).reduce((sum, n) => sum + n, 0);
+
   return {
     hasOrganization: true,
     organization: organization.toSafeObject(),
@@ -115,6 +156,37 @@ export const fetchDashboardOverview = async ({
       mySubmitted,
       myPublished,
     },
+    newspaperStats: {
+      totalNewspapers,
+      activeNewspapers: newsMap[NEWSPAPER_STATUSES.ACTIVE] || 0,
+      inactiveNewspapers: newsMap[NEWSPAPER_STATUSES.INACTIVE] || 0,
+      archivedNewspapers: newsMap[NEWSPAPER_STATUSES.ARCHIVED] || 0,
+    },
+    editionStats: {
+      totalEditions,
+      draftEditions: edMap[EDITION_STATUSES.DRAFT] || 0,
+      readyForReviewEditions: edMap[EDITION_STATUSES.READY_FOR_REVIEW] || 0,
+      scheduledEditions: edMap[EDITION_STATUSES.SCHEDULED] || 0,
+      publishedEditions: edMap[EDITION_STATUSES.PUBLISHED] || 0,
+    },
+    recentEditions: recentEditions.map((ed) => ({
+      id: ed._id.toString(),
+      name: ed.name,
+      editionCode: ed.editionCode,
+      publicationDate: ed.publicationDate,
+      language: ed.language,
+      status: ed.status,
+      articleCount: Array.isArray(ed.selectedArticles)
+        ? ed.selectedArticles.length
+        : 0,
+      newspaper: ed.newspaper
+        ? {
+            id: ed.newspaper._id.toString(),
+            name: ed.newspaper.name,
+            primaryColor: ed.newspaper.primaryColor,
+          }
+        : null,
+    })),
     memberCount,
   };
 };
@@ -151,6 +223,8 @@ export const fetchRecentArticles = async ({
   const articles = await Article.find(query)
     .populate("author", "fullName email")
     .populate("reviewedBy", "fullName")
+    .populate("newspaper", "name slug")
+    .populate("category", "name slug")
     .sort({ updatedAt: -1 })
     .limit(safeLimit);
 
@@ -160,8 +234,15 @@ export const fetchRecentArticles = async ({
       id: doc._id.toString(),
       title: doc.title,
       section: doc.section,
+      language: doc.language || "English",
       summary: doc.summary,
       status: doc.status,
+      newspaper: doc.newspaper
+        ? { id: doc.newspaper._id.toString(), name: doc.newspaper.name, slug: doc.newspaper.slug }
+        : null,
+      category: doc.category
+        ? { id: doc.category._id.toString(), name: doc.category.name, slug: doc.category.slug }
+        : null,
       author: doc.author
         ? {
             id: doc.author._id.toString(),
@@ -334,12 +415,55 @@ export const createArticleInOrganization = async ({
   summary = "",
   content = "",
   status = ARTICLE_STATUSES.DRAFT,
+  newspaperId = null,
+  categoryId = null,
+  language = "English",
 }) => {
+  let resolvedNewspaperId = null;
+  let resolvedCategoryId = null;
+  let resolvedSection = section.trim() || "General";
+
+  if (newspaperId) {
+    const newspaper = await Newspaper.findOne({
+      _id: newspaperId,
+      organization: organization._id,
+    });
+    if (!newspaper) {
+      throw new ApiError(404, "Selected newspaper not found in this organization.");
+    }
+    resolvedNewspaperId = newspaper._id;
+  }
+
+  if (categoryId) {
+    const category = await NewspaperCategory.findOne({
+      _id: categoryId,
+      organization: organization._id,
+    });
+    if (!category) {
+      throw new ApiError(404, "Selected category not found in this organization.");
+    }
+    if (
+      resolvedNewspaperId &&
+      category.newspaper.toString() !== resolvedNewspaperId.toString()
+    ) {
+      throw new ApiError(
+        400,
+        "Selected category does not belong to the selected newspaper."
+      );
+    }
+    resolvedNewspaperId = resolvedNewspaperId || category.newspaper;
+    resolvedCategoryId = category._id;
+    resolvedSection = category.name;
+  }
+
   const article = await Article.create({
     organization: organization._id,
     author: user._id,
     title: title.trim(),
-    section: section.trim() || "General",
+    section: resolvedSection,
+    newspaper: resolvedNewspaperId,
+    category: resolvedCategoryId,
+    language: (language || "English").trim() || "English",
     summary: summary.trim(),
     content,
     status,
@@ -363,6 +487,9 @@ export const createArticleInOrganization = async ({
     id: article._id.toString(),
     title: article.title,
     section: article.section,
+    language: article.language,
+    newspaper: resolvedNewspaperId ? resolvedNewspaperId.toString() : null,
+    category: resolvedCategoryId ? resolvedCategoryId.toString() : null,
     summary: article.summary,
     status: article.status,
     createdAt: article.createdAt,

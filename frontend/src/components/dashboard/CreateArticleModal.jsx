@@ -1,17 +1,71 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FilePlus2, Loader2, X } from "lucide-react";
 import { createDashboardArticle } from "../../services/dashboardService.js";
+import {
+  fetchNewspaperCategories,
+  fetchNewspapers,
+} from "../../services/newspaperService.js";
+import { useOrganization } from "../../hooks/useOrganization.js";
 
 const SECTIONS = ["General", "World", "Markets", "Policy", "Technology", "Culture"];
+const LANGUAGES = ["English", "Spanish", "French", "German", "Hindi", "Arabic"];
 
 const CreateArticleModal = ({ open, onClose, onCreated }) => {
+  const { activeOrganization } = useOrganization();
   const [title, setTitle] = useState("");
   const [section, setSection] = useState("General");
+  const [language, setLanguage] = useState("English");
+  const [newspaperId, setNewspaperId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
   const [status, setStatus] = useState("Draft");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [newspapers, setNewspapers] = useState([]);
+  const [categories, setCategories] = useState([]);
+
+  useEffect(() => {
+    if (!open || !activeOrganization?.id) return;
+    let active = true;
+    fetchNewspapers({ limit: 50 })
+      .then((res) => {
+        if (!active) return;
+        const list = (res?.data?.newspapers || []).filter(
+          (n) => n.status !== "Archived"
+        );
+        setNewspapers(list);
+      })
+      .catch(() => {
+        if (active) setNewspapers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, activeOrganization?.id]);
+
+  useEffect(() => {
+    if (!newspaperId) {
+      setCategories([]);
+      setCategoryId("");
+      return;
+    }
+    let active = true;
+    fetchNewspaperCategories(newspaperId, { status: "active" })
+      .then((res) => {
+        if (!active) return;
+        const list = res?.data?.categories || [];
+        setCategories(list);
+        setCategoryId("");
+      })
+      .catch(() => {
+        if (active) setCategories([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [newspaperId]);
 
   if (!open) return null;
 
@@ -24,11 +78,16 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
       return;
     }
 
+    const selectedCat = categories.find((c) => c.id === categoryId);
+
     setSubmitting(true);
     try {
       const response = await createDashboardArticle({
         title: title.trim(),
-        section,
+        section: selectedCat ? selectedCat.name : section,
+        language,
+        ...(newspaperId && { newspaperId }),
+        ...(categoryId && { categoryId }),
         summary: summary.trim(),
         content: content.trim(),
         status,
@@ -37,6 +96,8 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
       setSummary("");
       setContent("");
       setStatus("Draft");
+      setNewspaperId("");
+      setCategoryId("");
       onCreated?.(response?.data?.article);
       onClose();
     } catch (err) {
@@ -53,7 +114,7 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
       aria-modal="true"
       aria-labelledby="create-article-title"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
@@ -106,23 +167,99 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {newspapers.length > 0 && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="article-newspaper"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Newspaper (Optional)
+                </label>
+                <select
+                  id="article-newspaper"
+                  value={newspaperId}
+                  onChange={(e) => setNewspaperId(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+                >
+                  <option value="">Organization-wide</option>
+                  {newspapers.map((np) => (
+                    <option key={np.id} value={np.id}>
+                      {np.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="article-category"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Newspaper Category
+                </label>
+                <select
+                  id="article-category"
+                  disabled={!newspaperId || categories.length === 0}
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B] disabled:bg-slate-50"
+                >
+                  <option value="">
+                    {categories.length === 0
+                      ? "No categories for selection"
+                      : "Select category..."}
+                  </option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {!categoryId && (
+              <div>
+                <label
+                  htmlFor="article-section"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Section
+                </label>
+                <select
+                  id="article-section"
+                  value={section}
+                  onChange={(e) => setSection(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+                >
+                  {SECTIONS.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
               <label
-                htmlFor="article-section"
+                htmlFor="article-language"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Section
+                Language
               </label>
               <select
-                id="article-section"
-                value={section}
-                onChange={(e) => setSection(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none"
+                id="article-language"
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
               >
-                {SECTIONS.map((sec) => (
-                  <option key={sec} value={sec}>
-                    {sec}
+                {LANGUAGES.map((lang) => (
+                  <option key={lang} value={lang}>
+                    {lang}
                   </option>
                 ))}
               </select>
@@ -139,7 +276,7 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
                 id="article-status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
               >
                 <option value="Draft">Draft</option>
                 <option value="Submitted">Submit for Editorial Review</option>
@@ -160,7 +297,7 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               placeholder="Concise two-line editorial summary for copy desk review..."
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none"
             />
           </div>
 
@@ -177,7 +314,7 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="Draft body copy..."
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none"
             />
           </div>
 

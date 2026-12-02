@@ -260,8 +260,102 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
 
           <QuickActionsBar
             hasOrganization={hasOrganization}
+            role={effectiveRole}
             onCreateArticle={() => setCreateArticleOpen(true)}
           />
+
+          {/* Newspaper & Edition Production Metrics */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                  Publications & Editions
+                </h2>
+                <Link
+                  to="/dashboard/newspapers"
+                  className="text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  Open Publications
+                </Link>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                  <p className="text-slate-500">Active Newspapers</p>
+                  <p className="mt-1 font-serif text-2xl font-bold text-[#0B132B]">
+                    {overview?.newspaperStats?.activeNewspapers ?? 0}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    of {overview?.newspaperStats?.totalNewspapers ?? 0} total
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                  <p className="text-slate-500">Total Editions</p>
+                  <p className="mt-1 font-serif text-2xl font-bold text-[#0B132B]">
+                    {overview?.editionStats?.totalEditions ?? 0}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-emerald-700">
+                    {overview?.editionStats?.publishedEditions ?? 0} published
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                  <p className="text-slate-500">Draft Editions</p>
+                  <p className="mt-1 font-serif text-2xl font-bold text-amber-700">
+                    {overview?.editionStats?.draftEditions ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                  <p className="text-slate-500">Scheduled Editions</p>
+                  <p className="mt-1 font-serif text-2xl font-bold text-purple-700">
+                    {overview?.editionStats?.scheduledEditions ?? 0}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-7">
+              <div className="flex items-center justify-between">
+                <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                  Recent Editions
+                </h2>
+                <Link
+                  to="/dashboard/editions"
+                  className="text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  All Editions
+                </Link>
+              </div>
+              {!overview?.recentEditions || overview.recentEditions.length === 0 ? (
+                <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-5 text-xs text-slate-500">
+                  No newspaper editions scheduled yet for this organization.
+                </p>
+              ) : (
+                <ul className="mt-4 space-y-2.5">
+                  {overview.recentEditions.map((ed) => (
+                    <li
+                      key={ed.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <Link
+                          to={`/dashboard/editions/${ed.id}`}
+                          className="truncate font-semibold text-[#0B132B] hover:text-blue-700"
+                        >
+                          {ed.name}
+                        </Link>
+                        <p className="text-[11px] text-slate-500">
+                          {ed.newspaper?.name || "Publication"} · {ed.editionCode} ·{" "}
+                          {ed.articleCount ?? 0} articles
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                        {ed.status}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
 
           <EditorialWorkflowPanel stages={workflow.stages || []} />
 

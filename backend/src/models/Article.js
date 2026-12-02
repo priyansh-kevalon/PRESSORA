@@ -36,6 +36,24 @@ const articleSchema = new mongoose.Schema(
       trim: true,
       maxlength: [60, "Section cannot exceed 60 characters"],
     },
+    newspaper: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Newspaper",
+      default: null,
+      index: true,
+    },
+    category: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "NewspaperCategory",
+      default: null,
+      index: true,
+    },
+    language: {
+      type: String,
+      default: "English",
+      trim: true,
+      maxlength: [60, "Language cannot exceed 60 characters"],
+    },
     summary: {
       type: String,
       default: "",

@@ -85,6 +85,9 @@ export const createDashboardArticle = asyncHandler(async (req, res) => {
     summary: req.body.summary,
     content: req.body.content,
     status: req.body.status,
+    newspaperId: req.body.newspaperId || null,
+    categoryId: req.body.categoryId || null,
+    language: req.body.language || "English",
   });
 
   res

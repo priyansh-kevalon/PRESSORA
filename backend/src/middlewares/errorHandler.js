@@ -33,6 +33,13 @@ const normalizeError = (err) => {
     return new ApiError(400, "Malformed JSON payload");
   }
 
+  if (err.name === "MulterError") {
+    if (err.code === "LIMIT_FILE_SIZE") {
+      return new ApiError(400, "Uploaded file exceeds maximum allowed size (2MB).");
+    }
+    return new ApiError(400, err.message || "Invalid file upload request.");
+  }
+
   const statusCode = err.statusCode || err.status || 500;
   const message =
     statusCode === 500 && env.isProduction
