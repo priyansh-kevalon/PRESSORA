@@ -88,7 +88,7 @@ const NewsImportPage = () => {
       setResultBanner({
         type: "error",
         message:
-          err?.response?.data?.message || "Failed to import from Article URL.",
+          err?.message || "Failed to import from Article URL.",
       });
     } finally {
       setSubmitting(false);
@@ -118,7 +118,7 @@ const NewsImportPage = () => {
       setResultBanner({
         type: "error",
         message:
-          err?.response?.data?.message || "Failed to import RSS feed URL.",
+          err?.message || "Failed to import RSS feed URL.",
       });
     } finally {
       setSubmitting(false);
@@ -178,7 +178,7 @@ const NewsImportPage = () => {
       setResultBanner({
         type: "error",
         message:
-          err?.response?.data?.message || "Failed to save manual news entry.",
+          err?.message || "Failed to save manual news entry.",
       });
     } finally {
       setSubmitting(false);

@@ -109,7 +109,7 @@ const NewsSourcesPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.response?.data?.message || "Unable to load news sources.",
+        message: err?.message || "Unable to load news sources.",
       });
     } finally {
       setLoading(false);
@@ -136,7 +136,7 @@ const NewsSourcesPage = () => {
       await loadData();
     } catch (err) {
       setModalError(
-        err?.response?.data?.message || "Failed to save news source."
+        err?.message || "Failed to save news source."
       );
     } finally {
       setSubmitting(false);
@@ -157,7 +157,7 @@ const NewsSourcesPage = () => {
       await loadData();
     } catch (err) {
       setModalError(
-        err?.response?.data?.message || "Failed to update reliability status."
+        err?.message || "Failed to update reliability status."
       );
     } finally {
       setSubmitting(false);
@@ -179,7 +179,7 @@ const NewsSourcesPage = () => {
       setFeedback({
         type: "error",
         message:
-          err?.response?.data?.message ||
+          err?.message ||
           `Connection test failed for "${source.name}".`,
       });
       await loadData();
@@ -202,7 +202,7 @@ const NewsSourcesPage = () => {
       setFeedback({
         type: "error",
         message:
-          err?.response?.data?.message || `Failed to fetch "${source.name}".`,
+          err?.message || `Failed to fetch "${source.name}".`,
       });
       await loadData();
     } finally {
@@ -220,7 +220,7 @@ const NewsSourcesPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.response?.data?.message || "Failed to toggle auto-fetch.",
+        message: err?.message || "Failed to toggle auto-fetch.",
       });
     } finally {
       setBusySourceId("");
@@ -246,7 +246,7 @@ const NewsSourcesPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.response?.data?.message || "Failed to delete source.",
+        message: err?.message || "Failed to delete source.",
       });
     } finally {
       setBusySourceId("");

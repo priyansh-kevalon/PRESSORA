@@ -43,7 +43,7 @@ const NewsSourceDetailPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.response?.data?.message || "Failed to load news source.",
+        message: err?.message || "Failed to load news source.",
       });
     } finally {
       setLoading(false);
@@ -66,7 +66,7 @@ const NewsSourceDetailPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.response?.data?.message || "Connection test failed.",
+        message: err?.message || "Connection test failed.",
       });
     } finally {
       setBusy(false);
@@ -85,7 +85,7 @@ const NewsSourceDetailPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.response?.data?.message || "Fetch failed.",
+        message: err?.message || "Fetch failed.",
       });
     } finally {
       setBusy(false);
@@ -105,7 +105,7 @@ const NewsSourceDetailPage = () => {
       await loadSource();
     } catch (err) {
       setVerifyError(
-        err?.response?.data?.message || "Failed to update reliability."
+        err?.message || "Failed to update reliability."
       );
     } finally {
       setBusy(false);

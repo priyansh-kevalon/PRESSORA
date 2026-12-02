@@ -106,7 +106,7 @@ const CollectedNewsPage = () => {
       setFeedback({
         type: "error",
         message:
-          err?.response?.data?.message || "Failed to load collected news.",
+          err?.message || "Failed to load collected news.",
       });
     } finally {
       setLoading(false);
@@ -150,7 +150,7 @@ const CollectedNewsPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.response?.data?.message || "Failed to save review.",
+        message: err?.message || "Failed to save review.",
       });
     } finally {
       setBusyAction(false);
@@ -171,7 +171,7 @@ const CollectedNewsPage = () => {
       setFeedback({
         type: "error",
         message:
-          err?.response?.data?.message ||
+          err?.message ||
           "Unable to send item to AI Newsroom.",
       });
     } finally {
