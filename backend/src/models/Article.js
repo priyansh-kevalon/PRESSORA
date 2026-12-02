@@ -1,0 +1,80 @@
+import mongoose from "mongoose";
+
+export const ARTICLE_STATUSES = Object.freeze({
+  DRAFT: "Draft",
+  SUBMITTED: "Submitted",
+  UNDER_REVIEW: "Under Review",
+  APPROVED: "Approved",
+  REJECTED: "Rejected",
+  PUBLISHED: "Published",
+});
+
+const articleSchema = new mongoose.Schema(
+  {
+    organization: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Organization",
+      required: [true, "Organization is required"],
+      index: true,
+    },
+    author: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "Author is required"],
+      index: true,
+    },
+    title: {
+      type: String,
+      required: [true, "Article title is required"],
+      trim: true,
+      minlength: [3, "Article title must be at least 3 characters"],
+      maxlength: [200, "Article title cannot exceed 200 characters"],
+    },
+    section: {
+      type: String,
+      default: "General",
+      trim: true,
+      maxlength: [60, "Section cannot exceed 60 characters"],
+    },
+    summary: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [600, "Summary cannot exceed 600 characters"],
+    },
+    content: {
+      type: String,
+      default: "",
+    },
+    status: {
+      type: String,
+      enum: Object.values(ARTICLE_STATUSES),
+      default: ARTICLE_STATUSES.DRAFT,
+      index: true,
+    },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    publishedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret) => {
+        delete ret.__v;
+        return ret;
+      },
+    },
+  }
+);
+
+articleSchema.index({ organization: 1, status: 1, updatedAt: -1 });
+
+const Article = mongoose.model("Article", articleSchema);
+
+export default Article;

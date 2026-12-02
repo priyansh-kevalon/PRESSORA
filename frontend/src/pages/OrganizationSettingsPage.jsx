@@ -1,0 +1,404 @@
+import { useCallback, useEffect, useState } from "react";
+import { useOutletContext } from "react-router-dom";
+import { Building2, Plus, Settings, UserPlus } from "lucide-react";
+import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
+import { useAuth } from "../hooks/useAuth.js";
+import { useOrganization } from "../hooks/useOrganization.js";
+import {
+  addOrganizationMember,
+  fetchOrganizationMembers,
+  updateOrganization,
+  updateOrganizationMember,
+} from "../services/organizationService.js";
+
+const ROLES = ["Journalist", "Editor", "Admin"];
+
+const OrganizationSettingsPage = () => {
+  const { user } = useAuth();
+  const {
+    organizations,
+    activeOrganization,
+    activeRole,
+    switchOrganization,
+    refreshOrganizations,
+  } = useOrganization();
+  const { openCreateOrgModal } = useOutletContext() || {};
+
+  const isOrgAdmin = activeRole === "Admin";
+
+  const [name, setName] = useState("");
+  const [logo, setLogo] = useState("");
+  const [status, setStatus] = useState("active");
+  const [savingOrg, setSavingOrg] = useState(false);
+  const [orgMessage, setOrgMessage] = useState("");
+
+  const [members, setMembers] = useState([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("Journalist");
+  const [memberMessage, setMemberMessage] = useState("");
+
+  useEffect(() => {
+    if (activeOrganization) {
+      setName(activeOrganization.name || "");
+      setLogo(activeOrganization.logo || "");
+      setStatus(activeOrganization.status || "active");
+    }
+  }, [activeOrganization]);
+
+  const loadMembers = useCallback(async () => {
+    if (!activeOrganization?.id || (activeRole !== "Admin" && activeRole !== "Editor")) {
+      setMembers([]);
+      return;
+    }
+    setLoadingMembers(true);
+    try {
+      const res = await fetchOrganizationMembers(activeOrganization.id);
+      setMembers(res?.data?.members || []);
+    } catch {
+      setMembers([]);
+    } finally {
+      setLoadingMembers(false);
+    }
+  }, [activeOrganization?.id, activeRole]);
+
+  useEffect(() => {
+    loadMembers();
+  }, [loadMembers]);
+
+  const handleSaveOrg = async (event) => {
+    event.preventDefault();
+    if (!activeOrganization?.id || !isOrgAdmin) return;
+    setSavingOrg(true);
+    setOrgMessage("");
+    try {
+      await updateOrganization(activeOrganization.id, {
+        name: name.trim(),
+        logo: logo.trim(),
+        status,
+      });
+      await refreshOrganizations();
+      setOrgMessage("Organization settings updated.");
+    } catch (err) {
+      setOrgMessage(err.message || "Unable to update organization.");
+    } finally {
+      setSavingOrg(false);
+    }
+  };
+
+  const handleAddMember = async (event) => {
+    event.preventDefault();
+    if (!activeOrganization?.id || !isOrgAdmin) return;
+    setMemberMessage("");
+    try {
+      const res = await addOrganizationMember(activeOrganization.id, {
+        email: inviteEmail.trim(),
+        role: inviteRole,
+      });
+      setInviteEmail("");
+      setMemberMessage(res?.message || "Member added.");
+      await loadMembers();
+    } catch (err) {
+      setMemberMessage(err.message || "Unable to add member.");
+    }
+  };
+
+  const handleMemberRoleUpdate = async (membershipId, newRole) => {
+    if (!activeOrganization?.id || !isOrgAdmin) return;
+    setMemberMessage("");
+    try {
+      const res = await updateOrganizationMember(
+        activeOrganization.id,
+        membershipId,
+        { role: newRole }
+      );
+      setMemberMessage(res?.message || "Membership role updated.");
+      await loadMembers();
+    } catch (err) {
+      setMemberMessage(err.message || "Unable to update membership.");
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 sm:flex-row sm:items-center">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-blue-700 uppercase">
+            <Settings className="h-4 w-4" />
+            <span>Organization Settings</span>
+          </div>
+          <h1 className="mt-2 font-serif text-3xl font-semibold text-[#0B132B]">
+            Multi-Tenant Newsroom Configuration
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Manage your organization profile, isolated memberships, and switch
+            between workspaces.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openCreateOrgModal}
+          className="inline-flex items-center gap-2 rounded-lg bg-[#0B132B] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#132043]"
+        >
+          <Plus className="h-4 w-4 text-blue-400" />
+          <span>New Organization</span>
+        </button>
+      </div>
+
+      {/* Organization Switcher List */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6">
+        <h2 className="font-serif text-xl font-semibold text-[#0B132B]">
+          Your Organizations ({organizations.length})
+        </h2>
+        {organizations.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-600">
+            You do not belong to any organization yet. Click &ldquo;New
+            Organization&rdquo; above to create one.
+          </p>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {organizations.map((org) => {
+              const selected = org.id === activeOrganization?.id;
+              return (
+                <button
+                  key={org.id}
+                  type="button"
+                  onClick={() => switchOrganization(org.id)}
+                  className={`flex items-start justify-between rounded-xl border p-4 text-left transition ${
+                    selected
+                      ? "border-blue-700 bg-blue-50/50 ring-1 ring-blue-700"
+                      : "border-slate-200 bg-slate-50 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Building2 className="h-4 w-4 shrink-0 text-blue-700" />
+                      <p className="truncate text-sm font-semibold text-[#0B132B]">
+                        {org.name}
+                      </p>
+                    </div>
+                    <p className="mt-1 font-mono text-[11px] text-slate-500">
+                      /{org.slug}
+                    </p>
+                  </div>
+                  <span className="ml-2 shrink-0 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#0B132B] shadow-2xs">
+                    {org.membershipRole}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {activeOrganization && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Edit Active Organization */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5">
+            <h2 className="font-serif text-xl font-semibold text-[#0B132B]">
+              Organization Profile
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Slug: <code className="font-mono">{activeOrganization.slug}</code>
+            </p>
+
+            {orgMessage && (
+              <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-900">
+                {orgMessage}
+              </p>
+            )}
+
+            <form onSubmit={handleSaveOrg} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="edit-org-name"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Organization Name
+                </label>
+                <input
+                  id="edit-org-name"
+                  type="text"
+                  disabled={!isOrgAdmin}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B] disabled:bg-slate-50"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-org-logo"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Logo URL
+                </label>
+                <input
+                  id="edit-org-logo"
+                  type="url"
+                  disabled={!isOrgAdmin}
+                  value={logo}
+                  onChange={(e) => setLogo(e.target.value)}
+                  placeholder="https://example.org/logo.png"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B] disabled:bg-slate-50"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-org-status"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Status
+                </label>
+                <select
+                  id="edit-org-status"
+                  disabled={!isOrgAdmin}
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B] disabled:bg-slate-50"
+                >
+                  <option value="active">Active</option>
+                  <option value="suspended">Suspended</option>
+                </select>
+              </div>
+
+              {isOrgAdmin ? (
+                <button
+                  type="submit"
+                  disabled={savingOrg}
+                  className="rounded-lg bg-[#0B132B] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#132043] disabled:opacity-60"
+                >
+                  {savingOrg ? "Saving..." : "Save Changes"}
+                </button>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  Only Organization Admins can modify organization settings.
+                </p>
+              )}
+            </form>
+          </section>
+
+          {/* Organization Membership Management */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-7">
+            <h2 className="font-serif text-xl font-semibold text-[#0B132B]">
+              Organization Memberships
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Scoped permissions enforced per organization on the backend
+            </p>
+
+            {memberMessage && (
+              <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-900">
+                {memberMessage}
+              </p>
+            )}
+
+            {isOrgAdmin && (
+              <form
+                onSubmit={handleAddMember}
+                className="mt-4 flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row"
+              >
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="Add registered user by email..."
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+                />
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value)}
+                  aria-label="New member role"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-[#0B132B]"
+                >
+                  {ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#132043]"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>Add Member</span>
+                </button>
+              </form>
+            )}
+
+            {loadingMembers ? (
+              <div className="py-8">
+                <LoadingSpinner label="Loading organization members..." />
+              </div>
+            ) : members.length === 0 ? (
+              <p className="mt-5 text-xs text-slate-500">
+                {activeRole === "Journalist"
+                  ? "Member management requires Editor or Admin organization permissions."
+                  : "No members found."}
+              </p>
+            ) : (
+              <div className="mt-5 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 font-semibold text-slate-500 uppercase">
+                      <th className="py-2.5 pr-4">Member</th>
+                      <th className="py-2.5 pr-4">Status</th>
+                      <th className="py-2.5">Organization Role</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {members.map((m) => {
+                      const isSelf = m.user.id === user?.id;
+                      return (
+                        <tr key={m.id}>
+                          <td className="py-3 pr-4">
+                            <p className="font-semibold text-[#0B132B]">
+                              {m.user.fullName} {isSelf ? "(You)" : ""}
+                            </p>
+                            <p className="text-slate-500">{m.user.email}</p>
+                          </td>
+                          <td className="py-3 pr-4 capitalize text-slate-600">
+                            {m.status}
+                          </td>
+                          <td className="py-3">
+                            {isOrgAdmin ? (
+                              <select
+                                aria-label={`Organization role for ${m.user.fullName}`}
+                                value={m.role}
+                                disabled={isSelf}
+                                onChange={(e) =>
+                                  handleMemberRoleUpdate(m.id, e.target.value)
+                                }
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-[#0B132B] disabled:opacity-60"
+                              >
+                                {ROLES.map((r) => (
+                                  <option key={r} value={r}>
+                                    {r}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="font-semibold text-[#0B132B]">
+                                {m.role}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default OrganizationSettingsPage;

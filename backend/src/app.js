@@ -7,6 +7,8 @@ import env from "./config/env.js";
 import apiRoutes from "./routes/index.js";
 import authRoutes from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
+import organizationRoutes from "./routes/organizationRoutes.js";
+import dashboardRoutes from "./routes/dashboardRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -33,7 +35,12 @@ const createApp = () => {
         return callback(new Error(`Origin ${origin} is not allowed by CORS`));
       },
       credentials: true,
-      allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+      allowedHeaders: [
+        "Content-Type",
+        "Authorization",
+        "X-CSRF-Token",
+        "X-Organization-Id",
+      ],
     })
   );
 
@@ -52,6 +59,8 @@ const createApp = () => {
 
   app.use("/api/auth", authRoutes);
   app.use("/api/users", userRoutes);
+  app.use("/api/organizations", organizationRoutes);
+  app.use("/api/dashboard", dashboardRoutes);
   app.use(env.apiPrefix, apiRoutes);
 
   app.use(notFound);

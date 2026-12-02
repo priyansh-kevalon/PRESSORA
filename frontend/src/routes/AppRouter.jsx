@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import AppLayout from "../components/layout/AppLayout.jsx";
+import DashboardLayout from "../components/dashboard/DashboardLayout.jsx";
 import ProtectedRoute from "../components/auth/ProtectedRoute.jsx";
 import RoleProtectedRoute from "../components/auth/RoleProtectedRoute.jsx";
 import HomePage from "../pages/HomePage.jsx";
@@ -17,11 +18,19 @@ import DashboardRedirectPage from "../pages/DashboardRedirectPage.jsx";
 import AdminDashboardPage from "../pages/AdminDashboardPage.jsx";
 import EditorDashboardPage from "../pages/EditorDashboardPage.jsx";
 import JournalistDashboardPage from "../pages/JournalistDashboardPage.jsx";
+import DashboardArticlesPage from "../pages/DashboardArticlesPage.jsx";
+import DashboardReviewPage from "../pages/DashboardReviewPage.jsx";
+import DashboardAnalyticsPage from "../pages/DashboardAnalyticsPage.jsx";
+import DashboardNewsroomPage from "../pages/DashboardNewsroomPage.jsx";
+import OrganizationSettingsPage from "../pages/OrganizationSettingsPage.jsx";
+import UserManagementPage from "../pages/UserManagementPage.jsx";
+import DashboardModulePage from "../pages/DashboardModulePage.jsx";
 import SystemStatusPage from "../pages/SystemStatusPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
 
 const AppRouter = () => (
   <Routes>
+    {/* Public Website & Auth Routes */}
     <Route element={<AppLayout />}>
       <Route path="/" element={<HomePage />} />
       <Route path="/features" element={<FeaturesPage />} />
@@ -38,16 +47,22 @@ const AppRouter = () => (
       <Route path="/verify-email/:token" element={<VerifyEmailPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
 
+      <Route path="/system-status" element={<SystemStatusPage />} />
+      <Route path="*" element={<NotFoundPage />} />
+    </Route>
+
+    {/* Authenticated Multi-Tenant Newsroom Dashboard */}
+    <Route
+      path="/dashboard"
+      element={
+        <ProtectedRoute>
+          <DashboardLayout />
+        </ProtectedRoute>
+      }
+    >
+      <Route index element={<DashboardRedirectPage />} />
       <Route
-        path="/dashboard"
-        element={
-          <ProtectedRoute>
-            <DashboardRedirectPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/dashboard/admin"
+        path="admin"
         element={
           <RoleProtectedRoute allowedRoles={["Admin"]}>
             <AdminDashboardPage />
@@ -55,7 +70,7 @@ const AppRouter = () => (
         }
       />
       <Route
-        path="/dashboard/editor"
+        path="editor"
         element={
           <RoleProtectedRoute allowedRoles={["Admin", "Editor"]}>
             <EditorDashboardPage />
@@ -63,7 +78,7 @@ const AppRouter = () => (
         }
       />
       <Route
-        path="/dashboard/journalist"
+        path="journalist"
         element={
           <RoleProtectedRoute allowedRoles={["Admin", "Editor", "Journalist"]}>
             <JournalistDashboardPage />
@@ -71,8 +86,73 @@ const AppRouter = () => (
         }
       />
 
-      <Route path="/system-status" element={<SystemStatusPage />} />
-      <Route path="*" element={<NotFoundPage />} />
+      <Route path="newsroom" element={<DashboardNewsroomPage />} />
+      <Route path="articles" element={<DashboardArticlesPage />} />
+      <Route path="review" element={<DashboardReviewPage />} />
+      <Route path="analytics" element={<DashboardAnalyticsPage />} />
+      <Route
+        path="users"
+        element={
+          <RoleProtectedRoute allowedRoles={["Admin"]}>
+            <UserManagementPage />
+          </RoleProtectedRoute>
+        }
+      />
+      <Route
+        path="settings/organization"
+        element={<OrganizationSettingsPage />}
+      />
+
+      <Route
+        path="ai-generator"
+        element={
+          <DashboardModulePage
+            category="Automation"
+            title="AI News Generator"
+            description="Source-grounded article drafting and multi-headline generation scoped to your organization's house stylebook."
+          />
+        }
+      />
+      <Route
+        path="sources"
+        element={
+          <DashboardModulePage
+            category="Ingestion"
+            title="News Sources"
+            description="Configure wire feeds, press briefings, and beat document intake sources for your newsroom."
+          />
+        }
+      />
+      <Route
+        path="newspapers"
+        element={
+          <DashboardModulePage
+            category="Print Production"
+            title="Newspapers"
+            description="Define broadsheet and tabloid publication templates, section grids, and masthead layouts."
+          />
+        }
+      />
+      <Route
+        path="editions"
+        element={
+          <DashboardModulePage
+            category="Distribution"
+            title="Editions"
+            description="Schedule daily print cutoffs, regional language editions, and synchronized PDF e-paper exports."
+          />
+        }
+      />
+      <Route
+        path="media"
+        element={
+          <DashboardModulePage
+            category="Assets"
+            title="Media Library"
+            description="Centralized photojournalism archive, caption verification, and CMYK print image readiness."
+          />
+        }
+      />
     </Route>
   </Routes>
 );

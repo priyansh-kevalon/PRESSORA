@@ -14,10 +14,27 @@ export class ApiClientError extends Error {
 }
 
 let cachedCsrfToken = "";
+let cachedOrganizationId =
+  typeof window !== "undefined"
+    ? window.localStorage.getItem("pressora_active_org_id") || ""
+    : "";
 
 export const setCachedCsrfToken = (token) => {
   cachedCsrfToken = token || "";
 };
+
+export const setActiveOrganizationId = (orgId) => {
+  cachedOrganizationId = orgId || "";
+  if (typeof window !== "undefined") {
+    if (cachedOrganizationId) {
+      window.localStorage.setItem("pressora_active_org_id", cachedOrganizationId);
+    } else {
+      window.localStorage.removeItem("pressora_active_org_id");
+    }
+  }
+};
+
+export const getActiveOrganizationId = () => cachedOrganizationId;
 
 const readCookie = (name) => {
   if (typeof document === "undefined") return "";
@@ -105,6 +122,11 @@ authApiClient.interceptors.request.use(async (config) => {
       config.headers["X-CSRF-Token"] = csrfToken;
     }
   }
+
+  if (cachedOrganizationId && !config.headers["X-Organization-Id"]) {
+    config.headers["X-Organization-Id"] = cachedOrganizationId;
+  }
+
   return config;
 });
 

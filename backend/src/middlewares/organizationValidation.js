@@ -1,0 +1,109 @@
+import { body, param } from "express-validator";
+import { handleValidationErrors } from "./validationMiddleware.js";
+import { ORGANIZATION_STATUSES } from "../models/Organization.js";
+import { MEMBERSHIP_STATUSES } from "../models/OrganizationMembership.js";
+import { USER_ROLES } from "../models/User.js";
+import { ARTICLE_STATUSES } from "../models/Article.js";
+
+export const validateCreateOrganization = [
+  body("name")
+    .trim()
+    .notEmpty()
+    .withMessage("Organization name is required")
+    .isLength({ min: 2, max: 120 })
+    .withMessage("Organization name must be between 2 and 120 characters"),
+  body("slug")
+    .optional({ checkFalsy: true })
+    .trim()
+    .toLowerCase()
+    .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .withMessage("Slug may only contain lowercase letters, numbers, and hyphens"),
+  body("logo")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ max: 500 })
+    .withMessage("Logo URL cannot exceed 500 characters"),
+  handleValidationErrors,
+];
+
+export const validateUpdateOrganization = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  body("name")
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 120 })
+    .withMessage("Organization name must be between 2 and 120 characters"),
+  body("logo")
+    .optional()
+    .trim()
+    .isLength({ max: 500 })
+    .withMessage("Logo URL cannot exceed 500 characters"),
+  body("status")
+    .optional()
+    .isIn(Object.values(ORGANIZATION_STATUSES))
+    .withMessage("Invalid organization status"),
+  handleValidationErrors,
+];
+
+export const validateAddMember = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  body("email")
+    .trim()
+    .notEmpty()
+    .withMessage("User email is required")
+    .isEmail()
+    .withMessage("Please provide a valid email address")
+    .normalizeEmail(),
+  body("role")
+    .optional()
+    .isIn(Object.values(USER_ROLES))
+    .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+  handleValidationErrors,
+];
+
+export const validateUpdateMember = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  param("membershipId").isMongoId().withMessage("Invalid membership ID"),
+  body("role")
+    .optional()
+    .isIn(Object.values(USER_ROLES))
+    .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+  body("status")
+    .optional()
+    .isIn(Object.values(MEMBERSHIP_STATUSES))
+    .withMessage("Invalid membership status"),
+  handleValidationErrors,
+];
+
+export const validateCreateArticle = [
+  body("title")
+    .trim()
+    .notEmpty()
+    .withMessage("Article title is required")
+    .isLength({ min: 3, max: 200 })
+    .withMessage("Article title must be between 3 and 200 characters"),
+  body("section")
+    .optional()
+    .trim()
+    .isLength({ max: 60 })
+    .withMessage("Section cannot exceed 60 characters"),
+  body("summary")
+    .optional()
+    .trim()
+    .isLength({ max: 600 })
+    .withMessage("Summary cannot exceed 600 characters"),
+  body("content").optional().isString(),
+  body("status")
+    .optional()
+    .isIn([ARTICLE_STATUSES.DRAFT, ARTICLE_STATUSES.SUBMITTED])
+    .withMessage("New articles can only be created as Draft or Submitted"),
+  handleValidationErrors,
+];
+
+export const validateArticleStatusUpdate = [
+  param("articleId").isMongoId().withMessage("Invalid article ID"),
+  body("status")
+    .isIn(Object.values(ARTICLE_STATUSES))
+    .withMessage(`Status must be one of: ${Object.values(ARTICLE_STATUSES).join(", ")}`),
+  handleValidationErrors,
+];
