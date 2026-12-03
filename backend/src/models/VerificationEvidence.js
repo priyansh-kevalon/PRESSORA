@@ -162,18 +162,49 @@ const verificationEvidenceSchema = new mongoose.Schema(
   }
 );
 
-verificationEvidenceSchema.pre("validate", function ensureProvenance(next) {
-  const hasUrl = Boolean(this.url && this.url.trim());
-  const hasInternalRef = Boolean(this.collectedNews || this.referencedArticle);
-  const hasOfficialDocNote =
-    this.evidenceType === EVIDENCE_TYPES.OFFICIAL_DOCUMENT_NOTE &&
-    Boolean(this.excerpt && this.excerpt.trim());
+const PROVENANCE_RULES = Object.freeze({
+  [EVIDENCE_TYPES.INTERNAL_COLLECTED_NEWS]: (doc) => ({
+    valid: Boolean(doc.collectedNews),
+    field: "collectedNews",
+    message:
+      "internal_collected_news evidence requires a collectedNews reference.",
+  }),
+  [EVIDENCE_TYPES.INTERNAL_ARTICLE]: (doc) => ({
+    valid: Boolean(doc.referencedArticle),
+    field: "referencedArticle",
+    message:
+      "internal_article evidence requires a referencedArticle reference.",
+  }),
+  [EVIDENCE_TYPES.SOURCE_URL]: (doc) => ({
+    valid:
+      Boolean(doc.url && doc.url.trim()) && isValidHttpUrl(doc.url.trim()),
+    field: "url",
+    message: "source_url evidence requires a valid HTTP/HTTPS URL.",
+  }),
+  [EVIDENCE_TYPES.EDITOR_SUPPLIED_URL]: (doc) => ({
+    valid:
+      Boolean(doc.url && doc.url.trim()) && isValidHttpUrl(doc.url.trim()),
+    field: "url",
+    message: "editor_supplied_url evidence requires a valid HTTP/HTTPS URL.",
+  }),
+  [EVIDENCE_TYPES.OFFICIAL_DOCUMENT_NOTE]: (doc) => ({
+    valid: Boolean(
+      (doc.excerpt && doc.excerpt.trim()) ||
+        (doc.url && doc.url.trim() && isValidHttpUrl(doc.url.trim()))
+    ),
+    field: "excerpt",
+    message:
+      "official_document_note evidence requires a non-empty official document reference or editorial excerpt.",
+  }),
+});
 
-  if (!hasUrl && !hasInternalRef && !hasOfficialDocNote) {
-    this.invalidate(
-      "url",
-      "Verification evidence must reference a valid URL, internal record, or official document excerpt."
-    );
+verificationEvidenceSchema.pre("validate", function ensureProvenance(next) {
+  const rule = PROVENANCE_RULES[this.evidenceType];
+  if (rule) {
+    const check = rule(this);
+    if (!check.valid) {
+      this.invalidate(check.field, check.message);
+    }
   }
   next();
 });

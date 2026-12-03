@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import mongoose from "mongoose";
 import env from "../src/config/env.js";
 import { PERMISSIONS, roleHasPermission } from "../src/config/permissions.js";
@@ -30,6 +33,11 @@ import SourceCredibility, {
 import VerificationActivity, {
   VERIFICATION_ACTIVITY_ACTIONS,
 } from "../src/models/VerificationActivity.js";
+
+const BACKEND_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  ".."
+);
 
 const TEST_MONGODB_URI =
   process.env.TEST_MONGODB_URI ||
@@ -123,13 +131,58 @@ test.after(async () => {
   await mongoose.disconnect();
 });
 
-test("1. Stage 1 env configuration and verificationRateLimiter defaults", () => {
+test("1. Stage 1 env configuration, clamping bounds & verificationRateLimiter defaults", () => {
   assert.ok(env.verification);
   assert.ok(env.verification.rateLimitMax >= 1);
   assert.ok(env.verification.jobLeaseMs >= 15000);
   assert.ok(env.verification.maxClaimsPerArticle >= 1);
   assert.ok(env.verification.maxEvidenceUrls >= 1);
   assert.equal(typeof verificationRateLimiter, "function");
+
+  const readVerificationEnv = (overrides) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          "import env from './src/config/env.js'; console.log(JSON.stringify(env.verification));",
+        ],
+        {
+          cwd: BACKEND_ROOT,
+          env: { ...process.env, ...overrides },
+          encoding: "utf8",
+        }
+      ).trim()
+    );
+
+  // Lower clamping checks (use explicit below-floor values >= 1 or negative where truthy)
+  const lowClamped = readVerificationEnv({
+    VERIFICATION_RATE_LIMIT_MAX: "-5",
+    VERIFICATION_JOB_LEASE_MS: "1000",
+    VERIFICATION_MAX_CLAIMS_PER_ARTICLE: "-1",
+    VERIFICATION_MAX_EVIDENCE_URLS: "-3",
+  });
+  assert.deepEqual(lowClamped, {
+    rateLimitMax: 1,
+    jobLeaseMs: 15000,
+    maxClaimsPerArticle: 1,
+    maxEvidenceUrls: 1,
+  });
+
+  // Upper clamping checks
+  const highClamped = readVerificationEnv({
+    VERIFICATION_RATE_LIMIT_MAX: "9999",
+    VERIFICATION_JOB_LEASE_MS: "9999999",
+    VERIFICATION_MAX_CLAIMS_PER_ARTICLE: "200",
+    VERIFICATION_MAX_EVIDENCE_URLS: "100",
+  });
+  assert.deepEqual(highClamped, {
+    rateLimitMax: 500,
+    jobLeaseMs: 900000,
+    maxClaimsPerArticle: 50,
+    maxEvidenceUrls: 20,
+  });
 });
 
 test("2. Stage 1 RBAC permissions enforce Admin/Editor vs Journalist boundary", () => {
@@ -215,27 +268,37 @@ test("3. Article model remains backward-compatible with safe verificationSummary
   );
 });
 
-test("4. VerificationReport schema enforces advisory lock, non-fabricated defaults & tenant scoping", async () => {
-  await assert.rejects(
-    VerificationReport.create({
-      organization: orgA._id,
-      article: articleA._id,
-      triggeredBy: editorUser._id,
-      articleSnapshotHash: "sha256:abc",
-      isAdvisory: false,
-    }),
-    /isAdvisory/i
-  );
+test("4. VerificationReport schema enforces advisory lock, boundaries, required fields & tenant scoping", async () => {
+  for (const incomplete of [
+    { article: articleA._id, triggeredBy: editorUser._id, articleSnapshotHash: "h" },
+    { organization: orgA._id, triggeredBy: editorUser._id, articleSnapshotHash: "h" },
+    { organization: orgA._id, article: articleA._id, articleSnapshotHash: "h" },
+    { organization: orgA._id, article: articleA._id, triggeredBy: editorUser._id },
+  ]) {
+    await assert.rejects(VerificationReport.create(incomplete));
+  }
 
-  await assert.rejects(
-    VerificationReport.create({
-      organization: orgA._id,
-      article: articleA._id,
-      triggeredBy: editorUser._id,
-      articleSnapshotHash: "sha256:abc",
-      aiConfidenceScore: 140,
-    })
-  );
+  for (const invalidField of [
+    { isAdvisory: false },
+    { aiConfidenceScore: -1 },
+    { aiConfidenceScore: 101 },
+    { rumourRiskScore: -1 },
+    { rumourRiskScore: 101 },
+    { jobStatus: "unknown_job_status" },
+    { aiStatus: "bogus_ai_status" },
+    { overallStatus: "auto_published" },
+    { riskLevel: "extreme" },
+  ]) {
+    await assert.rejects(
+      VerificationReport.create({
+        organization: orgA._id,
+        article: articleA._id,
+        triggeredBy: editorUser._id,
+        articleSnapshotHash: "sha256:abc",
+        ...invalidField,
+      })
+    );
+  }
 
   const reportA = await VerificationReport.create({
     organization: orgA._id,
@@ -254,8 +317,16 @@ test("4. VerificationReport schema enforces advisory lock, non-fabricated defaul
   assert.ok(reportA.updatedAt);
   assert.equal(reportA.toJSON().__v, undefined);
 
-  // Immutability check: attempting to flip isAdvisory to false must not persist
+  // Immutability check across document assignment + save, updateOne, and findOneAndUpdate
+  reportA.isAdvisory = false;
+  assert.equal(reportA.isAdvisory, true);
+  await reportA.save();
+
   await VerificationReport.updateOne(
+    { _id: reportA._id },
+    { $set: { isAdvisory: false } }
+  );
+  await VerificationReport.findOneAndUpdate(
     { _id: reportA._id },
     { $set: { isAdvisory: false } }
   );
@@ -300,13 +371,29 @@ test("4. VerificationReport schema enforces advisory lock, non-fabricated defaul
   );
 });
 
-test("5. ArticleClaim and VerificationEvidence validate grounding provenance and reject unsafe URLs", async () => {
+test("5. ArticleClaim and VerificationEvidence enforce provenance pairing, grounding immutability & field bounds", async () => {
   const report = await VerificationReport.create({
     organization: orgA._id,
     article: articleA._id,
     triggeredBy: editorUser._id,
     articleSnapshotHash: "sha256:hash-alpha-002",
   });
+
+  for (const invalidClaim of [
+    { report: report._id, article: articleA._id, claimText: "Valid claim text" },
+    { organization: orgA._id, article: articleA._id, claimText: "Valid claim text" },
+    { organization: orgA._id, report: report._id, claimText: "Valid claim text" },
+    { organization: orgA._id, report: report._id, article: articleA._id },
+    { organization: orgA._id, report: report._id, article: articleA._id, claimText: "No" },
+    { organization: orgA._id, report: report._id, article: articleA._id, claimText: "Valid claim text", claimIndex: -1 },
+    { organization: orgA._id, report: report._id, article: articleA._id, claimText: "Valid claim text", claimCategory: "rumor" },
+    { organization: orgA._id, report: report._id, article: articleA._id, claimText: "Valid claim text", aiStatus: "verified" },
+    { organization: orgA._id, report: report._id, article: articleA._id, claimText: "Valid claim text", humanStatus: "approved" },
+    { organization: orgA._id, report: report._id, article: articleA._id, claimText: "Valid claim text", aiConfidence: -1 },
+    { organization: orgA._id, report: report._id, article: articleA._id, claimText: "Valid claim text", aiConfidence: 101 },
+  ]) {
+    await assert.rejects(ArticleClaim.create(invalidClaim));
+  }
 
   const claim = await ArticleClaim.create({
     organization: orgA._id,
@@ -324,33 +411,6 @@ test("5. ArticleClaim and VerificationEvidence validate grounding provenance and
   assert.equal(claim.aiConfidence, null);
   assert.equal(claim.humanStatus, CLAIM_HUMAN_STATUSES.PENDING);
 
-  // Reject dangerous or invalid URL schemes
-  await assert.rejects(
-    VerificationEvidence.create({
-      organization: orgA._id,
-      report: report._id,
-      article: articleA._id,
-      claim: claim._id,
-      evidenceType: EVIDENCE_TYPES.EDITOR_SUPPLIED_URL,
-      title: "Unsafe Payload",
-      url: "javascript:alert(1)",
-    }),
-    /http:\/\/ or https:\/\//i
-  );
-
-  // Reject ungrounded evidence missing URL, internal reference, and official document note
-  await assert.rejects(
-    VerificationEvidence.create({
-      organization: orgA._id,
-      report: report._id,
-      article: articleA._id,
-      claim: claim._id,
-      evidenceType: EVIDENCE_TYPES.SOURCE_URL,
-      title: "Empty Provenance",
-    }),
-    /provenance|valid URL/i
-  );
-
   const newsSource = await NewsSource.create({
     organization: orgA._id,
     name: "Official Transit Portal",
@@ -365,6 +425,103 @@ test("5. ArticleClaim and VerificationEvidence validate grounding provenance and
     originalUrl: "https://transit.example.org/notices/eastern-corridor",
     importMethod: "rss",
   });
+
+  // Reject dangerous or non-HTTP URL schemes
+  for (const unsafeUrl of ["javascript:alert(1)", "ftp://files.example.org/doc"]) {
+    await assert.rejects(
+      VerificationEvidence.create({
+        organization: orgA._id,
+        report: report._id,
+        article: articleA._id,
+        claim: claim._id,
+        evidenceType: EVIDENCE_TYPES.EDITOR_SUPPLIED_URL,
+        title: "Unsafe Payload",
+        url: unsafeUrl,
+      }),
+      /HTTP\/HTTPS URL|http:\/\/ or https:\/\//i
+    );
+  }
+
+  // Reject isGrounded: false and invalid httpStatus bounds
+  await assert.rejects(
+    VerificationEvidence.create({
+      organization: orgA._id,
+      report: report._id,
+      article: articleA._id,
+      claim: claim._id,
+      evidenceType: EVIDENCE_TYPES.SOURCE_URL,
+      title: "Fake Grounding",
+      url: "https://transit.example.org/notices/eastern-corridor",
+      isGrounded: false,
+    }),
+    /isGrounded/i
+  );
+
+  for (const badStatus of [99, 600]) {
+    await assert.rejects(
+      VerificationEvidence.create({
+        organization: orgA._id,
+        report: report._id,
+        article: articleA._id,
+        claim: claim._id,
+        evidenceType: EVIDENCE_TYPES.SOURCE_URL,
+        title: "Bad HTTP Status",
+        url: "https://transit.example.org/notices/eastern-corridor",
+        httpStatus: badStatus,
+      })
+    );
+  }
+
+  // Reject evidenceType / provenance mismatches & whitespace official_document_note
+  for (const mismatch of [
+    {
+      evidenceType: EVIDENCE_TYPES.INTERNAL_COLLECTED_NEWS,
+      title: "Missing collectedNews ref",
+      url: "https://transit.example.org/notices/eastern-corridor",
+    },
+    {
+      evidenceType: EVIDENCE_TYPES.INTERNAL_ARTICLE,
+      title: "Missing referencedArticle ref",
+      url: "https://transit.example.org/notices/eastern-corridor",
+    },
+    {
+      evidenceType: EVIDENCE_TYPES.SOURCE_URL,
+      title: "Missing source URL",
+      collectedNews: collectedItem._id,
+    },
+    {
+      evidenceType: EVIDENCE_TYPES.EDITOR_SUPPLIED_URL,
+      title: "Missing editor URL",
+      excerpt: "Only excerpt supplied",
+    },
+    {
+      evidenceType: EVIDENCE_TYPES.OFFICIAL_DOCUMENT_NOTE,
+      title: "Blank official document note",
+      excerpt: "   ",
+    },
+  ]) {
+    await assert.rejects(
+      VerificationEvidence.create({
+        organization: orgA._id,
+        report: report._id,
+        article: articleA._id,
+        claim: claim._id,
+        ...mismatch,
+      })
+    );
+  }
+
+  const officialDocEvidence = await VerificationEvidence.create({
+    organization: orgA._id,
+    report: report._id,
+    article: articleA._id,
+    claim: claim._id,
+    evidenceType: EVIDENCE_TYPES.OFFICIAL_DOCUMENT_NOTE,
+    title: "Gazette Order 2026-44",
+    excerpt: "Municipal Gazette Order 2026-44 authorizes the 14 km transit line.",
+    addedBy: editorUser._id,
+  });
+  assert.equal(officialDocEvidence.isGrounded, true);
 
   const evidence = await VerificationEvidence.create({
     organization: orgA._id,
@@ -382,22 +539,68 @@ test("5. ArticleClaim and VerificationEvidence validate grounding provenance and
     addedBy: editorUser._id,
   });
 
-  assert.equal(evidence.isGrounded, true);
+  // Confirm isGrounded update immutability across updateOne & findOneAndUpdate
+  await VerificationEvidence.updateOne(
+    { _id: evidence._id },
+    { $set: { isGrounded: false } }
+  );
+  await VerificationEvidence.findOneAndUpdate(
+    { _id: evidence._id },
+    { $set: { isGrounded: false } }
+  );
+  const reloadedEvidence = await VerificationEvidence.findById(evidence._id);
+  assert.equal(reloadedEvidence.isGrounded, true);
   assert.equal(evidence.toJSON().__v, undefined);
 
-  claim.evidenceRefs.push(evidence._id);
+  claim.evidenceRefs.push(evidence._id, officialDocEvidence._id);
   await claim.save();
-  assert.equal(claim.evidenceRefs.length, 1);
+  assert.equal(claim.evidenceRefs.length, 2);
 });
 
-test("6. SourceCredibility enforces per-organization domain isolation and hostname validation", async () => {
-  await assert.rejects(
-    SourceCredibility.create({
+test("6. SourceCredibility enforces strict hostname validation, boundaries & per-organization isolation", async () => {
+  const overlongLabel = `${"a".repeat(64)}.example.org`;
+  const overlongHost = `${"a.".repeat(126)}example.org`;
+
+  for (const malformedDomain of [
+    "a..b.com",
+    "-bad.com",
+    "bad-.com",
+    ".example.com",
+    "example.com.",
+    "localhost",
+    "not_a_valid_domain",
+    overlongLabel,
+    overlongHost,
+  ]) {
+    await assert.rejects(
+      SourceCredibility.create({
+        organization: orgA._id,
+        domain: malformedDomain,
+      })
+    );
+  }
+
+  for (const invalidCred of [
+    { domain: "valid.example.org", tier: "verified_gold" },
+    { domain: "valid.example.org", credibilityScore: -1 },
+    { domain: "valid.example.org", credibilityScore: 101 },
+    { organization: undefined, domain: "valid.example.org" },
+  ]) {
+    await assert.rejects(
+      SourceCredibility.create({
+        organization: orgA._id,
+        ...invalidCred,
+      })
+    );
+  }
+
+  for (const validDomain of ["reuters.com", "sub.gov.in", "news-1.bbc.co.uk"]) {
+    const validDoc = new SourceCredibility({
       organization: orgA._id,
-      domain: "not_a_valid_domain",
-    }),
-    /valid hostname/i
-  );
+      domain: validDomain,
+    });
+    await validDoc.validate();
+  }
 
   const credA = await SourceCredibility.create({
     organization: orgA._id,
@@ -431,15 +634,22 @@ test("6. SourceCredibility enforces per-organization domain isolation and hostna
   );
 });
 
-test("7. VerificationActivity enforces valid action enums, timestamps and tenant indexes", async () => {
-  await assert.rejects(
-    VerificationActivity.create({
+test("7. VerificationActivity enforces required fields, valid action enums, timestamps & tenant indexes", async () => {
+  for (const invalidActivity of [
+    { actor: editorUser._id, action: "report.started", summary: "Missing org" },
+    { organization: orgA._id, action: "report.started", summary: "Missing actor" },
+    { organization: orgA._id, actor: editorUser._id, summary: "Missing action" },
+    { organization: orgA._id, actor: editorUser._id, action: "report.started" },
+    { organization: orgA._id, actor: editorUser._id, action: "report.started", summary: "Ok" },
+    {
       organization: orgA._id,
       actor: editorUser._id,
       action: "invalid.action",
       summary: "Should fail validation",
-    })
-  );
+    },
+  ]) {
+    await assert.rejects(VerificationActivity.create(invalidActivity));
+  }
 
   const report = await VerificationReport.findOne({ organization: orgA._id });
   const activity = await VerificationActivity.create({

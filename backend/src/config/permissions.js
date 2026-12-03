@@ -122,6 +122,13 @@ export const ROLE_PERMISSIONS = Object.freeze({
     PERMISSIONS.SOURCES_VIEW,
     PERMISSIONS.COLLECTED_NEWS_VIEW,
     PERMISSIONS.NEWS_IMPORT,
+    // Mandatory Stage 2/3 resource-level enforcement required:
+    // Journalists may only:
+    // - View verification reports belonging to their own articles.
+    // - Run verification on their own editable Draft or Submitted articles.
+    // - Never access another journalist's articles through verification endpoints.
+    // This restriction MUST be enforced through resource-level service/controller authorization,
+    // not merely role permissions.
     PERMISSIONS.VERIFICATION_VIEW,
     PERMISSIONS.VERIFICATION_RUN,
   ]),

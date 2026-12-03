@@ -7,7 +7,24 @@ export const CREDIBILITY_TIERS = Object.freeze({
   UNRELIABLE: "unreliable",
 });
 
-const DOMAIN_REGEX = /^[a-z0-9.-]+\.[a-z]{2,}$/;
+const HOSTNAME_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const TLD_REGEX = /^[a-z]{2,63}$/;
+
+export const isValidHostname = (value) => {
+  if (typeof value !== "string") return false;
+  const normalized = value.trim().toLowerCase();
+  if (normalized.length < 3 || normalized.length > 253) return false;
+  if (normalized.startsWith(".") || normalized.endsWith(".")) return false;
+
+  const labels = normalized.split(".");
+  if (labels.length < 2) return false;
+  if (labels.some((label) => !label || label.length > 63)) return false;
+
+  const tld = labels[labels.length - 1];
+  if (!TLD_REGEX.test(tld)) return false;
+
+  return labels.every((label) => HOSTNAME_LABEL_REGEX.test(label));
+};
 
 const sourceCredibilitySchema = new mongoose.Schema(
   {
@@ -29,9 +46,9 @@ const sourceCredibilitySchema = new mongoose.Schema(
       trim: true,
       lowercase: true,
       minlength: [3, "Domain must be at least 3 characters"],
-      maxlength: [255, "Domain cannot exceed 255 characters"],
+      maxlength: [253, "Domain cannot exceed 253 characters"],
       validate: {
-        validator: (value) => DOMAIN_REGEX.test(value),
+        validator: isValidHostname,
         message: "Domain must be a valid hostname (e.g. example.org).",
       },
     },
