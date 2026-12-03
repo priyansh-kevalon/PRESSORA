@@ -15,7 +15,12 @@ import NewsFetchHistory from "../src/models/NewsFetchHistory.js";
 import EditorialActivity from "../src/models/EditorialActivity.js";
 import { setAiProviderTransportForTesting } from "../src/services/ai/aiProvider.js";
 import { setUrlFetcherMocksForTesting } from "../src/services/ai/urlFetcher.js";
-import { runDueRssFetchesOnce } from "../src/services/news/rssSchedulerService.js";
+import { fetchNewsSourceNow } from "../src/services/news/newsCollectionService.js";
+import {
+  runDueRssFetchesOnce,
+  startRssScheduler,
+  stopRssScheduler,
+} from "../src/services/news/rssSchedulerService.js";
 
 const TEST_MONGODB_URI =
   process.env.TEST_MONGODB_URI ||
@@ -116,7 +121,7 @@ const createClient = (baseUrl) => {
     const res = await fetch(`${baseUrl}${reqPath}`, fetchOpts);
     updateCookies(res);
     const json = await res.json().catch(() => null);
-    return { status: res.status, body: json };
+    return { status: res.status, body: json, headers: res.headers };
   };
 
   return {
@@ -131,14 +136,27 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
   const prevAiProvider = env.ai.provider;
   const prevAiApiKey = env.ai.apiKey;
   const prevAiModel = env.ai.model;
+  const prevRssTimeout = env.rss.fetchTimeoutMs;
+  const prevRssRateLimit = env.rss.importRateLimitMax;
+  const prevSchedulerEnabled = env.rss.schedulerEnabled;
+  const prevPollInterval = env.rss.pollIntervalMs;
+  const prevIsTest = env.isTest;
+  const prevIsDevelopment = env.isDevelopment;
 
   await mongoose.connect(TEST_MONGODB_URI);
 
   let server = null;
   t.after(async () => {
+    stopRssScheduler();
     env.ai.provider = prevAiProvider;
     env.ai.apiKey = prevAiApiKey;
     env.ai.model = prevAiModel;
+    env.rss.fetchTimeoutMs = prevRssTimeout;
+    env.rss.importRateLimitMax = prevRssRateLimit;
+    env.rss.schedulerEnabled = prevSchedulerEnabled;
+    env.rss.pollIntervalMs = prevPollInterval;
+    env.isTest = prevIsTest;
+    env.isDevelopment = prevIsDevelopment;
     setAiProviderTransportForTesting(null);
     setUrlFetcherMocksForTesting({});
     if (server) {
@@ -162,6 +180,31 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
   ]);
 
   let transientFailOnce = true;
+  let oversizedStreamCancelled = false;
+  let oversizedChunksRead = 0;
+
+  const ADHOC_RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Adhoc Regional Dispatch</title>
+    <item>
+      <title>Port Modernization Boosts Cargo Throughput</title>
+      <link>https://adhoc-rss.pressora-test.org/stories/port-cargo</link>
+      <guid>adhoc-port-1</guid>
+      <pubDate>Tue, 02 Dec 2026 07:00:00 GMT</pubDate>
+      <description>Shipping terminals expand automated berth logistics.</description>
+    </item>
+  </channel>
+</rss>`;
+
+  const buildPaddedRssOfExactBytes = (targetBytes, slug) => {
+    const base = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Sized Feed</title><item><title>Sized Feed Story ${slug}</title><link>https://exact-limit.pressora-test.org/items/${slug}</link><guid>sized-${slug}</guid><description>Boundary test payload.</description></item></channel></rss>`;
+    const baseLen = Buffer.byteLength(base, "utf8");
+    const commentOverhead = Buffer.byteLength("<!---->", "utf8");
+    const padCount = targetBytes - baseLen - commentOverhead;
+    if (padCount <= 0) return base;
+    return base.replace("</channel>", `<!--${"a".repeat(padCount)}--></channel>`);
+  };
 
   setUrlFetcherMocksForTesting({
     dnsLookupFn: async (hostname) => {
@@ -170,17 +213,132 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
       }
       return [{ address: "93.184.216.34", family: 4 }];
     },
-    fetchFn: async (url) => {
+    fetchFn: async (url, init = {}) => {
       if (url.includes("civic-wire.pressora-test.org/rss.xml")) {
         return new Response(SAMPLE_RSS_XML, {
           status: 200,
           headers: { "content-type": "application/rss+xml; charset=utf-8" },
         });
       }
-      if (url.includes("atom-gov.pressora-test.org/atom.xml")) {
+      if (url.includes("adhoc-rss.pressora-test.org/rss.xml")) {
+        return new Response(ADHOC_RSS_XML, {
+          status: 200,
+          headers: { "content-type": "application/rss+xml; charset=utf-8" },
+        });
+      }
+      if (url.includes("adhoc-atom.pressora-test.org/atom.xml") || url.includes("atom-gov.pressora-test.org/atom.xml")) {
         return new Response(SAMPLE_ATOM_XML, {
           status: 200,
           headers: { "content-type": "application/atom+xml; charset=utf-8" },
+        });
+      }
+      if (url.includes("stale-lock-wire.pressora-test.org/rss.xml")) {
+        return new Response(
+          `<?xml version="1.0"?><rss version="2.0"><channel><title>Stale Lock Wire</title><item><title>Recovered Lease Feed Story</title><link>https://stale-lock-wire.pressora-test.org/item-1</link><guid>stale-1</guid><description>Recovered lease story.</description></item></channel></rss>`,
+          {
+            status: 200,
+            headers: { "content-type": "application/rss+xml; charset=utf-8" },
+          }
+        );
+      }
+      if (url.includes("always-fail-lock.pressora-test.org/rss.xml")) {
+        return new Response("Upstream Error", {
+          status: 500,
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      if (url.includes("redirect-ok.pressora-test.org/feed")) {
+        return new Response("", {
+          status: 302,
+          headers: { location: "https://adhoc-rss.pressora-test.org/rss.xml" },
+        });
+      }
+      if (url.includes("empty-items.pressora-test.org/rss.xml")) {
+        return new Response(
+          `<?xml version="1.0"?><rss version="2.0"><channel><title>Empty Channel</title></channel></rss>`,
+          { status: 200, headers: { "content-type": "application/rss+xml" } }
+        );
+      }
+      if (url.includes("blank-xml.pressora-test.org/rss.xml")) {
+        return new Response("   ", {
+          status: 200,
+          headers: { "content-type": "application/xml" },
+        });
+      }
+      if (url.includes("html-not-rss.pressora-test.org/page")) {
+        return new Response("<html><body>Not RSS</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      if (url.includes("exact-limit.pressora-test.org/rss.xml")) {
+        const body = buildPaddedRssOfExactBytes(env.rss.maxFeedBytes, "exact");
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "application/rss+xml; charset=utf-8" },
+        });
+      }
+      if (url.includes("one-byte-over.pressora-test.org/rss.xml")) {
+        const body = buildPaddedRssOfExactBytes(env.rss.maxFeedBytes + 1, "over1");
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "application/rss+xml; charset=utf-8" },
+        });
+      }
+      if (url.includes("over-limit-stream.pressora-test.org/rss.xml")) {
+        oversizedStreamCancelled = false;
+        oversizedChunksRead = 0;
+        const encoder = new TextEncoder();
+        const chunkBytes = 400 * 1024;
+        const stream = new ReadableStream({
+          pull(controller) {
+            oversizedChunksRead += 1;
+            if (oversizedChunksRead > 5) {
+              controller.close();
+              return;
+            }
+            controller.enqueue(encoder.encode("x".repeat(chunkBytes)));
+          },
+          cancel() {
+            oversizedStreamCancelled = true;
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "application/rss+xml" },
+        });
+      }
+      if (url.includes("slow-timeout.pressora-test.org/rss.xml")) {
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            resolve(
+              new Response(ADHOC_RSS_XML, {
+                status: 200,
+                headers: { "content-type": "application/rss+xml" },
+              })
+            );
+          }, 5000);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            const abortErr = new Error("Aborted");
+            abortErr.name = "AbortError";
+            reject(abortErr);
+          });
+        });
+      }
+      if (url.includes("fast-before-timeout.pressora-test.org/rss.xml")) {
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            resolve(
+              new Response(
+                `<?xml version="1.0"?><rss version="2.0"><channel><title>Fast Feed</title><item><title>Fast Timeout Pass Item</title><link>https://fast-before-timeout.pressora-test.org/item-1</link><guid>fast-1</guid><description>Completed before timeout.</description></item></channel></rss>`,
+                {
+                  status: 200,
+                  headers: { "content-type": "application/rss+xml; charset=utf-8" },
+                }
+              )
+            );
+          }, 15);
         });
       }
       if (url.includes("flaky-wire.pressora-test.org/rss.xml")) {
@@ -747,5 +905,500 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
     assert.equal(isolatedSend.status, 201);
     assert.notEqual(isolatedSend.body.data.article._id, orgBArticle._id.toString());
     assert.equal(isolatedSend.body.data.article.status, ARTICLE_STATUSES.DRAFT);
+  });
+
+  await t.test("7. Priority 3 (Area 1): PATCH /api/news-sources/:id updates, conflicts, isolation & RBAC", async () => {
+    const secondOrgASourceRes = await adminClient.post("/api/news-sources", {
+      name: "Second OrgA Feed",
+      sourceType: "rss",
+      feedUrl: "https://adhoc-rss.pressora-test.org/rss.xml",
+      autoFetchEnabled: true,
+    });
+    assert.equal(secondOrgASourceRes.status, 201);
+    const secondSourceId = secondOrgASourceRes.body.data.source._id;
+
+    // Journalist cannot PATCH -> 403
+    const jPatch = await journalistClient.patch(
+      `/api/news-sources/${secondSourceId}`,
+      { name: "Unauthorized Rename" }
+    );
+    assert.equal(jPatch.status, 403);
+
+    // Org B cannot PATCH Org A source -> 404
+    const orgBPatch = await orgBClient.patch(
+      `/api/news-sources/${secondSourceId}`,
+      { name: "Cross Org Tamper" }
+    );
+    assert.equal(orgBPatch.status, 404);
+
+    // Invalid ID -> 400
+    const badIdPatch = await editorClient.patch(
+      "/api/news-sources/invalid-mongo-id",
+      { name: "Valid Name" }
+    );
+    assert.equal(badIdPatch.status, 400);
+
+    // Invalid payload -> 400
+    const badPayloadPatch = await editorClient.patch(
+      `/api/news-sources/${secondSourceId}`,
+      { name: "A", fetchIntervalMinutes: 1, websiteUrl: "ftp://invalid.test" }
+    );
+    assert.equal(badPayloadPatch.status, 400);
+
+    // Duplicate feedUrl in same org -> 409
+    const dupFeedPatch = await editorClient.patch(
+      `/api/news-sources/${secondSourceId}`,
+      { feedUrl: "https://civic-wire.pressora-test.org/rss.xml" }
+    );
+    assert.equal(dupFeedPatch.status, 409);
+
+    // Authorized Editor updates fields & toggles isActive / autoFetchEnabled -> persisted
+    const validPatch = await editorClient.patch(
+      `/api/news-sources/${secondSourceId}`,
+      {
+        name: "Updated Regional Wire",
+        category: "Business",
+        language: "Gujarati",
+        fetchIntervalMinutes: 45,
+        autoFetchEnabled: false,
+        isActive: false,
+        location: { city: "Vadodara", state: "Gujarat", country: "India" },
+      }
+    );
+    assert.equal(validPatch.status, 200);
+    assert.equal(validPatch.body.data.source.name, "Updated Regional Wire");
+    assert.equal(validPatch.body.data.source.autoFetchEnabled, false);
+    assert.equal(validPatch.body.data.source.isActive, false);
+
+    // Re-enable and verify persistence via GET
+    const reEnable = await adminClient.patch(
+      `/api/news-sources/${secondSourceId}`,
+      { isActive: true, autoFetchEnabled: false }
+    );
+    assert.equal(reEnable.status, 200);
+
+    const getPersisted = await journalistClient.get(
+      `/api/news-sources/${secondSourceId}`
+    );
+    assert.equal(getPersisted.status, 200);
+    assert.equal(getPersisted.body.data.source.name, "Updated Regional Wire");
+    assert.equal(getPersisted.body.data.source.category, "Business");
+    assert.equal(getPersisted.body.data.source.language, "Gujarati");
+    assert.equal(getPersisted.body.data.source.isActive, true);
+    assert.equal(getPersisted.body.data.source.location.city, "Vadodara");
+  });
+
+  await t.test("8. Priority 3 (Area 2): POST /api/news-import/rss RSS 2.0, Atom, edge errors, SSRF & isolation", async () => {
+    // Valid RSS 2.0 import with language/category & attribution
+    const rssOk = await journalistClient.post("/api/news-import/rss", {
+      feedUrl: "https://adhoc-rss.pressora-test.org/rss.xml",
+      sourceName: "Maritime Trade Wire",
+      category: "Business",
+      language: "Hindi",
+      limit: 5,
+    });
+    assert.equal(rssOk.status, 201);
+    assert.equal(rssOk.body.data.itemsImported, 1);
+
+    const importedPort = await CollectedNews.findOne({
+      organization: orgA._id,
+      originalUrl: "https://adhoc-rss.pressora-test.org/stories/port-cargo",
+    });
+    assert.ok(importedPort);
+    assert.equal(importedPort.sourceNameSnapshot, "Maritime Trade Wire");
+    assert.equal(importedPort.language, "Hindi");
+    assert.equal(importedPort.organization.toString(), orgA._id.toString());
+
+    // Org B does NOT see Org A's imported item
+    const orgBList = await orgBClient.get("/api/collected-news");
+    assert.equal(orgBList.status, 200);
+    assert.equal(
+      orgBList.body.data.items.some((i) => i._id === importedPort._id.toString()),
+      false
+    );
+
+    // Duplicate RSS re-import skips item cleanly
+    const rssDup = await journalistClient.post("/api/news-import/rss", {
+      feedUrl: "https://adhoc-rss.pressora-test.org/rss.xml",
+    });
+    assert.equal(rssDup.status, 201);
+    assert.equal(rssDup.body.data.itemsImported, 0);
+    assert.equal(rssDup.body.data.duplicatesSkipped, 1);
+
+    // Valid Atom feed import via /api/news-import/rss (different guid/url or orgB so not duplicate)
+    const atomOk = await orgBClient.post("/api/news-import/rss", {
+      feedUrl: "https://adhoc-atom.pressora-test.org/atom.xml",
+    });
+    assert.equal(atomOk.status, 201);
+    assert.equal(atomOk.body.data.itemsImported, 1);
+
+    // Valid 302 redirect to safe public RSS feed (Org B deduplicates URL cleanly against its empty items)
+    const redirectOk = await orgBClient.post("/api/news-import/rss", {
+      feedUrl: "https://redirect-ok.pressora-test.org/feed",
+    });
+    assert.equal(redirectOk.status, 201);
+    assert.equal(redirectOk.body.data.itemsImported, 1);
+
+    // Zero-item valid RSS feed -> 201 with 0 imported
+    const emptyItemsRes = await journalistClient.post("/api/news-import/rss", {
+      feedUrl: "https://empty-items.pressora-test.org/rss.xml",
+    });
+    assert.equal(emptyItemsRes.status, 201);
+    assert.equal(emptyItemsRes.body.data.itemsFound, 0);
+    assert.equal(emptyItemsRes.body.data.itemsImported, 0);
+
+    // Blank XML, malformed XML, unsupported HTML content-type, invalid URL, SSRF & SSRF redirect -> 400
+    for (const badFeedUrl of [
+      "https://blank-xml.pressora-test.org/rss.xml",
+      "https://bad-xml.pressora-test.org/feed.xml",
+      "https://html-not-rss.pressora-test.org/page",
+      "not-a-valid-url",
+      "http://127.0.0.1/feed.xml",
+      "http://10.0.0.1/feed.xml",
+      "https://redirect-ssrf.pressora-test.org/start",
+    ]) {
+      const failRes = await journalistClient.post("/api/news-import/rss", {
+        feedUrl: badFeedUrl,
+      });
+      assert.equal(failRes.status, 400);
+    }
+  });
+
+  await t.test("9. Priority 3 (Area 3): PATCH /api/collected-news/:id/review RBAC, audit & rejected Draft block", async () => {
+    const item = await CollectedNews.findOne({ organization: orgA._id }).sort({
+      createdAt: -1,
+    });
+    assert.ok(item);
+    const itemId = item._id.toString();
+
+    // Journalist cannot review -> 403
+    const jReview = await journalistClient.patch(
+      `/api/collected-news/${itemId}/review`,
+      { verificationStatus: "verified" }
+    );
+    assert.equal(jReview.status, 403);
+
+    // Invalid ID & invalid status -> 400
+    const badId = await editorClient.patch(
+      "/api/collected-news/invalid-id/review",
+      { verificationStatus: "verified" }
+    );
+    assert.equal(badId.status, 400);
+
+    const badStatus = await editorClient.patch(
+      `/api/collected-news/${itemId}/review`,
+      { verificationStatus: "published_auto" }
+    );
+    assert.equal(badStatus.status, 400);
+
+    // Org B cross-org review -> 404
+    const orgBReview = await orgBClient.patch(
+      `/api/collected-news/${itemId}/review`,
+      { verificationStatus: "verified" }
+    );
+    assert.equal(orgBReview.status, 404);
+
+    // Editor verifies + marks reviewed_distinct + writes EditorialActivity
+    const okVerify = await editorClient.patch(
+      `/api/collected-news/${itemId}/review`,
+      {
+        verificationStatus: "verified",
+        duplicateStatus: "reviewed_distinct",
+        verificationNotes: "Corroborated by dispatch desk",
+        category: "Environment",
+      }
+    );
+    assert.equal(okVerify.status, 200);
+    assert.equal(okVerify.body.data.item.verificationStatus, "verified");
+    assert.equal(okVerify.body.data.item.duplicateStatus, "reviewed_distinct");
+    assert.equal(okVerify.body.data.item.category, "Environment");
+
+    const auditEntry = await EditorialActivity.findOne({
+      organization: orgA._id,
+      action: "collected_news.reviewed",
+      "metadata.collectedNewsId": item._id,
+    });
+    assert.ok(auditEntry);
+
+    // Editor marks separate collected item Rejected -> Send to AI Newsroom prohibited (400)
+    const freshItem = await journalistClient.post("/api/news-import/manual", {
+      headline: "Unverified Rumor Report Requiring Rejection",
+      excerpt: "Sample rumor item for rejection test.",
+    });
+    assert.equal(freshItem.status, 201);
+    const freshId = freshItem.body.data.item._id;
+
+    const rejectRes = await adminClient.patch(
+      `/api/collected-news/${freshId}/review`,
+      { verificationStatus: "rejected", verificationNotes: "Insufficient evidence" }
+    );
+    assert.equal(rejectRes.status, 200);
+    assert.equal(rejectRes.body.data.item.verificationStatus, "rejected");
+
+    const sendRejected = await adminClient.post(
+      `/api/collected-news/${freshId}/send-to-newsroom`,
+      {}
+    );
+    assert.equal(sendRejected.status, 400);
+  });
+
+  await t.test("10. Priority 3 (Area 4): Scheduler stale lease recovery, concurrency, error unlock & timer lifecycle", async () => {
+    // Prepare one isolated due source with autoFetchEnabled: true
+    // Temporarily pause other autoFetch sources in DB so runDueRssFetchesOnce targets only our test sources cleanly
+    await NewsSource.updateMany({}, { $set: { autoFetchEnabled: false } });
+
+    const staleSrc = await NewsSource.create({
+      organization: orgA._id,
+      name: "Stale Lease Source",
+      sourceType: "rss",
+      feedUrl: "https://stale-lock-wire.pressora-test.org/rss.xml",
+      autoFetchEnabled: true,
+      isActive: true,
+      nextFetchAt: new Date(Date.now() - 10000),
+      isFetching: true,
+      fetchLockUntil: new Date(Date.now() - 5000), // expired stale lease!
+      fetchLockOwner: "crashed-worker-old",
+      createdBy: adminUser._id,
+    });
+
+    // Active future lock is skipped
+    const activeLockedSrc = await NewsSource.create({
+      organization: orgA._id,
+      name: "Active Locked Source",
+      sourceType: "rss",
+      feedUrl: "https://civic-wire.pressora-test.org/rss.xml?v=locked",
+      normalizedFeedUrl: "https://civic-wire.pressora-test.org/rss.xml?v=locked",
+      autoFetchEnabled: true,
+      isActive: true,
+      nextFetchAt: new Date(Date.now() - 10000),
+      isFetching: true,
+      fetchLockUntil: new Date(Date.now() + 60000),
+      fetchLockOwner: "healthy-worker-2",
+      createdBy: adminUser._id,
+    });
+
+    const recoveryRun = await runDueRssFetchesOnce({ maxBatch: 5, retryLimit: 0 });
+    assert.equal(recoveryRun.processed, 1);
+    assert.equal(recoveryRun.succeeded, 1);
+
+    const reloadedStale = await NewsSource.findById(staleSrc._id);
+    assert.equal(reloadedStale.isFetching, false);
+    assert.equal(reloadedStale.fetchLockUntil, null);
+    assert.equal(reloadedStale.fetchLockOwner, "");
+    assert.equal(reloadedStale.successCount, 1);
+
+    const reloadedLocked = await NewsSource.findById(activeLockedSrc._id);
+    assert.equal(reloadedLocked.isFetching, true);
+    assert.equal(reloadedLocked.fetchLockOwner, "healthy-worker-2");
+
+    // Concurrent fetch attempts on same unlocked source: only 1 executes, 2nd receives 409
+    await NewsSource.updateOne(
+      { _id: staleSrc._id },
+      { $set: { nextFetchAt: new Date(Date.now() - 1000) } }
+    );
+    const [concurrentA, concurrentB] = await Promise.allSettled([
+      fetchNewsSourceNow({ sourceId: staleSrc._id, retryLimit: 0 }),
+      fetchNewsSourceNow({ sourceId: staleSrc._id, retryLimit: 0 }),
+    ]);
+    const fulfilledCount = [concurrentA, concurrentB].filter(
+      (r) => r.status === "fulfilled"
+    ).length;
+    const conflictCount = [concurrentA, concurrentB].filter(
+      (r) => r.status === "rejected" && r.reason?.statusCode === 409
+    ).length;
+    assert.equal(fulfilledCount, 1);
+    assert.equal(conflictCount, 1);
+
+    // Failed fetch releases lease lock cleanly & records failure metrics
+    const failingSrc = await NewsSource.create({
+      organization: orgA._id,
+      name: "Failing Lock Source",
+      sourceType: "rss",
+      feedUrl: "https://always-fail-lock.pressora-test.org/rss.xml",
+      autoFetchEnabled: false,
+      isActive: true,
+      createdBy: adminUser._id,
+    });
+
+    await assert.rejects(
+      fetchNewsSourceNow({ sourceId: failingSrc._id, retryLimit: 0 }),
+      (err) => err?.statusCode === 500
+    );
+    const reloadedFail = await NewsSource.findById(failingSrc._id);
+    assert.equal(reloadedFail.isFetching, false);
+    assert.equal(reloadedFail.fetchLockUntil, null);
+    assert.equal(reloadedFail.failureCount, 1);
+    assert.equal(reloadedFail.consecutiveFailures, 1);
+
+    // Scheduler start/stop lifecycle does not create duplicate timers
+    try {
+      env.isTest = false;
+      env.rss.schedulerEnabled = true;
+      env.rss.pollIntervalMs = 60000;
+      const t1 = startRssScheduler();
+      const t2 = startRssScheduler();
+      assert.ok(t1);
+      assert.strictEqual(t1, t2);
+      stopRssScheduler();
+    } finally {
+      stopRssScheduler();
+      env.isTest = prevIsTest;
+      env.rss.schedulerEnabled = prevSchedulerEnabled;
+      env.rss.pollIntervalMs = prevPollInterval;
+    }
+  });
+
+  await t.test("11. Priority 3 (Area 5): RSS feed byte limit boundary & streaming overflow cancellation", async () => {
+    // 1. Feed below limit -> accepted
+    const belowRes = await journalistClient.post("/api/news-import/rss", {
+      feedUrl: "https://adhoc-rss.pressora-test.org/rss.xml",
+    });
+    assert.equal(belowRes.status, 201);
+
+    // 2. Feed exactly at configured maxFeedBytes (1,048,576 bytes) -> accepted
+    const exactRes = await journalistClient.post("/api/news-import/rss", {
+      feedUrl: "https://exact-limit.pressora-test.org/rss.xml",
+    });
+    assert.equal(exactRes.status, 201);
+    assert.equal(exactRes.body.data.itemsImported, 1);
+
+    // 3. Feed 1 byte over limit (1,048,577 bytes) -> rejected with 400
+    const overOneRes = await journalistClient.post("/api/news-import/rss", {
+      feedUrl: "https://one-byte-over.pressora-test.org/rss.xml",
+    });
+    assert.equal(overOneRes.status, 400);
+    assert.match(overOneRes.body.message, /maximum fetch size/i);
+
+    // 4. Streaming oversized payload -> cancels stream early before consuming full 5 chunks (2MB)
+    const streamOverRes = await journalistClient.post("/api/news-import/rss", {
+      feedUrl: "https://over-limit-stream.pressora-test.org/rss.xml",
+    });
+    assert.equal(streamOverRes.status, 400);
+    assert.equal(oversizedStreamCancelled, true);
+    assert.ok(oversizedChunksRead <= 4);
+  });
+
+  await t.test("12. Priority 3 (Area 6): RSS timeout HTTP 504, lease release, zero partial records & clean error JSON", async () => {
+    const fastSrc = await adminClient.post("/api/news-sources", {
+      name: "Fast Timeout Check",
+      sourceType: "rss",
+      feedUrl: "https://fast-before-timeout.pressora-test.org/rss.xml",
+      autoFetchEnabled: false,
+    });
+    assert.equal(fastSrc.status, 201);
+
+    const slowSrc = await adminClient.post("/api/news-sources", {
+      name: "Slow Timeout Source",
+      sourceType: "rss",
+      feedUrl: "https://slow-timeout.pressora-test.org/rss.xml",
+      autoFetchEnabled: false,
+    });
+    assert.equal(slowSrc.status, 201);
+    const slowSrcId = slowSrc.body.data.source._id;
+
+    try {
+      env.rss.fetchTimeoutMs = 120;
+      const fastFetch = await adminClient.post(
+        `/api/news-sources/${fastSrc.body.data.source._id}/fetch`
+      );
+      assert.equal(fastFetch.status, 200);
+      assert.equal(fastFetch.body.data.itemsImported, 1);
+
+      env.rss.fetchTimeoutMs = 45;
+      env.isDevelopment = false;
+      const slowFetch = await adminClient.post(
+        `/api/news-sources/${slowSrcId}/fetch`
+      );
+      assert.equal(slowFetch.status, 504);
+      assert.equal(slowFetch.body.success, false);
+      assert.equal(slowFetch.body.statusCode, 504);
+      assert.equal(slowFetch.body.message, "Fetching source URL timed out.");
+      assert.equal(slowFetch.body.stack, undefined);
+
+      // Lease lock released & zero misleading collected items created
+      const slowSourceDoc = await NewsSource.findById(slowSrcId);
+      assert.equal(slowSourceDoc.isFetching, false);
+      assert.equal(slowSourceDoc.fetchLockUntil, null);
+
+      const partialItems = await CollectedNews.countDocuments({
+        organization: orgA._id,
+        source: slowSrcId,
+      });
+      assert.equal(partialItems, 0);
+
+      const failLog = await NewsFetchHistory.findOne({
+        organization: orgA._id,
+        source: slowSrcId,
+        status: "failed",
+      });
+      assert.ok(failLog);
+      assert.match(failLog.errorMessage, /timed out/i);
+    } finally {
+      env.rss.fetchTimeoutMs = prevRssTimeout;
+      env.isDevelopment = prevIsDevelopment;
+    }
+  });
+
+  await t.test("13. Priority 3 (Area 7): newsIngestionRateLimiter 429 enforcement, headers & auth/RBAC isolation", async () => {
+    // Create an isolated dedicated user for rate-limit testing so prior subtests are unaffected
+    const rlUser = await User.create({
+      fullName: "Phase9 RateLimit Editor",
+      email: "p9ratelimit@pressora.test",
+      passwordHash: password,
+      role: USER_ROLES.EDITOR,
+      isEmailVerified: true,
+      isActive: true,
+    });
+    await OrganizationMembership.create({
+      user: rlUser._id,
+      organization: orgA._id,
+      role: USER_ROLES.EDITOR,
+      status: MEMBERSHIP_STATUSES.ACTIVE,
+    });
+
+    const rlClient = createClient(baseUrl);
+    await rlClient.get("/api/auth/csrf-token");
+    const rlLogin = await rlClient.post("/api/auth/login", {
+      email: "p9ratelimit@pressora.test",
+      password,
+    });
+    assert.equal(rlLogin.status, 200);
+
+    try {
+      env.rss.importRateLimitMax = 2;
+
+      // Unauthenticated request still fails with 401 before rate limiter
+      const anonClient = createClient(baseUrl);
+      await anonClient.get("/api/auth/csrf-token");
+      const unauthTest = await anonClient.post(
+        `/api/news-sources/${rssSourceId}/test`
+      );
+      assert.equal(unauthTest.status, 401);
+
+      // Journalist lacks SOURCES_FETCH -> fails with 403 before consuming limiter
+      const jDenied = await journalistClient.post(
+        `/api/news-sources/${rssSourceId}/test`
+      );
+      assert.equal(jDenied.status, 403);
+
+      // 1st and 2nd authorized requests succeed with RateLimit-* headers
+      const req1 = await rlClient.post(`/api/news-sources/${rssSourceId}/test`);
+      assert.equal(req1.status, 200);
+      assert.equal(req1.headers.get("ratelimit-limit"), "2");
+      assert.equal(req1.headers.get("ratelimit-remaining"), "1");
+
+      const req2 = await rlClient.post(`/api/news-sources/${rssSourceId}/test`);
+      assert.equal(req2.status, 200);
+      assert.equal(req2.headers.get("ratelimit-remaining"), "0");
+
+      // 3rd request exceeds configured limit -> 429 with standardized PRESSORA error format
+      const req3 = await rlClient.post(`/api/news-sources/${rssSourceId}/test`);
+      assert.equal(req3.status, 429);
+      assert.equal(req3.body.success, false);
+      assert.equal(req3.body.statusCode, 429);
+      assert.match(req3.body.message, /rate limit reached/i);
+    } finally {
+      env.rss.importRateLimitMax = prevRssRateLimit;
+    }
   });
 });
