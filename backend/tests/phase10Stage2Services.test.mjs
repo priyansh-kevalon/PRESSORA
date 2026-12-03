@@ -25,7 +25,10 @@ import SourceCredibility, {
 } from "../src/models/SourceCredibility.js";
 import VerificationActivity from "../src/models/VerificationActivity.js";
 import EditorialActivity from "../src/models/EditorialActivity.js";
-import { setUrlFetcherMocksForTesting } from "../src/services/ai/urlFetcher.js";
+import {
+  setUrlFetcherMocksForTesting,
+  URL_FETCH_ERROR_CODES,
+} from "../src/services/ai/urlFetcher.js";
 import {
   attachExternalEvidenceUrl,
   attachOfficialDocumentNote,
@@ -34,6 +37,7 @@ import {
 } from "../src/services/verification/evidenceCollectionService.js";
 import {
   assessDomainCredibility,
+  CREDIBILITY_SCORE_BASIS,
   listOrganizationCredibility,
   syncDomainCredibilityFromEvidence,
   updateSourceCredibilityAssessment,
@@ -150,6 +154,7 @@ const buildMinimalWebp = ({ width = 1024, height = 768, includeExif = false } = 
 
 let orgA;
 let orgB;
+let adminA;
 let editorA;
 let editorB;
 let journalist1;
@@ -180,7 +185,14 @@ test.before(async () => {
   await mongoose.connect(TEST_MONGODB_URI);
   await resetDatabase();
 
-  [editorA, editorB, journalist1, journalist2] = await User.create([
+  [adminA, editorA, editorB, journalist1, journalist2] = await User.create([
+    {
+      fullName: "Stage2 Admin Alpha",
+      email: "stage2-admin-a@pressora.test",
+      passwordHash: "StrongPass#2026!",
+      role: USER_ROLES.ADMIN,
+      isEmailVerified: true,
+    },
     {
       fullName: "Stage2 Editor Alpha",
       email: "stage2-editor-a@pressora.test",
@@ -565,8 +577,8 @@ test("2. External evidence enforces SSRF, redirect, timeout, paywall, size & max
   assert.equal(batchResult.inaccessibleUrls[0].treatedAsVerified, false);
 });
 
-test("3. Source Credibility distinguishes baselines vs evidence, refuses auto-trust without evidence & enforces RBAC", async () => {
-  // Missing domain history returns transparent neutral baseline (50)
+test("3. Source Credibility anti-conflation: stance does not alter trust; NewsSource audits, overrides & isolation apply", async () => {
+  // 1) Missing domain history returns transparent neutral baseline (50)
   const unknownEval = await assessDomainCredibility({
     organizationId: orgA._id,
     domainOrUrl: "https://unknown-outlet.pressora-test.org/post/1",
@@ -574,60 +586,129 @@ test("3. Source Credibility distinguishes baselines vs evidence, refuses auto-tr
   assert.equal(unknownEval.domain, "unknown-outlet.pressora-test.org");
   assert.equal(unknownEval.tier, CREDIBILITY_TIERS.PENDING);
   assert.equal(unknownEval.credibilityScore, 50);
-  assert.equal(unknownEval.scoreBasis, "baseline_default");
+  assert.equal(unknownEval.scoreBasis, CREDIBILITY_SCORE_BASIS.BASELINE_DEFAULT);
   assert.equal(unknownEval.isBaselineOnly, true);
-  assert.equal(unknownEval.hasVerifiedEvidenceHistory, false);
+  assert.equal(unknownEval.evidenceAffectsTrust, false);
 
-  // Single supporting evidence record MUST NOT auto-promote to TRUSTED
-  await VerificationEvidence.create({
-    organization: orgA._id,
-    report: reportA._id,
-    article: articleDraftJ1._id,
-    evidenceType: EVIDENCE_TYPES.EDITOR_SUPPLIED_URL,
-    stance: EVIDENCE_STANCES.SUPPORTING,
-    title: "Single Unaudited Reference",
-    url: "https://emerging-wire.pressora-test.org/story-1",
-    domain: "emerging-wire.pressora-test.org",
-    addedBy: editorA._id,
-  });
-  const oneEvSync = await syncDomainCredibilityFromEvidence({
-    organizationId: orgA._id,
-    domainOrUrl: "emerging-wire.pressora-test.org",
-  });
-  assert.notEqual(oneEvSync.record.tier, CREDIBILITY_TIERS.TRUSTED);
-  assert.equal(oneEvSync.record.tier, CREDIBILITY_TIERS.PENDING);
-
-  // Add 2 more supporting records (total 3 supporting, 0 contradicting) -> evidence-based TRUSTED
-  for (const n of [2, 3]) {
+  // 2) Three unreviewed SUPPORTING evidence records CANNOT promote unreviewed domain to TRUSTED
+  for (const n of [1, 2, 3]) {
     await VerificationEvidence.create({
       organization: orgA._id,
       report: reportA._id,
       article: articleDraftJ1._id,
       evidenceType: EVIDENCE_TYPES.EDITOR_SUPPLIED_URL,
       stance: EVIDENCE_STANCES.SUPPORTING,
-      title: `Supporting Reference ${n}`,
+      title: `Unreviewed Supporting Item ${n}`,
       url: `https://emerging-wire.pressora-test.org/story-${n}`,
       domain: "emerging-wire.pressora-test.org",
-      addedBy: editorA._id,
+      addedBy: journalist1._id,
     });
   }
-  const threeEvSync = await syncDomainCredibilityFromEvidence({
+  const threeSupportingSync = await syncDomainCredibilityFromEvidence({
     organizationId: orgA._id,
     domainOrUrl: "emerging-wire.pressora-test.org",
   });
-  assert.equal(threeEvSync.record.tier, CREDIBILITY_TIERS.TRUSTED);
-  assert.equal(threeEvSync.scoreBasis, "evidence_history");
-  assert.equal(threeEvSync.isBaselineOnly, false);
+  assert.equal(threeSupportingSync.record.tier, CREDIBILITY_TIERS.PENDING);
+  assert.equal(threeSupportingSync.record.credibilityScore, 50);
+  assert.equal(
+    threeSupportingSync.scoreBasis,
+    CREDIBILITY_SCORE_BASIS.BASELINE_DEFAULT
+  );
+  assert.equal(threeSupportingSync.evidenceAffectsTrust, false);
+  // Usage stats still track stance counts neutrally
+  assert.equal(threeSupportingSync.record.supportedEvidenceCount, 3);
+  assert.equal(threeSupportingSync.record.contradictedEvidenceCount, 0);
+  assert.equal(threeSupportingSync.record.totalEvaluatedCount, 3);
 
-  // Org B remains completely isolated with default neutral 50
+  // 3) Verified NewsSource follows trusted path; CONTRADICTING evidence CANNOT penalize it
+  await NewsSource.create({
+    organization: orgA._id,
+    name: "Verified Civic Gazette",
+    websiteUrl: "https://verified-gazette.pressora-test.org",
+    feedUrl: "https://verified-gazette.pressora-test.org/rss.xml",
+    reliabilityRating: SOURCE_RELIABILITY_RATINGS.TRUSTED,
+    verifiedBy: editorA._id,
+    verifiedAt: new Date(),
+    successCount: 12,
+    failureCount: 0,
+    createdBy: editorA._id,
+  });
+
+  for (const n of [1, 2, 3]) {
+    await VerificationEvidence.create({
+      organization: orgA._id,
+      report: reportA._id,
+      article: articleDraftJ1._id,
+      evidenceType: EVIDENCE_TYPES.SOURCE_URL,
+      stance: EVIDENCE_STANCES.CONTRADICTING,
+      title: `Authoritative Contradiction ${n}`,
+      url: `https://verified-gazette.pressora-test.org/fact-${n}`,
+      domain: "verified-gazette.pressora-test.org",
+      addedBy: editorA._id,
+    });
+  }
+  const verifiedContradictingEval = await assessDomainCredibility({
+    organizationId: orgA._id,
+    domainOrUrl: "verified-gazette.pressora-test.org",
+  });
+  assert.equal(verifiedContradictingEval.tier, CREDIBILITY_TIERS.TRUSTED);
+  assert.equal(verifiedContradictingEval.credibilityScore, 80);
+  assert.equal(
+    verifiedContradictingEval.scoreBasis,
+    CREDIBILITY_SCORE_BASIS.SOURCE_AUDIT
+  );
+  assert.equal(verifiedContradictingEval.evidenceStats.contradicting, 3);
+
+  // 4) Unverified NewsSource marked "trusted" without verifiedBy/verifiedAt stays PENDING
+  await NewsSource.create({
+    organization: orgA._id,
+    name: "Unverified Self-Labeled Source",
+    websiteUrl: "https://self-labeled.pressora-test.org",
+    feedUrl: "https://self-labeled.pressora-test.org/rss.xml",
+    reliabilityRating: SOURCE_RELIABILITY_RATINGS.TRUSTED,
+    verifiedBy: null,
+    verifiedAt: null,
+    createdBy: editorA._id,
+  });
+  const unverifiedTrustedEval = await assessDomainCredibility({
+    organizationId: orgA._id,
+    domainOrUrl: "self-labeled.pressora-test.org",
+  });
+  assert.equal(unverifiedTrustedEval.tier, CREDIBILITY_TIERS.PENDING);
+  assert.equal(unverifiedTrustedEval.credibilityScore, 60);
+
+  // 5) NewsSource failureCount >= 3 and failureCount > successCount applies -15 penalty
+  await NewsSource.create({
+    organization: orgA._id,
+    name: "Flaky Pending Wire",
+    websiteUrl: "https://flaky-wire.pressora-test.org",
+    feedUrl: "https://flaky-wire.pressora-test.org/rss.xml",
+    reliabilityRating: SOURCE_RELIABILITY_RATINGS.PENDING,
+    successCount: 1,
+    failureCount: 4,
+    createdBy: editorA._id,
+  });
+  const flakyEval = await assessDomainCredibility({
+    organizationId: orgA._id,
+    domainOrUrl: "flaky-wire.pressora-test.org",
+  });
+  assert.equal(flakyEval.credibilityScore, 35);
+  assert.equal(flakyEval.tier, CREDIBILITY_TIERS.CAUTION);
+
+  // 6) Org B remains isolated from Org A's NewsSource/credibility records
   const orgBCheck = await assessDomainCredibility({
     organizationId: orgB._id,
-    domainOrUrl: "emerging-wire.pressora-test.org",
+    domainOrUrl: "verified-gazette.pressora-test.org",
   });
   assert.equal(orgBCheck.tier, CREDIBILITY_TIERS.PENDING);
+  assert.equal(orgBCheck.credibilityScore, 50);
+  assert.equal(
+    orgBCheck.scoreBasis,
+    CREDIBILITY_SCORE_BASIS.BASELINE_DEFAULT
+  );
   assert.equal(orgBCheck.isBaselineOnly, true);
 
-  // Journalist CANNOT override source credibility (403)
+  // 7) Journalist CANNOT override source credibility (403); Editor/Admin CAN, and override survives sync
   await assert.rejects(
     updateSourceCredibilityAssessment({
       organizationId: orgA._id,
@@ -640,7 +721,6 @@ test("3. Source Credibility distinguishes baselines vs evidence, refuses auto-tr
     (err) => err.statusCode === 403
   );
 
-  // Editor CAN update organization credibility & writes audit records
   const edited = await updateSourceCredibilityAssessment({
     organizationId: orgA._id,
     userId: editorA._id,
@@ -653,17 +733,43 @@ test("3. Source Credibility distinguishes baselines vs evidence, refuses auto-tr
   assert.equal(edited.tier, CREDIBILITY_TIERS.CAUTION);
   assert.equal(edited.credibilityScore, 55);
 
+  // Later evidence sync MUST update neutral counts without overwriting tier/score
+  await VerificationEvidence.create({
+    organization: orgA._id,
+    report: reportA._id,
+    article: articleDraftJ1._id,
+    evidenceType: EVIDENCE_TYPES.EDITOR_SUPPLIED_URL,
+    stance: EVIDENCE_STANCES.CONTRADICTING,
+    title: "Later Contradiction On Overridden Domain",
+    url: "https://emerging-wire.pressora-test.org/story-4",
+    domain: "emerging-wire.pressora-test.org",
+    addedBy: editorA._id,
+  });
+  const postOverrideSync = await syncDomainCredibilityFromEvidence({
+    organizationId: orgA._id,
+    domainOrUrl: "emerging-wire.pressora-test.org",
+  });
+  assert.equal(postOverrideSync.record.tier, CREDIBILITY_TIERS.CAUTION);
+  assert.equal(postOverrideSync.record.credibilityScore, 55);
+  assert.equal(
+    postOverrideSync.scoreBasis,
+    CREDIBILITY_SCORE_BASIS.EDITORIAL_OVERRIDE
+  );
+  assert.equal(postOverrideSync.record.contradictedEvidenceCount, 1);
+
   const listResult = await listOrganizationCredibility({
     organizationId: orgA._id,
     tier: CREDIBILITY_TIERS.CAUTION,
   });
-  assert.equal(listResult.items.length, 1);
-
-  const auditCount = await VerificationActivity.countDocuments({
-    organization: orgA._id,
-    action: "credibility.updated",
-  });
-  assert.ok(auditCount >= 1);
+  assert.ok(
+    listResult.items.some((item) => item.domain === "emerging-wire.pressora-test.org")
+  );
+  assert.ok(
+    (await VerificationActivity.countDocuments({
+      organization: orgA._id,
+      action: "credibility.updated",
+    })) >= 1
+  );
 });
 
 test("4. Media Verification validates dimensions, EXIF, MIME, mismatches & distinguishes human review", async () => {
@@ -878,4 +984,349 @@ test("5. Journalist ownership, editable status enforcement & honest AI unavailab
     if (prevProvider !== undefined) process.env.AI_PROVIDER = prevProvider;
     if (prevKey !== undefined) process.env.AI_API_KEY = prevKey;
   }
+});
+
+test("6. Evidence deduplication, redirect canonicalization, quota exclusion & internal corpus hygiene", async () => {
+  const dedupReport = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleDraftJ1._id,
+    triggeredBy: editorA._id,
+    articleSnapshotHash: computeArticleSnapshotHash(articleDraftJ1),
+  });
+
+  // Peer Draft & Rejected articles with matching topic MUST NOT appear in internal corpus;
+  // Approved article DOES appear; same-author Draft is clearly marked unverified context.
+  const [peerDraft, ownRejected, approvedRef, ownDraftContext] =
+    await Article.create([
+      {
+        organization: orgA._id,
+        author: journalist2._id,
+        title: "National Rail Electrification Targets Peer Unapproved Draft",
+        summary: "Peer unapproved draft about 140 km rail electrification.",
+        content: "Unverified peer draft body.",
+        status: ARTICLE_STATUSES.DRAFT,
+      },
+      {
+        organization: orgA._id,
+        author: journalist1._id,
+        title: "National Rail Electrification Targets Rejected Copy",
+        summary: "Rejected rail electrification story.",
+        content: "Rejected article must never corroborate.",
+        status: ARTICLE_STATUSES.REJECTED,
+      },
+      {
+        organization: orgA._id,
+        author: editorA._id,
+        title: "National Rail Electrification Targets Approved Policy Brief",
+        summary: "Approved editorial brief covering 140 km rail electrification.",
+        content: "Approved content.",
+        status: ARTICLE_STATUSES.APPROVED,
+      },
+      {
+        organization: orgA._id,
+        author: journalist1._id,
+        title: "National Rail Electrification Targets Working Notes Draft",
+        summary: "Same-author working draft covering rail electrification.",
+        content: "Same-author draft notes.",
+        status: ARTICLE_STATUSES.DRAFT,
+      },
+    ]);
+
+  // Duplicate URLs, redirect-converged duplicates, and concurrent submissions
+  setUrlFetcherMocksForTesting({
+    dnsLookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetchFn: async (targetUrl) => {
+      if (targetUrl.includes("alias-redirect")) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://wire.pressora-test.org/canonical-story" },
+        });
+      }
+      return new Response(
+        `<html><head><title>Reference ${targetUrl}</title></head><body><p>Grounded excerpt for ${targetUrl}</p></body></html>`,
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    },
+  });
+
+  const batchWithCorpus = await collectArticleEvidence({
+    organizationId: orgA._id,
+    reportId: dedupReport._id,
+    articleId: articleDraftJ1._id,
+    userId: journalist1._id,
+    membershipRole: USER_ROLES.JOURNALIST,
+  });
+
+  const internalArticleRefs = batchWithCorpus.collectedEvidence
+    .filter((ev) => ev.evidenceType === EVIDENCE_TYPES.INTERNAL_ARTICLE)
+    .map((ev) => ({
+      refId: ev.referencedArticle?.toString(),
+      excerpt: ev.excerpt,
+    }));
+
+  assert.equal(
+    internalArticleRefs.some((r) => r.refId === peerDraft._id.toString()),
+    false
+  );
+  assert.equal(
+    internalArticleRefs.some((r) => r.refId === ownRejected._id.toString()),
+    false
+  );
+  assert.equal(
+    internalArticleRefs.some((r) => r.refId === approvedRef._id.toString()),
+    true
+  );
+  const sameAuthorRef = internalArticleRefs.find(
+    (r) => r.refId === ownDraftContext._id.toString()
+  );
+  assert.ok(sameAuthorRef);
+  assert.match(sameAuthorRef.excerpt, /Unpublished Same-Author Draft Context — Unverified/i);
+
+  // Dedup test on external URLs up to quota (already 1 URL from sourceInfo.url -> fill remaining slots)
+  const firstCanonical = await attachExternalEvidenceUrl({
+    organizationId: orgA._id,
+    reportId: dedupReport._id,
+    articleId: articleDraftJ1._id,
+    userId: editorA._id,
+    membershipRole: USER_ROLES.EDITOR,
+    rawUrl: "https://wire.pressora-test.org/canonical-story",
+  });
+  assert.equal(firstCanonical.deduplicated, false);
+
+  // Repeated exact URL + redirected alias URL + concurrent race must ALL reuse firstCanonical without burning quota
+  const [dupDirect, dupRedirect, concurrentA, concurrentB] = await Promise.all([
+    attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: dedupReport._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      rawUrl: "https://wire.pressora-test.org/canonical-story",
+    }),
+    attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: dedupReport._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      rawUrl: "https://wire.pressora-test.org/alias-redirect",
+    }),
+    attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: dedupReport._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      rawUrl: "https://wire.pressora-test.org/concurrent-unique",
+    }),
+    attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: dedupReport._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      rawUrl: "https://wire.pressora-test.org/concurrent-unique",
+    }),
+  ]);
+
+  assert.equal(dupDirect.deduplicated, true);
+  assert.equal(dupDirect.evidence._id.toString(), firstCanonical.evidence._id.toString());
+  assert.equal(dupRedirect.deduplicated, true);
+  assert.equal(dupRedirect.evidence._id.toString(), firstCanonical.evidence._id.toString());
+  assert.equal(concurrentA.evidence._id.toString(), concurrentB.evidence._id.toString());
+
+  // Fill remaining external slots up to maxEvidenceUrls, confirm duplicate still succeeds after cap, and new URL rejects
+  let currentUrlCount = await VerificationEvidence.countDocuments({
+    organization: orgA._id,
+    report: dedupReport._id,
+    evidenceType: {
+      $in: [EVIDENCE_TYPES.SOURCE_URL, EVIDENCE_TYPES.EDITOR_SUPPLIED_URL],
+    },
+  });
+  let slotIdx = 0;
+  while (currentUrlCount < env.verification.maxEvidenceUrls) {
+    slotIdx += 1;
+    await attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: dedupReport._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      rawUrl: `https://wire.pressora-test.org/slot-${slotIdx}`,
+    });
+    currentUrlCount += 1;
+  }
+
+  // Re-attaching duplicate at full quota MUST succeed cleanly
+  const dupAtCap = await attachExternalEvidenceUrl({
+    organizationId: orgA._id,
+    reportId: dedupReport._id,
+    articleId: articleDraftJ1._id,
+    userId: editorA._id,
+    membershipRole: USER_ROLES.EDITOR,
+    rawUrl: "https://wire.pressora-test.org/alias-redirect",
+  });
+  assert.equal(dupAtCap.deduplicated, true);
+
+  // Attaching another distinct URL beyond cap MUST fail with 400
+  await assert.rejects(
+    attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: dedupReport._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      rawUrl: "https://wire.pressora-test.org/over-quota",
+    }),
+    (err) => err.statusCode === 400
+  );
+});
+
+test("7. Security & media edge cases: redirect hop limit, streaming >2MB image, tiny pixel, Admin RBAC & typed SSRF codes", async () => {
+  const secReport = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleDraftJ1._id,
+    triggeredBy: adminA._id,
+    articleSnapshotHash: computeArticleSnapshotHash(articleDraftJ1),
+  });
+
+  // 1) Typed SSRF error codes on direct attach & strict rejection in collectArticleEvidence
+  await assert.rejects(
+    attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: secReport._id,
+      articleId: articleDraftJ1._id,
+      userId: adminA._id,
+      membershipRole: USER_ROLES.ADMIN,
+      rawUrl: "http://127.0.0.1/internal",
+    }),
+    (err) =>
+      err.statusCode === 400 &&
+      err.errorCode === URL_FETCH_ERROR_CODES.PRIVATE_IP_BLOCKED
+  );
+
+  await assert.rejects(
+    collectArticleEvidence({
+      organizationId: orgA._id,
+      reportId: secReport._id,
+      articleId: articleDraftJ1._id,
+      userId: adminA._id,
+      membershipRole: USER_ROLES.ADMIN,
+      editorUrls: ["ftp://unsafe.pressora-test.org/doc"],
+    }),
+    (err) =>
+      err.statusCode === 400 &&
+      err.errorCode === URL_FETCH_ERROR_CODES.UNSAFE_PROTOCOL
+  );
+
+  // 2) Three consecutive redirects exceed MAX_REDIRECTS=2 -> REDIRECT_LIMIT_EXCEEDED
+  let hopCounter = 0;
+  setUrlFetcherMocksForTesting({
+    dnsLookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetchFn: async () => {
+      hopCounter += 1;
+      return new Response(null, {
+        status: 302,
+        headers: { location: `https://hop.pressora-test.org/step-${hopCounter}` },
+      });
+    },
+  });
+  await assert.rejects(
+    attachExternalEvidenceUrl({
+      organizationId: orgA._id,
+      reportId: secReport._id,
+      articleId: articleDraftJ1._id,
+      userId: adminA._id,
+      membershipRole: USER_ROLES.ADMIN,
+      rawUrl: "https://hop.pressora-test.org/start",
+    }),
+    (err) =>
+      err.statusCode === 400 &&
+      err.errorCode === URL_FETCH_ERROR_CODES.REDIRECT_LIMIT_EXCEEDED
+  );
+
+  // 3) External image streaming beyond 2MB WITHOUT Content-Length rejected cleanly
+  const oversizedStream = new ReadableStream({
+    start(controller) {
+      const chunk = Buffer.alloc(600 * 1024, 0x41);
+      for (let i = 0; i < 4; i += 1) {
+        controller.enqueue(chunk); // 2.4 MB total
+      }
+      controller.close();
+    },
+  });
+  setUrlFetcherMocksForTesting({
+    dnsLookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetchFn: async () =>
+      new Response(oversizedStream, {
+        status: 200,
+        headers: { "content-type": "image/png" }, // intentionally NO content-length
+      }),
+  });
+  const streamOversizeMedia = await inspectArticleMedia({
+    organizationId: orgA._id,
+    articleId: articleDraftJ1._id,
+    userId: adminA._id,
+    membershipRole: USER_ROLES.ADMIN,
+    mediaUrlOverride: "https://media.pressora-test.org/streamed-huge.png",
+  });
+  assert.equal(streamOversizeMedia.status, "failed");
+  assert.equal(streamOversizeMedia.urlReachable, false);
+  assert.ok(
+    streamOversizeMedia.warnings.some((w) => /exceeds maximum fetch size/i.test(w))
+  );
+
+  // 4) Tiny 16x16px (< 1KB) tracking pixel PNG triggers both size & dimension warnings
+  const tinySig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const tinyIhdrLen = Buffer.from([0x00, 0x00, 0x00, 0x0d]);
+  const tinyIhdrType = Buffer.from("IHDR", "ascii");
+  const tinyIhdrData = Buffer.alloc(13);
+  tinyIhdrData.writeUInt32BE(16, 0);
+  tinyIhdrData.writeUInt32BE(16, 4);
+  const tinyPng = Buffer.concat([
+    tinySig,
+    tinyIhdrLen,
+    tinyIhdrType,
+    tinyIhdrData,
+    Buffer.alloc(4),
+  ]);
+
+  setUrlFetcherMocksForTesting({
+    dnsLookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetchFn: async () =>
+      new Response(tinyPng, {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      }),
+  });
+  const tinyMediaRes = await inspectArticleMedia({
+    organizationId: orgA._id,
+    articleId: articleDraftJ1._id,
+    userId: editorA._id,
+    membershipRole: USER_ROLES.EDITOR,
+    mediaUrlOverride: "https://media.pressora-test.org/pixel.png",
+  });
+  assert.equal(tinyMediaRes.status, "warnings");
+  assert.deepEqual(tinyMediaRes.dimensions, { width: 16, height: 16 });
+  assert.ok(tinyMediaRes.warnings.some((w) => /under 1 KB/i.test(w)));
+  assert.ok(tinyMediaRes.warnings.some((w) => /16x16/i.test(w)));
+
+  // 5) Admin permissions cleanly authorized for credibility update & cross-author inspection
+  const adminCredUpdate = await updateSourceCredibilityAssessment({
+    organizationId: orgA._id,
+    userId: adminA._id,
+    membershipRole: USER_ROLES.ADMIN,
+    domain: "admin-audited.pressora-test.org",
+    tier: CREDIBILITY_TIERS.TRUSTED,
+    credibilityScore: 90,
+  });
+  assert.equal(adminCredUpdate.tier, CREDIBILITY_TIERS.TRUSTED);
+
+  const adminCrossAuthorView = await inspectArticleMedia({
+    organizationId: orgA._id,
+    articleId: articleDraftJ2._id,
+    userId: adminA._id,
+    membershipRole: USER_ROLES.ADMIN,
+  });
+  assert.equal(adminCrossAuthorView.hasFeaturedImage, false);
 });

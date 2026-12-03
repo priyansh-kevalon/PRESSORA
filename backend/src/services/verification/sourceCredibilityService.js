@@ -18,12 +18,9 @@ import {
   extractNormalizedDomain,
 } from "./verificationAccessHelper.js";
 
-const MIN_EVIDENCE_FOR_AUTO_TRUST = 3;
-
-const SCORE_BASIS = Object.freeze({
+export const CREDIBILITY_SCORE_BASIS = Object.freeze({
   BASELINE_DEFAULT: "baseline_default",
   SOURCE_AUDIT: "source_audit",
-  EVIDENCE_HISTORY: "evidence_history",
   EDITORIAL_OVERRIDE: "editorial_override",
 });
 
@@ -69,7 +66,12 @@ const findMatchingNewsSource = async ({
   );
 };
 
-const getDomainEvidenceStats = async ({ organizationId, domain }) => {
+/**
+ * Computes neutral citation usage statistics across organization reports.
+ * Stance counts describe how a source related to draft claims and MUST NOT be
+ * treated as proof of source trustworthiness.
+ */
+const getDomainEvidenceUsageStats = async ({ organizationId, domain }) => {
   if (!domain) {
     return {
       supporting: 0,
@@ -114,119 +116,82 @@ const getDomainEvidenceStats = async ({ organizationId, domain }) => {
 };
 
 /**
- * Deterministically derives a baseline or evidence-backed credibility profile
- * from real recorded source audits and evidence counts (never fabricates metrics).
+ * Deterministically evaluates domain trustworthiness strictly from independent
+ * reliability signals:
+ *  1) Explicit organization editorial overrides (reviewedBy + reviewedAt)
+ *  2) Verified organization NewsSource audits & operational fetch health
+ *  3) Neutral baseline default (50, pending) when no verified audit exists
+ *
+ * Evidence stance counts remain neutral metadata and never alter score or tier.
  */
 export const computeDeterministicCredibility = ({
   existingRecord = null,
   newsSource = null,
-  evidenceStats = { supporting: 0, contradicting: 0, neutral: 0, totalEvaluated: 0 },
 }) => {
-  const { supporting, contradicting, totalEvaluated } = evidenceStats;
-  const decisiveCount = supporting + contradicting;
-
-  // Respect explicit human Admin/Editor credibility reviews above automated heuristics.
   if (existingRecord?.reviewedBy && existingRecord?.reviewedAt) {
     return {
       tier: existingRecord.tier,
       score: clampScore(existingRecord.credibilityScore),
-      scoreBasis: SCORE_BASIS.EDITORIAL_OVERRIDE,
+      scoreBasis: CREDIBILITY_SCORE_BASIS.EDITORIAL_OVERRIDE,
       isBaselineOnly: false,
-      hasVerifiedEvidenceHistory: totalEvaluated > 0,
       advisoryNote:
-        "Credibility tier reflects an explicit organization editorial assessment.",
+        "Credibility tier and score reflect an explicit Admin/Editor assessment.",
     };
   }
 
-  // Compute baseline signal from an audited NewsSource if linked in this organization.
-  let sourceScore = 50;
-  let sourceReviewedTrusted = false;
-  let hasSourceAudit = false;
-
   if (newsSource) {
-    hasSourceAudit = true;
+    let sourceScore = 50;
+    const isVerifiedTrustedSource =
+      newsSource.reliabilityRating === SOURCE_RELIABILITY_RATINGS.TRUSTED &&
+      Boolean(newsSource.verifiedBy && newsSource.verifiedAt);
+    const hasPersistentFailures =
+      newsSource.failureCount >= 3 &&
+      newsSource.failureCount > newsSource.successCount;
+
     if (newsSource.reliabilityRating === SOURCE_RELIABILITY_RATINGS.UNRELIABLE) {
       sourceScore = 20;
+    } else if (isVerifiedTrustedSource) {
+      sourceScore = 80;
     } else if (
       newsSource.reliabilityRating === SOURCE_RELIABILITY_RATINGS.TRUSTED
     ) {
-      sourceReviewedTrusted = Boolean(newsSource.verifiedBy && newsSource.verifiedAt);
-      sourceScore = sourceReviewedTrusted ? 78 : 65;
-    } else {
-      sourceScore = 50;
+      // Unverified "trusted" rating without reviewer timestamp cannot auto-grant TRUSTED tier.
+      sourceScore = 60;
     }
 
-    if (
-      newsSource.failureCount >= 3 &&
-      newsSource.failureCount > newsSource.successCount
-    ) {
+    if (hasPersistentFailures) {
       sourceScore = clampScore(sourceScore - 15);
     }
-  }
 
-  // If genuine supporting/contradicting evidence exists, compute weighted evidence score.
-  if (decisiveCount > 0) {
-    const netSupportRatio = (supporting - contradicting * 1.5) / decisiveCount;
-    const evidenceScore = clampScore(50 + netSupportRatio * 40);
-    const blendedScore = hasSourceAudit
-      ? clampScore(sourceScore * 0.35 + evidenceScore * 0.65)
-      : evidenceScore;
-
-    let tier = CREDIBILITY_TIERS.PENDING;
-    if (contradicting > supporting || blendedScore < 35) {
-      tier = CREDIBILITY_TIERS.UNRELIABLE;
-    } else if (contradicting > 0 || blendedScore < 55) {
-      tier = CREDIBILITY_TIERS.CAUTION;
-    } else if (
-      (supporting >= MIN_EVIDENCE_FOR_AUTO_TRUST || sourceReviewedTrusted) &&
-      contradicting === 0 &&
-      blendedScore >= 75
-    ) {
-      tier = CREDIBILITY_TIERS.TRUSTED;
-    }
-
-    return {
-      tier,
-      score: blendedScore,
-      scoreBasis: SCORE_BASIS.EVIDENCE_HISTORY,
-      isBaselineOnly: false,
-      hasVerifiedEvidenceHistory: true,
-      advisoryNote:
-        tier === CREDIBILITY_TIERS.TRUSTED
-          ? "Score reflects recorded supporting evidence with zero contradicting evidence."
-          : "Automated trust classification requires sufficient corroborating evidence or explicit editorial verification.",
-    };
-  }
-
-  if (hasSourceAudit) {
     let tier = CREDIBILITY_TIERS.PENDING;
     if (newsSource.reliabilityRating === SOURCE_RELIABILITY_RATINGS.UNRELIABLE) {
       tier = CREDIBILITY_TIERS.UNRELIABLE;
     } else if (sourceScore < 45) {
       tier = CREDIBILITY_TIERS.CAUTION;
-    } else if (sourceReviewedTrusted) {
+    } else if (isVerifiedTrustedSource && !hasPersistentFailures) {
       tier = CREDIBILITY_TIERS.TRUSTED;
     }
 
     return {
       tier,
       score: sourceScore,
-      scoreBasis: SCORE_BASIS.SOURCE_AUDIT,
-      isBaselineOnly: true,
-      hasVerifiedEvidenceHistory: false,
-      advisoryNote:
-        "Baseline credibility derived from organization NewsSource configuration and fetch history; no claim-evidence history recorded yet.",
+      scoreBasis: CREDIBILITY_SCORE_BASIS.SOURCE_AUDIT,
+      isBaselineOnly: !isVerifiedTrustedSource && tier === CREDIBILITY_TIERS.PENDING,
+      advisoryNote: isVerifiedTrustedSource
+        ? hasPersistentFailures
+          ? "Organization NewsSource was previously verified, but persistent fetch failures lowered operational health to caution."
+          : "Credibility reflects an Admin/Editor-verified NewsSource inside this organization."
+        : "Baseline credibility derived from unverified NewsSource configuration and fetch history; explicit editorial verification is required for trusted status.",
     };
   }
 
   return {
     tier: CREDIBILITY_TIERS.PENDING,
     score: 50,
-    scoreBasis: SCORE_BASIS.BASELINE_DEFAULT,
+    scoreBasis: CREDIBILITY_SCORE_BASIS.BASELINE_DEFAULT,
     isBaselineOnly: true,
-    hasVerifiedEvidenceHistory: false,
     advisoryNote:
-      "Baseline default neutral score (50). No prior NewsSource audit or claim evidence exists for this domain in your organization.",
+      "Baseline default neutral score (50). Evidence claim stances do not prove source reliability; explicit Admin/Editor assessment is required.",
   };
 };
 
@@ -242,19 +207,21 @@ export const assessDomainCredibility = async ({
 
   const domain = extractNormalizedDomain(domainOrUrl);
   if (!domain) {
-    throw new ApiError(400, "A valid HTTP/HTTPS URL or domain hostname is required.");
+    throw new ApiError(
+      400,
+      "A valid HTTP/HTTPS URL or domain hostname is required."
+    );
   }
 
   const [existingRecord, newsSource, evidenceStats] = await Promise.all([
     SourceCredibility.findOne({ organization: organizationId, domain }),
     findMatchingNewsSource({ organizationId, domain, newsSourceId }),
-    getDomainEvidenceStats({ organizationId, domain }),
+    getDomainEvidenceUsageStats({ organizationId, domain }),
   ]);
 
   const evaluation = computeDeterministicCredibility({
     existingRecord,
     newsSource,
-    evidenceStats,
   });
 
   return {
@@ -265,7 +232,7 @@ export const assessDomainCredibility = async ({
     credibilityScore: evaluation.score,
     scoreBasis: evaluation.scoreBasis,
     isBaselineOnly: evaluation.isBaselineOnly,
-    hasVerifiedEvidenceHistory: evaluation.hasVerifiedEvidenceHistory,
+    evidenceAffectsTrust: false,
     advisoryNote: evaluation.advisoryNote,
     evidenceStats,
     newsSourceSummary: newsSource
@@ -273,6 +240,8 @@ export const assessDomainCredibility = async ({
           id: newsSource._id.toString(),
           name: newsSource.name,
           reliabilityRating: newsSource.reliabilityRating,
+          verifiedBy: newsSource.verifiedBy?.toString() || null,
+          verifiedAt: newsSource.verifiedAt || null,
           successCount: newsSource.successCount,
           failureCount: newsSource.failureCount,
           isActive: newsSource.isActive,
@@ -289,8 +258,8 @@ export const assessDomainCredibility = async ({
 };
 
 /**
- * Recomputes and stores organization-scoped SourceCredibility metrics from
- * actual persisted VerificationEvidence counts without overwriting human reviews.
+ * Synchronizes neutral evidence citation usage counts per organization domain
+ * without altering editorial overrides or promoting domains from claim stances.
  */
 export const syncDomainCredibilityFromEvidence = async ({
   organizationId,
@@ -304,13 +273,12 @@ export const syncDomainCredibilityFromEvidence = async ({
   const [existingRecord, newsSource, evidenceStats] = await Promise.all([
     SourceCredibility.findOne({ organization: organizationId, domain }),
     findMatchingNewsSource({ organizationId, domain, newsSourceId }),
-    getDomainEvidenceStats({ organizationId, domain }),
+    getDomainEvidenceUsageStats({ organizationId, domain }),
   ]);
 
   const evaluation = computeDeterministicCredibility({
     existingRecord,
     newsSource,
-    evidenceStats,
   });
 
   const updateFields = {
@@ -342,6 +310,7 @@ export const syncDomainCredibilityFromEvidence = async ({
     record: doc,
     scoreBasis: evaluation.scoreBasis,
     isBaselineOnly: evaluation.isBaselineOnly,
+    evidenceAffectsTrust: false,
   };
 };
 
@@ -409,7 +378,10 @@ export const updateSourceCredibilityAssessment = async ({
   assertValidObjectId(userId, "User");
 
   if (
-    !roleHasPermission(membershipRole, PERMISSIONS.VERIFICATION_CREDIBILITY_MANAGE)
+    !roleHasPermission(
+      membershipRole,
+      PERMISSIONS.VERIFICATION_CREDIBILITY_MANAGE
+    )
   ) {
     throw new ApiError(
       403,
@@ -429,7 +401,7 @@ export const updateSourceCredibilityAssessment = async ({
   const [existingRecord, newsSource, evidenceStats] = await Promise.all([
     SourceCredibility.findOne({ organization: organizationId, domain }),
     findMatchingNewsSource({ organizationId, domain }),
-    getDomainEvidenceStats({ organizationId, domain }),
+    getDomainEvidenceUsageStats({ organizationId, domain }),
   ]);
 
   let nextScore = existingRecord?.credibilityScore ?? 50;

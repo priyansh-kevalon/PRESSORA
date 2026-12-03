@@ -1,5 +1,5 @@
 import env from "../../config/env.js";
-import Article from "../../models/Article.js";
+import Article, { ARTICLE_STATUSES } from "../../models/Article.js";
 import CollectedNews, {
   COLLECTED_DUPLICATE_STATUSES,
   COLLECTED_VERIFICATION_STATUSES,
@@ -15,6 +15,7 @@ import {
   assertSafeExternalUrl,
   extractHtmlMetadataAndExcerpt,
   fetchSafeExternalText,
+  SSRF_SECURITY_ERROR_CODES,
 } from "../ai/urlFetcher.js";
 import {
   assessDomainCredibility,
@@ -29,6 +30,29 @@ import {
 
 const INTERNAL_SIMILARITY_THRESHOLD = 18;
 const MAX_STORED_EXCERPT = 900;
+
+// Serializes concurrent duplicate URL attachments for the same report & canonical URL.
+const pendingUrlAttachments = new Map();
+
+const withAttachmentLock = async (lockKey, fn) => {
+  const prev = pendingUrlAttachments.get(lockKey) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  pendingUrlAttachments.set(lockKey, chained);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (pendingUrlAttachments.get(lockKey) === chained) {
+      pendingUrlAttachments.delete(lockKey);
+    }
+  }
+};
 
 const isPaywalledOrAccessRestricted = (status, rawText = "") => {
   if ([401, 402, 403, 451].includes(status)) return true;
@@ -47,7 +71,8 @@ const validateStance = (stance) =>
 
 /**
  * Collects grounded internal matches from the organization's CollectedNews
- * and Article corpus without fabricating provenance or touching other tenants.
+ * and approved/published Article corpus (restricting unpublished Draft context
+ * strictly to the same author and never including Rejected articles).
  */
 export const collectInternalCorpusEvidence = async ({
   organizationId,
@@ -84,8 +109,21 @@ export const collectInternalCorpusEvidence = async ({
     Article.find({
       organization: organizationId,
       _id: { $ne: article._id },
+      $or: [
+        {
+          status: {
+            $in: [ARTICLE_STATUSES.APPROVED, ARTICLE_STATUSES.PUBLISHED],
+          },
+        },
+        {
+          author: article.author,
+          status: {
+            $in: [ARTICLE_STATUSES.DRAFT, ARTICLE_STATUSES.SUBMITTED],
+          },
+        },
+      ],
     })
-      .select("title summary content sourceInfo status updatedAt")
+      .select("title summary content sourceInfo status author updatedAt")
       .sort({ updatedAt: -1 })
       .limit(60),
   ]);
@@ -100,7 +138,11 @@ export const collectInternalCorpusEvidence = async ({
       bodyB: item.shortSummary || item.excerpt || "",
     });
     if (sim.similarityScore >= INTERNAL_SIMILARITY_THRESHOLD) {
-      scoredMatches.push({ kind: "collected", item, similarityScore: sim.similarityScore });
+      scoredMatches.push({
+        kind: "collected",
+        item,
+        similarityScore: sim.similarityScore,
+      });
     }
   }
 
@@ -174,6 +216,19 @@ export const collectInternalCorpusEvidence = async ({
       });
       if (existing) continue;
 
+      const isUnpublishedContext = ![
+        ARTICLE_STATUSES.APPROVED,
+        ARTICLE_STATUSES.PUBLISHED,
+      ].includes(refArticle.status);
+      const contextPrefix = isUnpublishedContext
+        ? `[Unpublished Same-Author ${refArticle.status} Context — Unverified] `
+        : `[Internal ${refArticle.status} Article] `;
+      const rawBodyExcerpt = (
+        refArticle.summary ||
+        refArticle.content ||
+        ""
+      ).trim();
+
       const domain = extractNormalizedDomain(refArticle.sourceInfo?.url || "");
       const doc = await VerificationEvidence.create({
         organization: organizationId,
@@ -185,10 +240,7 @@ export const collectInternalCorpusEvidence = async ({
         title: (refArticle.title || "Internal Article Match").slice(0, 260),
         url: refArticle.sourceInfo?.url || "",
         domain,
-        excerpt: (refArticle.summary || refArticle.content || "").slice(
-          0,
-          MAX_STORED_EXCERPT
-        ),
+        excerpt: `${contextPrefix}${rawBodyExcerpt}`.slice(0, MAX_STORED_EXCERPT),
         similarityScore,
         credibilitySnapshot: { tier: "pending", score: null },
         addedBy: actorId || null,
@@ -202,8 +254,8 @@ export const collectInternalCorpusEvidence = async ({
 
 /**
  * Safely fetches an external URL via urlFetcher.js (SSRF, DNS, redirect,
- * timeout and size guarded) and persists grounded evidence metadata/snippet.
- * Never scrapes paywalled content or treats inaccessible URLs as verified proof.
+ * timeout and size guarded), deduplicates per report & final redirected URL,
+ * and persists grounded evidence metadata/snippet without scraping paywalls.
  */
 export const attachExternalEvidenceUrl = async ({
   organizationId,
@@ -247,21 +299,6 @@ export const attachExternalEvidenceUrl = async ({
     throw new ApiError(400, "Evidence URL is required.");
   }
 
-  const existingUrlCount = await VerificationEvidence.countDocuments({
-    organization: organizationId,
-    report: reportId,
-    evidenceType: {
-      $in: [EVIDENCE_TYPES.SOURCE_URL, EVIDENCE_TYPES.EDITOR_SUPPLIED_URL],
-    },
-  });
-
-  if (existingUrlCount >= env.verification.maxEvidenceUrls) {
-    throw new ApiError(
-      400,
-      `Maximum of ${env.verification.maxEvidenceUrls} external evidence URLs allowed per verification report.`
-    );
-  }
-
   const fetched = await fetchSafeExternalText(trimmedUrl, {
     timeoutMs: env.rss.fetchTimeoutMs,
   });
@@ -273,65 +310,103 @@ export const attachExternalEvidenceUrl = async ({
     );
   }
 
-  const extracted = extractHtmlMetadataAndExcerpt(
-    fetched.rawText,
-    fetched.finalUrl
-  );
-  const domain = extractNormalizedDomain(fetched.finalUrl);
-  const credibility = domain
-    ? await assessDomainCredibility({ organizationId, domainOrUrl: domain })
-    : { tier: "pending", credibilityScore: null };
+  const canonicalFinalUrl = fetched.finalUrl.slice(0, 600);
+  const domain = extractNormalizedDomain(canonicalFinalUrl);
+  const lockKey = `${organizationId.toString()}:${reportId.toString()}:${canonicalFinalUrl}`;
 
-  const safeTitle =
-    String(title || "").trim() ||
-    extracted.headline ||
-    domain ||
-    "External Source Reference";
-
-  const evidence = await VerificationEvidence.create({
-    organization: organizationId,
-    report: reportId,
-    article: articleId,
-    claim: claimId || null,
-    evidenceType,
-    stance: validateStance(stance),
-    title: safeTitle.slice(0, 260),
-    url: fetched.finalUrl.slice(0, 600),
-    domain,
-    excerpt: (extracted.excerpt || "").slice(0, MAX_STORED_EXCERPT),
-    fetchedAt: new Date(),
-    httpStatus: fetched.status || 200,
-    credibilitySnapshot: {
-      tier: credibility.tier,
-      score: credibility.credibilityScore,
-    },
-    addedBy: userId,
-  });
-
-  if (domain) {
-    await syncDomainCredibilityFromEvidence({
-      organizationId,
-      domainOrUrl: domain,
+  return withAttachmentLock(lockKey, async () => {
+    const existingEvidence = await VerificationEvidence.findOne({
+      organization: organizationId,
+      report: reportId,
+      url: canonicalFinalUrl,
+      evidenceType: {
+        $in: [EVIDENCE_TYPES.SOURCE_URL, EVIDENCE_TYPES.EDITOR_SUPPLIED_URL],
+      },
     });
-  }
 
-  await VerificationActivity.create({
-    organization: organizationId,
-    report: reportId,
-    article: articleId,
-    claim: claimId || null,
-    actor: userId,
-    action: "evidence.attached",
-    summary: `Attached external evidence URL from ${domain || "external source"}`,
-    details: {
-      evidenceId: evidence._id.toString(),
+    const credibility = domain
+      ? await assessDomainCredibility({ organizationId, domainOrUrl: domain })
+      : { tier: "pending", credibilityScore: null };
+
+    if (existingEvidence) {
+      return {
+        evidence: existingEvidence,
+        credibility,
+        deduplicated: true,
+      };
+    }
+
+    const existingUrlCount = await VerificationEvidence.countDocuments({
+      organization: organizationId,
+      report: reportId,
+      evidenceType: {
+        $in: [EVIDENCE_TYPES.SOURCE_URL, EVIDENCE_TYPES.EDITOR_SUPPLIED_URL],
+      },
+    });
+
+    if (existingUrlCount >= env.verification.maxEvidenceUrls) {
+      throw new ApiError(
+        400,
+        `Maximum of ${env.verification.maxEvidenceUrls} external evidence URLs allowed per verification report.`
+      );
+    }
+
+    const extracted = extractHtmlMetadataAndExcerpt(
+      fetched.rawText,
+      canonicalFinalUrl
+    );
+
+    const safeTitle =
+      String(title || "").trim() ||
+      extracted.headline ||
+      domain ||
+      "External Source Reference";
+
+    const evidence = await VerificationEvidence.create({
+      organization: organizationId,
+      report: reportId,
+      article: articleId,
+      claim: claimId || null,
       evidenceType,
+      stance: validateStance(stance),
+      title: safeTitle.slice(0, 260),
+      url: canonicalFinalUrl,
       domain,
-      url: fetched.finalUrl,
-    },
-  });
+      excerpt: (extracted.excerpt || "").slice(0, MAX_STORED_EXCERPT),
+      fetchedAt: new Date(),
+      httpStatus: fetched.status || 200,
+      credibilitySnapshot: {
+        tier: credibility.tier,
+        score: credibility.credibilityScore,
+      },
+      addedBy: userId,
+    });
 
-  return { evidence, credibility };
+    if (domain) {
+      await syncDomainCredibilityFromEvidence({
+        organizationId,
+        domainOrUrl: domain,
+      });
+    }
+
+    await VerificationActivity.create({
+      organization: organizationId,
+      report: reportId,
+      article: articleId,
+      claim: claimId || null,
+      actor: userId,
+      action: "evidence.attached",
+      summary: `Attached external evidence URL from ${domain || "external source"}`,
+      details: {
+        evidenceId: evidence._id.toString(),
+        evidenceType,
+        domain,
+        url: canonicalFinalUrl,
+      },
+    });
+
+    return { evidence, credibility, deduplicated: false };
+  });
 };
 
 /**
@@ -485,6 +560,7 @@ export const collectArticleEvidence = async ({
 
   const cappedExternal = externalCandidates.slice(0, maxUrls);
   const externalEvidence = [];
+  const seenExternalIds = new Set();
   const inaccessibleUrls = [];
 
   for (const candidate of cappedExternal) {
@@ -498,27 +574,21 @@ export const collectArticleEvidence = async ({
         rawUrl: candidate.url,
         evidenceType: candidate.evidenceType,
       });
-      externalEvidence.push(evidence);
+      const idStr = evidence._id.toString();
+      if (!seenExternalIds.has(idStr)) {
+        seenExternalIds.add(idStr);
+        externalEvidence.push(evidence);
+      }
     } catch (err) {
-      // Explicit SSRF/unsafe editor URL attempts fail loudly; unreachable pre-existing URLs are recorded honestly.
-      const msg = String(err?.message || "URL could not be accessed.");
-      const lowerMsg = msg.toLowerCase();
-      const isSecurityBlock =
-        lowerMsg.includes("private") ||
-        lowerMsg.includes("localhost") ||
-        lowerMsg.includes("internal") ||
-        lowerMsg.includes("redirect") ||
-        lowerMsg.includes("credentials") ||
-        lowerMsg.includes("http or https") ||
-        lowerMsg.includes("http and https");
-      if (candidate.strict && isSecurityBlock) {
+      if (candidate.strict && SSRF_SECURITY_ERROR_CODES.has(err?.errorCode)) {
         throw err;
       }
       inaccessibleUrls.push({
         url: candidate.url,
         evidenceType: candidate.evidenceType,
         statusCode: err?.statusCode || 400,
-        reason: msg,
+        errorCode: err?.errorCode || "",
+        reason: String(err?.message || "URL could not be accessed."),
         treatedAsVerified: false,
       });
     }

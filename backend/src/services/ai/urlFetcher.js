@@ -7,6 +7,39 @@ const MAX_REDIRECTS = 2;
 const FETCH_TIMEOUT_MS = 6000;
 const MAX_RESPONSE_BYTES = 256 * 1024; // 256 KB
 
+export const URL_FETCH_ERROR_CODES = Object.freeze({
+  INVALID_URL: "URL_INVALID_FORMAT",
+  UNSAFE_PROTOCOL: "SSRF_UNSAFE_PROTOCOL",
+  CREDENTIALS_NOT_ALLOWED: "SSRF_CREDENTIALS_NOT_ALLOWED",
+  BLOCKED_HOSTNAME: "SSRF_BLOCKED_HOSTNAME",
+  PRIVATE_IP_BLOCKED: "SSRF_PRIVATE_IP_BLOCKED",
+  DNS_PRIVATE_IP_BLOCKED: "SSRF_DNS_PRIVATE_IP_BLOCKED",
+  DNS_RESOLUTION_FAILED: "URL_DNS_RESOLUTION_FAILED",
+  REDIRECT_LIMIT_EXCEEDED: "SSRF_REDIRECT_LIMIT_EXCEEDED",
+  FETCH_TIMEOUT: "URL_FETCH_TIMEOUT",
+  FETCH_NETWORK_ERROR: "URL_FETCH_NETWORK_ERROR",
+  UNSUPPORTED_CONTENT_TYPE: "URL_UNSUPPORTED_CONTENT_TYPE",
+  RESPONSE_TOO_LARGE: "URL_RESPONSE_TOO_LARGE",
+  UPSTREAM_HTTP_ERROR: "URL_UPSTREAM_HTTP_ERROR",
+  INSUFFICIENT_CONTENT: "URL_INSUFFICIENT_CONTENT",
+});
+
+export const SSRF_SECURITY_ERROR_CODES = new Set([
+  URL_FETCH_ERROR_CODES.INVALID_URL,
+  URL_FETCH_ERROR_CODES.UNSAFE_PROTOCOL,
+  URL_FETCH_ERROR_CODES.CREDENTIALS_NOT_ALLOWED,
+  URL_FETCH_ERROR_CODES.BLOCKED_HOSTNAME,
+  URL_FETCH_ERROR_CODES.PRIVATE_IP_BLOCKED,
+  URL_FETCH_ERROR_CODES.DNS_PRIVATE_IP_BLOCKED,
+  URL_FETCH_ERROR_CODES.REDIRECT_LIMIT_EXCEEDED,
+]);
+
+const createUrlError = (statusCode, message, errorCode) => {
+  const err = new ApiError(statusCode, message);
+  err.errorCode = errorCode;
+  return err;
+};
+
 let testFetchTransport = null;
 let testDnsLookup = null;
 
@@ -74,15 +107,27 @@ export const assertSafeExternalUrl = async (rawUrl) => {
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new ApiError(400, "Source URL must be a valid HTTP or HTTPS URL.");
+    throw createUrlError(
+      400,
+      "Source URL must be a valid HTTP or HTTPS URL.",
+      URL_FETCH_ERROR_CODES.INVALID_URL
+    );
   }
 
   if (!["http:", "https:"].includes(parsed.protocol)) {
-    throw new ApiError(400, "Only HTTP and HTTPS source URLs are permitted.");
+    throw createUrlError(
+      400,
+      "Only HTTP and HTTPS source URLs are permitted.",
+      URL_FETCH_ERROR_CODES.UNSAFE_PROTOCOL
+    );
   }
 
   if (parsed.username || parsed.password) {
-    throw new ApiError(400, "Credentials inside source URLs are not allowed.");
+    throw createUrlError(
+      400,
+      "Credentials inside source URLs are not allowed.",
+      URL_FETCH_ERROR_CODES.CREDENTIALS_NOT_ALLOWED
+    );
   }
 
   const hostname = parsed.hostname.toLowerCase();
@@ -92,17 +137,19 @@ export const assertSafeExternalUrl = async (rawUrl) => {
     hostname.endsWith(".internal") ||
     hostname.endsWith(".localhost")
   ) {
-    throw new ApiError(
+    throw createUrlError(
       400,
-      "Access to localhost or internal network source URLs is blocked."
+      "Access to localhost or internal network source URLs is blocked.",
+      URL_FETCH_ERROR_CODES.BLOCKED_HOSTNAME
     );
   }
 
   if (net.isIP(hostname)) {
     if (isPrivateOrReservedIp(hostname)) {
-      throw new ApiError(
+      throw createUrlError(
         400,
-        "Access to private, loopback, or reserved IP addresses is blocked."
+        "Access to private, loopback, or reserved IP addresses is blocked.",
+        URL_FETCH_ERROR_CODES.PRIVATE_IP_BLOCKED
       );
     }
     return parsed;
@@ -113,18 +160,27 @@ export const assertSafeExternalUrl = async (rawUrl) => {
     const lookup = !env.isProduction && testDnsLookup ? testDnsLookup : dns.lookup;
     records = await lookup(hostname, { all: true });
   } catch {
-    throw new ApiError(400, "Unable to resolve source URL hostname.");
+    throw createUrlError(
+      400,
+      "Unable to resolve source URL hostname.",
+      URL_FETCH_ERROR_CODES.DNS_RESOLUTION_FAILED
+    );
   }
 
   if (!records || records.length === 0) {
-    throw new ApiError(400, "Source URL hostname resolved to no addresses.");
+    throw createUrlError(
+      400,
+      "Source URL hostname resolved to no addresses.",
+      URL_FETCH_ERROR_CODES.DNS_RESOLUTION_FAILED
+    );
   }
 
   for (const record of records) {
     if (isPrivateOrReservedIp(record.address)) {
-      throw new ApiError(
+      throw createUrlError(
         400,
-        "Source URL resolves to a restricted private or internal address."
+        "Source URL resolves to a restricted private or internal address.",
+        URL_FETCH_ERROR_CODES.DNS_PRIVATE_IP_BLOCKED
       );
     }
   }
@@ -136,9 +192,10 @@ const readResponseBufferWithLimit = async (response, maxBytes) => {
   if (!response.body || typeof response.body.getReader !== "function") {
     const buf = new Uint8Array(await response.arrayBuffer());
     if (buf.byteLength > maxBytes) {
-      throw new ApiError(
+      throw createUrlError(
         400,
-        `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
+        `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`,
+        URL_FETCH_ERROR_CODES.RESPONSE_TOO_LARGE
       );
     }
     return Buffer.from(buf);
@@ -154,9 +211,10 @@ const readResponseBufferWithLimit = async (response, maxBytes) => {
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel().catch(() => {});
-      throw new ApiError(
+      throw createUrlError(
         400,
-        `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
+        `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`,
+        URL_FETCH_ERROR_CODES.RESPONSE_TOO_LARGE
       );
     }
     chunks.push(Buffer.from(value));
@@ -199,9 +257,17 @@ const executeSafeExternalRequest = async (
       });
     } catch (err) {
       if (err.name === "AbortError") {
-        throw new ApiError(504, "Fetching source URL timed out.");
+        throw createUrlError(
+          504,
+          "Fetching source URL timed out.",
+          URL_FETCH_ERROR_CODES.FETCH_TIMEOUT
+        );
       }
-      throw new ApiError(400, "Failed to retrieve content from source URL.");
+      throw createUrlError(
+        400,
+        "Failed to retrieve content from source URL.",
+        URL_FETCH_ERROR_CODES.FETCH_NETWORK_ERROR
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -209,7 +275,11 @@ const executeSafeExternalRequest = async (
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location || hop === MAX_REDIRECTS) {
-        throw new ApiError(400, "Source URL exceeded safe redirect limits.");
+        throw createUrlError(
+          400,
+          "Source URL exceeded safe redirect limits.",
+          URL_FETCH_ERROR_CODES.REDIRECT_LIMIT_EXCEEDED
+        );
       }
       const nextResolved = new URL(location, currentUrl).toString();
       currentUrl = (await assertSafeExternalUrl(nextResolved)).toString();
@@ -221,9 +291,10 @@ const executeSafeExternalRequest = async (
         response.status === 429 || response.status >= 500
           ? response.status
           : 400;
-      throw new ApiError(
+      throw createUrlError(
         upstreamStatus,
-        `Source URL responded with HTTP status ${response.status}.`
+        `Source URL responded with HTTP status ${response.status}.`,
+        URL_FETCH_ERROR_CODES.UPSTREAM_HTTP_ERROR
       );
     }
 
@@ -233,9 +304,10 @@ const executeSafeExternalRequest = async (
       allowedContentTypes.some((type) => contentType.includes(type));
 
     if (!matchesAllowed) {
-      throw new ApiError(
+      throw createUrlError(
         400,
-        `Source URL returned unsupported content type (${contentType || "unknown"}).`
+        `Source URL returned unsupported content type (${contentType || "unknown"}).`,
+        URL_FETCH_ERROR_CODES.UNSUPPORTED_CONTENT_TYPE
       );
     }
 
@@ -247,7 +319,11 @@ const executeSafeExternalRequest = async (
     };
   }
 
-  throw new ApiError(400, "Unable to fetch source URL safely.");
+  throw createUrlError(
+    400,
+    "Unable to fetch source URL safely.",
+    URL_FETCH_ERROR_CODES.FETCH_NETWORK_ERROR
+  );
 };
 
 export const fetchSafeExternalText = async (
@@ -298,9 +374,10 @@ export const fetchSafeExternalBinary = async (
     10
   );
   if (Number.isFinite(contentLengthHeader) && contentLengthHeader > maxBytes) {
-    throw new ApiError(
+    throw createUrlError(
       400,
-      `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
+      `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`,
+      URL_FETCH_ERROR_CODES.RESPONSE_TOO_LARGE
     );
   }
 
