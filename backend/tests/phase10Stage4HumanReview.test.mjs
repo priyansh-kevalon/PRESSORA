@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import createApp from "../src/app.js";
+import env from "../src/config/env.js";
 import Article, { ARTICLE_STATUSES } from "../src/models/Article.js";
 import ArticleClaim, {
   CLAIM_AI_STATUSES,
@@ -979,5 +980,307 @@ test("6. Sign-off invalidation on decision change or Article edit, AI human-deci
   await assert.rejects(
     VerificationActivity.deleteOne({ _id: firstActivityId }),
     /append-only|cannot be deleted/i
+  );
+});
+
+test("7. Fix 1: Retrying a signed-off partial/unavailable report invalidates active sign-off on both report & Article while preserving history", async () => {
+  await VerificationReport.deleteMany({});
+
+  // Create unavailable report with 1 claim, review & sign off
+  const report = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleJ1._id,
+    triggeredBy: editorA._id,
+    triggerMode: "sync",
+    jobStatus: VERIFICATION_JOB_STATUSES.UNAVAILABLE,
+    aiStatus: VERIFICATION_AI_STATUSES.UNAVAILABLE,
+    articleSnapshotHash: computeArticleSnapshotHash(articleJ1),
+  });
+
+  const existingClaim = await ArticleClaim.create({
+    organization: orgA._id,
+    report: report._id,
+    article: articleJ1._id,
+    claimIndex: 0,
+    claimText: "Municipal council approved a $24 million transit bond.",
+    claimCategory: "statistic",
+    sourceSentence: "Municipal council approved a $24 million transit bond.",
+  });
+
+  const revRes = await editorAClient.request(
+    "POST",
+    `/api/verification/reports/${report._id}/claims/${existingClaim._id}/review`,
+    { decision: CLAIM_HUMAN_STATUSES.VERIFIED }
+  );
+  assert.equal(revRes.status, 200);
+
+  const signOffRes = await adminAClient.request(
+    "POST",
+    `/api/verification/reports/${report._id}/sign-off`,
+    {
+      acknowledgeLimitations: true,
+      acknowledgeUnresolvedRisks: true,
+      notes: "Signed off while AI was unavailable.",
+    }
+  );
+  assert.equal(signOffRes.status, 200);
+  assert.equal(
+    signOffRes.body.data.report.reviewStatus,
+    REPORT_REVIEW_STATUSES.SIGNED_OFF
+  );
+
+  // Mock AI now returning an additional newly extracted claim when retried
+  setAiProviderTransportForTesting(async ({ operationType }) => {
+    if (operationType === "claim_extraction") {
+      return {
+        provider: "openai",
+        model: "mock-gpt",
+        rawContent: JSON.stringify({
+          claims: [
+            {
+              claimText: "Municipal council approved a $24 million transit bond.",
+              claimCategory: "statistic",
+              sourceSentence:
+                "Municipal council approved a $24 million transit bond.",
+            },
+            {
+              claimText: "Depot construction begins November 2026.",
+              claimCategory: "event",
+              sourceSentence: "Depot construction begins November 2026.",
+            },
+          ],
+        }),
+      };
+    }
+    return {
+      provider: "openai",
+      model: "mock-gpt",
+      rawContent: JSON.stringify({ assessments: [] }),
+    };
+  });
+
+  const retryRes = await editorAClient.request(
+    "POST",
+    `/api/verification/reports/${report._id}/retry`,
+    { triggerMode: "sync" }
+  );
+  assert.equal(retryRes.status, 200);
+  assert.equal(retryRes.body.data.report.jobStatus, VERIFICATION_JOB_STATUSES.COMPLETED);
+  assert.equal(
+    retryRes.body.data.report.reviewStatus,
+    REPORT_REVIEW_STATUSES.SIGNOFF_INVALIDATED
+  );
+  assert.equal(retryRes.body.data.report.signOffHistory.length, 1);
+  assert.ok(retryRes.body.data.report.signOffHistory[0].invalidatedAt);
+
+  // Article sign-off cleared & new claims require fresh review (not covered by old sign-off)
+  const reloadedArticle = await Article.findById(articleJ1._id);
+  assert.equal(reloadedArticle.verificationSummary.humanSignOffBy, null);
+  assert.equal(reloadedArticle.verificationSummary.humanSignOffAt, null);
+
+  const summaryAfterRetry = await editorAClient.request(
+    "GET",
+    `/api/verification/reports/${report._id}/review-summary`
+  );
+  assert.equal(summaryAfterRetry.status, 200);
+  assert.equal(summaryAfterRetry.body.data.signOffEligibility.eligible, false);
+  assert.equal(
+    summaryAfterRetry.body.data.signOffEligibility.stats.pendingClaimsCount,
+    1
+  );
+
+  // Verify exactly 1 invalidation activity logged for this retry
+  const invalidationActivities = await VerificationActivity.find({
+    organization: orgA._id,
+    report: report._id,
+    action: "report.signoff_invalidated",
+  });
+  assert.equal(invalidationActivities.length, 1);
+
+  // Also test failed retry on a signed-off partial report still leaves sign-off invalidated!
+  const partialReport = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleJ1._id,
+    triggeredBy: editorA._id,
+    triggerMode: "sync",
+    jobStatus: VERIFICATION_JOB_STATUSES.PARTIAL,
+    aiStatus: VERIFICATION_AI_STATUSES.COMPLETED,
+    articleSnapshotHash: computeArticleSnapshotHash(articleJ1),
+    reviewStatus: REPORT_REVIEW_STATUSES.SIGNED_OFF,
+    signOffHistory: [
+      {
+        signedOffBy: adminA._id,
+        signedOffAt: new Date(),
+        snapshotHash: "sha256:partial-prev",
+        articleSnapshotHash: computeArticleSnapshotHash(articleJ1),
+        acknowledgedLimitations: true,
+        acknowledgedUnverifiedClaims: true,
+      },
+    ],
+  });
+  await Article.updateOne(
+    { _id: articleJ1._id },
+    {
+      $set: {
+        "verificationSummary.latestReport": partialReport._id,
+        "verificationSummary.humanSignOffBy": adminA._id,
+        "verificationSummary.humanSignOffAt": new Date(),
+      },
+    }
+  );
+
+  setAiProviderTransportForTesting(async () => ({ rawContent: "{ malformed json" }));
+  const failedRetry = await editorAClient.request(
+    "POST",
+    `/api/verification/reports/${partialReport._id}/retry`,
+    { triggerMode: "sync" }
+  );
+  assert.equal(failedRetry.status, 502);
+
+  const failedPartialDoc = await VerificationReport.findById(partialReport._id);
+  assert.equal(failedPartialDoc.jobStatus, VERIFICATION_JOB_STATUSES.FAILED);
+  assert.equal(
+    failedPartialDoc.reviewStatus,
+    REPORT_REVIEW_STATUSES.SIGNOFF_INVALIDATED
+  );
+  const articleAfterFailedRetry = await Article.findById(articleJ1._id);
+  assert.equal(articleAfterFailedRetry.verificationSummary.humanSignOffBy, null);
+});
+
+test("8. Fix 2: Concurrent different-claim reviews keep report & Article claimCounts consistent without stale overwrites", async () => {
+  await VerificationReport.deleteMany({});
+  const prevRateLimitMax = env.verification.rateLimitMax;
+  env.verification.rateLimitMax = 200;
+
+  try {
+    const report = await VerificationReport.create({
+      organization: orgA._id,
+      article: articleJ1._id,
+      triggeredBy: editorA._id,
+      triggerMode: "sync",
+      jobStatus: VERIFICATION_JOB_STATUSES.COMPLETED,
+      aiStatus: VERIFICATION_AI_STATUSES.COMPLETED,
+      articleSnapshotHash: computeArticleSnapshotHash(articleJ1),
+    });
+
+    await Article.updateOne(
+      { _id: articleJ1._id },
+      { $set: { "verificationSummary.latestReport": report._id } }
+    );
+
+    const claims = await ArticleClaim.create(
+      Array.from({ length: 6 }, (_, i) => ({
+        organization: orgA._id,
+        report: report._id,
+        article: articleJ1._id,
+        claimIndex: i,
+        claimText: `Concurrent factual claim assertion #${i + 1} from council record.`,
+        claimCategory: "statistic",
+        sourceSentence: `Source sentence #${i + 1}.`,
+      }))
+    );
+
+    // Burst 1: 6 parallel POST reviews across 6 distinct claims
+    const burst1 = await Promise.all(
+      claims.map((claim, idx) =>
+        (idx % 2 === 0 ? editorAClient : adminAClient).request(
+          "POST",
+          `/api/verification/reports/${report._id}/claims/${claim._id}/review`,
+          {
+            decision: CLAIM_HUMAN_STATUSES.VERIFIED,
+            notes: `Concurrent initial review #${idx + 1}`,
+            expectedVersion: 0,
+          }
+        )
+      )
+    );
+    for (const res of burst1) {
+      assert.equal(res.status, 200);
+    }
+
+    const afterBurst1Report = await VerificationReport.findById(report._id);
+    const afterBurst1Article = await Article.findById(articleJ1._id);
+    assert.equal(afterBurst1Report.claimCounts.total, 6);
+    assert.equal(afterBurst1Report.claimCounts.verified, 6);
+    assert.equal(afterBurst1Report.claimCounts.contradicted, 0);
+    assert.equal(afterBurst1Article.verificationSummary.claimCounts.verified, 6);
+
+    // Burst 2: 6 parallel PATCH updates setting mixed verified / disputed / false outcomes
+    const targetDecisions = [
+      CLAIM_HUMAN_STATUSES.VERIFIED,
+      CLAIM_HUMAN_STATUSES.DISPUTED,
+      CLAIM_HUMAN_STATUSES.FALSE,
+      CLAIM_HUMAN_STATUSES.VERIFIED,
+      CLAIM_HUMAN_STATUSES.UNABLE_TO_VERIFY,
+      CLAIM_HUMAN_STATUSES.DISPUTED,
+    ];
+    const burst2 = await Promise.all(
+      claims.map((claim, idx) =>
+        (idx % 2 === 0 ? adminAClient : editorAClient).request(
+          "PATCH",
+          `/api/verification/reports/${report._id}/claims/${claim._id}/review`,
+          {
+            decision: targetDecisions[idx],
+            reason: `Parallel follow-up verification #${idx + 1}`,
+            expectedVersion: 1,
+          }
+        )
+      )
+    );
+    for (const res of burst2) {
+      assert.equal(res.status, 200);
+    }
+
+    const afterBurst2Report = await VerificationReport.findById(report._id);
+    const afterBurst2Article = await Article.findById(articleJ1._id);
+    assert.equal(afterBurst2Report.claimCounts.verified, 2);
+    assert.equal(afterBurst2Report.claimCounts.contradicted, 3); // 2 disputed + 1 false
+    assert.equal(afterBurst2Article.verificationSummary.claimCounts.verified, 2);
+    assert.equal(
+      afterBurst2Article.verificationSummary.claimCounts.contradicted,
+      3
+    );
+    assert.equal(
+      afterBurst2Report.overallStatus,
+      afterBurst2Article.verificationSummary.overallStatus
+    );
+  } finally {
+    env.verification.rateLimitMax = prevRateLimitMax;
+  }
+});
+
+test("9. Fix 3: VerificationActivity pre-save hook & immutable fields reject doc.save() mutations while allowing inserts", async () => {
+  const created = await VerificationActivity.create({
+    organization: orgA._id,
+    article: articleJ1._id,
+    actor: editorA._id,
+    action: "claim.reviewed",
+    summary: "Original immutable audit summary.",
+    details: { initial: true },
+  });
+  assert.ok(created._id);
+
+  const fetched = await VerificationActivity.findById(created._id);
+  fetched.summary = "Attempted tampered summary";
+  fetched.action = "report.signed_off";
+  fetched.actor = adminA._id;
+
+  await assert.rejects(
+    fetched.save(),
+    /append-only|cannot be modified/i
+  );
+
+  // Confirm DB fields remain completely unchanged & query mutation hooks remain intact
+  const persisted = await VerificationActivity.findById(created._id);
+  assert.equal(persisted.summary, "Original immutable audit summary.");
+  assert.equal(persisted.action, "claim.reviewed");
+  assert.equal(persisted.actor.toString(), editorA._id.toString());
+
+  await assert.rejects(
+    VerificationActivity.findOneAndUpdate(
+      { _id: created._id },
+      { $set: { summary: "Bypass via findOneAndUpdate" } }
+    ),
+    /append-only|cannot be modified/i
   );
 });

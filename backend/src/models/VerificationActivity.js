@@ -37,34 +37,40 @@ const verificationActivitySchema = new mongoose.Schema(
       ref: "Organization",
       required: [true, "Organization is required"],
       index: true,
+      immutable: true,
     },
     report: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "VerificationReport",
       default: null,
       index: true,
+      immutable: true,
     },
     article: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Article",
       default: null,
       index: true,
+      immutable: true,
     },
     claim: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ArticleClaim",
       default: null,
+      immutable: true,
     },
     actor: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: [true, "Actor is required"],
+      immutable: true,
     },
     action: {
       type: String,
       enum: VERIFICATION_ACTIVITY_ACTIONS,
       required: [true, "Action is required"],
       index: true,
+      immutable: true,
     },
     summary: {
       type: String,
@@ -72,10 +78,12 @@ const verificationActivitySchema = new mongoose.Schema(
       trim: true,
       minlength: [3, "Summary must be at least 3 characters"],
       maxlength: [300, "Summary cannot exceed 300 characters"],
+      immutable: true,
     },
     details: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
+      immutable: true,
     },
   },
   {
@@ -100,6 +108,19 @@ const rejectActivityMutation = function blockMutation(next) {
     )
   );
 };
+
+// Note: Mongoose hooks & field immutability protect application ORM paths;
+// direct MongoDB bulkWrite() or admin shell operations require DB-level RBAC.
+verificationActivitySchema.pre("save", function guardExistingSave(next) {
+  if (!this.isNew) {
+    return next(
+      new Error(
+        "VerificationActivity audit history is append-only and cannot be modified."
+      )
+    );
+  }
+  return next();
+});
 
 for (const op of [
   "updateOne",

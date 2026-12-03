@@ -288,56 +288,121 @@ export const evaluateReportSignOffEligibility = ({
   };
 };
 
+const MAX_SUMMARY_SYNC_ATTEMPTS = 8;
+const reportSummaryQueues = new Map();
+
+const runSerializedPerReport = async (reportIdStr, taskFn) => {
+  const previous = reportSummaryQueues.get(reportIdStr) || Promise.resolve();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => gate);
+  reportSummaryQueues.set(reportIdStr, chained);
+
+  await previous.catch(() => {});
+  try {
+    return await taskFn();
+  } finally {
+    release();
+    if (reportSummaryQueues.get(reportIdStr) === chained) {
+      reportSummaryQueues.delete(reportIdStr);
+    }
+  }
+};
+
+/**
+ * Synchronizes report-level claimCounts and overallStatus using bounded optimistic
+ * concurrency (VerificationReport.reviewVersion CAS + per-report serialization)
+ * so concurrent reviews of different claims cannot write stale counts.
+ */
 const syncReportAndArticleClaimSummary = async ({
   organizationId,
   reportId,
   articleId,
   nextReviewStatus = null,
-}) => {
-  const claims = await ArticleClaim.find({
-    organization: organizationId,
-    report: reportId,
-    article: articleId,
-  }).sort({ claimIndex: 1 });
-
-  const claimCounts = buildClaimCounts(claims);
-  const overallStatus = deriveReportOverallStatus(claimCounts, claims);
-
-  const reportUpdate = {
-    $set: {
-      claimCounts,
-      overallStatus,
-      ...(nextReviewStatus ? { reviewStatus: nextReviewStatus } : {}),
-    },
-  };
-
-  await Promise.all([
-    VerificationReport.updateOne(
-      { _id: reportId, organization: organizationId },
-      reportUpdate
-    ),
-    Article.updateOne(
-      {
-        _id: articleId,
+}) =>
+  runSerializedPerReport(reportId.toString(), async () => {
+    for (let attempt = 1; attempt <= MAX_SUMMARY_SYNC_ATTEMPTS; attempt += 1) {
+      const currentReport = await VerificationReport.findOne({
+        _id: reportId,
         organization: organizationId,
-        "verificationSummary.latestReport": reportId,
-      },
-      {
-        $set: {
-          "verificationSummary.overallStatus": overallStatus,
-          "verificationSummary.claimCounts": {
-            total: claimCounts.total,
-            verified: claimCounts.verified,
-            contradicted: claimCounts.contradicted,
-            unverified: claimCounts.unverified,
-          },
-        },
-      }
-    ),
-  ]);
+      }).select("reviewVersion reviewStatus");
 
-  return { claims, claimCounts, overallStatus };
-};
+      if (!currentReport) {
+        throw new ApiError(404, "Verification report not found for summary sync.");
+      }
+
+      const currentVersion = currentReport.reviewVersion || 0;
+      const claims = await ArticleClaim.find({
+        organization: organizationId,
+        report: reportId,
+        article: articleId,
+      }).sort({ claimIndex: 1 });
+
+      const claimCounts = buildClaimCounts(claims);
+      const overallStatus = deriveReportOverallStatus(claimCounts, claims);
+
+      const applyNextStatus =
+        nextReviewStatus &&
+        [
+          REPORT_REVIEW_STATUSES.NOT_STARTED,
+          REPORT_REVIEW_STATUSES.READY_FOR_SIGNOFF,
+          REPORT_REVIEW_STATUSES.SIGNOFF_INVALIDATED,
+        ].includes(currentReport.reviewStatus);
+
+      const updatedReport = await VerificationReport.findOneAndUpdate(
+        {
+          _id: reportId,
+          organization: organizationId,
+          reviewVersion: currentVersion,
+        },
+        {
+          $set: {
+            claimCounts,
+            overallStatus,
+            ...(applyNextStatus ? { reviewStatus: nextReviewStatus } : {}),
+          },
+          $inc: { reviewVersion: 1 },
+        },
+        { new: true }
+      );
+
+      if (!updatedReport) {
+        continue;
+      }
+
+      await Article.updateOne(
+        {
+          _id: articleId,
+          organization: organizationId,
+          "verificationSummary.latestReport": reportId,
+        },
+        {
+          $set: {
+            "verificationSummary.overallStatus": updatedReport.overallStatus,
+            "verificationSummary.claimCounts": {
+              total: updatedReport.claimCounts.total,
+              verified: updatedReport.claimCounts.verified,
+              contradicted: updatedReport.claimCounts.contradicted,
+              unverified: updatedReport.claimCounts.unverified,
+            },
+          },
+        }
+      );
+
+      return {
+        claims,
+        claimCounts: updatedReport.claimCounts,
+        overallStatus: updatedReport.overallStatus,
+      };
+    }
+
+    throw new ApiError(
+      409,
+      "Verification report summary changed concurrently across retries. Please retry."
+    );
+  });
 
 /**
  * Lists claims belonging to a verification report with associated evidence and filters.

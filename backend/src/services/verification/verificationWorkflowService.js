@@ -10,6 +10,7 @@ import { USER_ROLES } from "../../models/User.js";
 import VerificationActivity from "../../models/VerificationActivity.js";
 import VerificationEvidence from "../../models/VerificationEvidence.js";
 import VerificationReport, {
+  REPORT_REVIEW_STATUSES,
   VERIFICATION_AI_STATUSES,
   VERIFICATION_JOB_STATUSES,
   VERIFICATION_OVERALL_STATUSES,
@@ -451,6 +452,30 @@ export const processVerificationReportCore = async (
 
   await ensureOwnership();
 
+  const shouldInvalidateSelfSignOff =
+    claimedReport.reviewStatus === REPORT_REVIEW_STATUSES.SIGNED_OFF;
+  const selfInvalidationReason =
+    "Verification report was re-processed; previous human sign-off invalidated pending re-review.";
+  const lastSignOffIdx = Math.max(
+    (claimedReport.signOffHistory?.length || 0) - 1,
+    0
+  );
+  const invalidationFields = shouldInvalidateSelfSignOff
+    ? {
+        reviewStatus: REPORT_REVIEW_STATUSES.SIGNOFF_INVALIDATED,
+        readyForSignOffBy: null,
+        readyForSignOffAt: null,
+        ...(claimedReport.signOffHistory?.length > 0
+          ? {
+              [`signOffHistory.${lastSignOffIdx}.invalidatedAt`]: new Date(),
+              [`signOffHistory.${lastSignOffIdx}.invalidatedBy`]: actorId,
+              [`signOffHistory.${lastSignOffIdx}.invalidationReason`]:
+                selfInvalidationReason,
+            }
+          : {}),
+      }
+    : {};
+
   // Fenced update: requires active RUNNING lease with matching lockOwner & leaseEpoch.
   const reportUpdateResult = await VerificationReport.updateOne(
     {
@@ -485,7 +510,9 @@ export const processVerificationReportCore = async (
           warnings: deterministicFindings.warnings,
           checkedAt: deterministicFindings.checkedAt,
         },
+        ...invalidationFields,
       },
+      ...(shouldInvalidateSelfSignOff ? { $inc: { reviewVersion: 1 } } : {}),
     }
   );
 
@@ -497,9 +524,10 @@ export const processVerificationReportCore = async (
 
   // Update ONLY Article.verificationSummary pointer after fenced report update succeeds.
   const clearStaleSignOff =
-    Boolean(article.verificationSummary?.humanSignOffBy) &&
-    article.verificationSummary?.latestReport?.toString() !==
-      claimedReport._id.toString();
+    shouldInvalidateSelfSignOff ||
+    (Boolean(article.verificationSummary?.humanSignOffBy) &&
+      article.verificationSummary?.latestReport?.toString() !==
+        claimedReport._id.toString());
 
   await Article.updateOne(
     { _id: article._id, organization: organizationId },
@@ -526,6 +554,19 @@ export const processVerificationReportCore = async (
       },
     }
   );
+
+  if (shouldInvalidateSelfSignOff) {
+    await VerificationActivity.create({
+      organization: organizationId,
+      report: claimedReport._id,
+      article: article._id,
+      actor: actorId,
+      action: "report.signoff_invalidated",
+      summary:
+        "Previous verification sign-off invalidated after report re-processing.",
+      details: { reason: selfInvalidationReason },
+    });
+  }
 
   const finalAction =
     jobStatus === VERIFICATION_JOB_STATUSES.UNAVAILABLE
@@ -970,6 +1011,34 @@ export const retryVerificationReport = async ({
   }
 
   const now = new Date();
+  const hadActiveSignOff =
+    report.reviewStatus === REPORT_REVIEW_STATUSES.SIGNED_OFF;
+  const signOffInvalidationReason =
+    "Verification report retry requested; previous sign-off invalidated before re-processing.";
+  const lastSignOffIdx = Math.max((report.signOffHistory?.length || 0) - 1, 0);
+
+  const retrySetFields = {
+    jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+    activeWorkflowSlot: true,
+    lockUntil: null,
+    lockOwner: "",
+    errorMessage: "",
+    completedAt: null,
+    lastFailedAt: now,
+  };
+
+  if (hadActiveSignOff) {
+    retrySetFields.reviewStatus = REPORT_REVIEW_STATUSES.SIGNOFF_INVALIDATED;
+    retrySetFields.readyForSignOffBy = null;
+    retrySetFields.readyForSignOffAt = null;
+    if (report.signOffHistory?.length > 0) {
+      retrySetFields[`signOffHistory.${lastSignOffIdx}.invalidatedAt`] = now;
+      retrySetFields[`signOffHistory.${lastSignOffIdx}.invalidatedBy`] = userId;
+      retrySetFields[`signOffHistory.${lastSignOffIdx}.invalidationReason`] =
+        signOffInvalidationReason;
+    }
+  }
+
   let requeued = null;
   try {
     requeued = await VerificationReport.findOneAndUpdate(
@@ -984,18 +1053,15 @@ export const retryVerificationReport = async ({
           ],
         },
         retryCount: { $lt: report.maxRetries ?? 2 },
+        reviewStatus: report.reviewStatus,
+        reviewVersion: report.reviewVersion || 0,
       },
       {
-        $inc: { retryCount: 1 },
-        $set: {
-          jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
-          activeWorkflowSlot: true,
-          lockUntil: null,
-          lockOwner: "",
-          errorMessage: "",
-          completedAt: null,
-          lastFailedAt: now,
+        $inc: {
+          retryCount: 1,
+          ...(hadActiveSignOff ? { reviewVersion: 1 } : {}),
         },
+        $set: retrySetFields,
       },
       { new: true }
     );
@@ -1014,6 +1080,37 @@ export const retryVerificationReport = async ({
       409,
       "Verification report state changed or exceeded retry limits."
     );
+  }
+
+  if (hadActiveSignOff) {
+    await Promise.all([
+      Article.updateOne(
+        {
+          _id: requeued.article,
+          organization: organizationId,
+          "verificationSummary.latestReport": requeued._id,
+        },
+        {
+          $set: {
+            "verificationSummary.humanSignOffBy": null,
+            "verificationSummary.humanSignOffAt": null,
+          },
+        }
+      ),
+      VerificationActivity.create({
+        organization: organizationId,
+        report: requeued._id,
+        article: requeued.article,
+        actor: userId,
+        action: "report.signoff_invalidated",
+        summary:
+          "Previous verification sign-off invalidated prior to report retry.",
+        details: {
+          reason: signOffInvalidationReason,
+          retryCount: requeued.retryCount,
+        },
+      }),
+    ]);
   }
 
   await VerificationActivity.create({
