@@ -17,6 +17,7 @@ import aiRoutes from "./routes/aiRoutes.js";
 import newsSourceRoutes from "./routes/newsSourceRoutes.js";
 import collectedNewsRoutes from "./routes/collectedNewsRoutes.js";
 import newsImportRoutes from "./routes/newsImportRoutes.js";
+import verificationRoutes from "./routes/verificationRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -77,6 +78,7 @@ const createApp = () => {
   app.use("/api/news-sources", newsSourceRoutes);
   app.use("/api/collected-news", collectedNewsRoutes);
   app.use("/api/news-import", newsImportRoutes);
+  app.use("/api/verification", verificationRoutes);
   app.use(env.apiPrefix, apiRoutes);
 
   app.use(notFound);

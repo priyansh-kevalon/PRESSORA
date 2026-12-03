@@ -10,6 +10,13 @@ export const VERIFICATION_ACTIVITY_ACTIONS = Object.freeze([
   "report.human_signed_off",
   "credibility.updated",
   "media.checked",
+  "report.requested",
+  "report.partial",
+  "report.retried",
+  "claims.extracted",
+  "claims.ai_assessed",
+  "conflicts.detected",
+  "human.decision_preserved",
 ]);
 
 const verificationActivitySchema = new mongoose.Schema(

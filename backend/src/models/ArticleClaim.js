@@ -71,6 +71,16 @@ const articleClaimSchema = new mongoose.Schema(
       trim: true,
       maxlength: [1500, "Source sentence cannot exceed 1500 characters"],
     },
+    importance: {
+      type: String,
+      enum: ["high", "medium", "low"],
+      default: "medium",
+    },
+    extractionStatus: {
+      type: String,
+      enum: ["extracted", "deduplicated", "manual"],
+      default: "extracted",
+    },
     aiStatus: {
       type: String,
       enum: Object.values(CLAIM_AI_STATUSES),
@@ -88,6 +98,16 @@ const articleClaimSchema = new mongoose.Schema(
       default: "",
       trim: true,
       maxlength: [1000, "AI rationale cannot exceed 1000 characters"],
+    },
+    missingInformation: {
+      type: [String],
+      default: [],
+    },
+    limitations: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [600, "Limitations cannot exceed 600 characters"],
     },
     humanStatus: {
       type: String,
@@ -110,12 +130,26 @@ const articleClaimSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    assessmentConflictWithHuman: {
+      type: Boolean,
+      default: false,
+    },
     conflictingClaimIds: {
       type: [mongoose.Schema.Types.ObjectId],
       ref: "ArticleClaim",
       default: [],
     },
     evidenceRefs: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: "VerificationEvidence",
+      default: [],
+    },
+    supportingEvidenceRefs: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: "VerificationEvidence",
+      default: [],
+    },
+    contradictingEvidenceRefs: {
       type: [mongoose.Schema.Types.ObjectId],
       ref: "VerificationEvidence",
       default: [],

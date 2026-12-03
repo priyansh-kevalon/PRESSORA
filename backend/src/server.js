@@ -5,6 +5,10 @@ import {
   startRssScheduler,
   stopRssScheduler,
 } from "./services/news/rssSchedulerService.js";
+import {
+  startVerificationJobRunner,
+  stopVerificationJobRunner,
+} from "./services/verification/verificationJobRunnerService.js";
 
 let server;
 
@@ -13,6 +17,7 @@ const startServer = async () => {
 
   const app = createApp();
   startRssScheduler();
+  startVerificationJobRunner();
 
   server = app.listen(env.port, () => {
     console.log(
@@ -25,6 +30,7 @@ const shutdown = async (signal) => {
   console.log(`\n[SERVER] ${signal} received. Shutting down gracefully...`);
 
   stopRssScheduler();
+  stopVerificationJobRunner();
 
   if (server) {
     await new Promise((resolve) => server.close(resolve));

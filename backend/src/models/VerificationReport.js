@@ -9,6 +9,7 @@ export const VERIFICATION_JOB_STATUSES = Object.freeze({
   QUEUED: "queued",
   RUNNING: "running",
   COMPLETED: "completed",
+  PARTIAL: "partial",
   UNAVAILABLE: "unavailable",
   FAILED: "failed",
 });
@@ -161,6 +162,21 @@ const verificationReportSchema = new mongoose.Schema(
       trim: true,
       maxlength: [600, "Error message cannot exceed 600 characters"],
     },
+    retryCount: {
+      type: Number,
+      default: 0,
+      min: [0, "Retry count cannot be negative"],
+    },
+    maxRetries: {
+      type: Number,
+      default: 2,
+      min: [0, "Max retries cannot be negative"],
+      max: [5, "Max retries cannot exceed 5"],
+    },
+    lastFailedAt: {
+      type: Date,
+      default: null,
+    },
     articleSnapshotHash: {
       type: String,
       required: [true, "Article snapshot hash is required"],
@@ -239,6 +255,17 @@ const verificationReportSchema = new mongoose.Schema(
     mediaVerificationSummary: {
       type: mediaVerificationSummarySchema,
       default: () => ({}),
+    },
+    deterministicFindings: {
+      missingAttribution: { type: Boolean, default: false },
+      missingPublicationDate: { type: Boolean, default: false },
+      missingLocationDetails: { type: Boolean, default: false },
+      missingEvidenceCount: { type: Number, default: 0, min: 0 },
+      unresolvedEvidenceCount: { type: Number, default: 0, min: 0 },
+      duplicateClaimCount: { type: Number, default: 0, min: 0 },
+      inconsistencies: { type: [String], default: [] },
+      warnings: { type: [String], default: [] },
+      checkedAt: { type: Date, default: null },
     },
     humanReviewedBy: {
       type: mongoose.Schema.Types.ObjectId,

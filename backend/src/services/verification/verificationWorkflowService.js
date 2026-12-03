@@ -1,0 +1,878 @@
+import crypto from "node:crypto";
+import env from "../../config/env.js";
+import Article from "../../models/Article.js";
+import ArticleClaim, {
+  CLAIM_AI_STATUSES,
+  CLAIM_HUMAN_STATUSES,
+} from "../../models/ArticleClaim.js";
+import EditorialActivity from "../../models/EditorialActivity.js";
+import { USER_ROLES } from "../../models/User.js";
+import VerificationActivity from "../../models/VerificationActivity.js";
+import VerificationEvidence from "../../models/VerificationEvidence.js";
+import VerificationReport, {
+  VERIFICATION_AI_STATUSES,
+  VERIFICATION_JOB_STATUSES,
+  VERIFICATION_OVERALL_STATUSES,
+  VERIFICATION_RISK_LEVELS,
+  VERIFICATION_TRIGGER_MODES,
+} from "../../models/VerificationReport.js";
+import ApiError from "../../utils/ApiError.js";
+import { extractFactualClaimsForArticle } from "./claimExtractionService.js";
+import { detectVerificationConflictsAndRumours } from "./conflictAndRumourService.js";
+import {
+  computeArticleSnapshotHash,
+  runDeterministicArticleChecks,
+} from "./deterministicSupportService.js";
+import { collectArticleEvidence } from "./evidenceCollectionService.js";
+import { assessClaimsAgainstEvidence } from "./factCheckEngineService.js";
+import { inspectArticleMedia } from "./mediaVerificationService.js";
+import {
+  assertValidObjectId,
+  assertVerificationArticleAccess,
+  assertVerificationReportAccess,
+} from "./verificationAccessHelper.js";
+import {
+  executeVerificationJob,
+  registerVerificationJobProcessor,
+} from "./verificationJobRunnerService.js";
+
+/**
+ * Strips internal worker lock fields from reports exposed via APIs.
+ */
+export const formatSafeReport = (reportDoc) => {
+  if (!reportDoc) return null;
+  const plain =
+    typeof reportDoc.toObject === "function"
+      ? reportDoc.toObject()
+      : { ...reportDoc };
+  delete plain.lockOwner;
+  delete plain.__v;
+  return {
+    ...plain,
+    id: plain._id?.toString(),
+  };
+};
+
+const buildClaimCounts = (claims = []) => {
+  const counts = {
+    total: claims.length,
+    verified: 0,
+    supported: 0,
+    partiallySupported: 0,
+    contradicted: 0,
+    unverified: 0,
+    inconclusive: 0,
+  };
+
+  for (const claim of claims) {
+    if (claim.humanStatus === CLAIM_HUMAN_STATUSES.VERIFIED) {
+      counts.verified += 1;
+    }
+    if (claim.aiStatus === CLAIM_AI_STATUSES.SUPPORTED) {
+      counts.supported += 1;
+    } else if (claim.aiStatus === CLAIM_AI_STATUSES.PARTIALLY_SUPPORTED) {
+      counts.partiallySupported += 1;
+    } else if (
+      claim.humanStatus === CLAIM_HUMAN_STATUSES.CONTRADICTED ||
+      claim.aiStatus === CLAIM_AI_STATUSES.CONTRADICTED
+    ) {
+      counts.contradicted += 1;
+    } else if (claim.aiStatus === CLAIM_AI_STATUSES.INCONCLUSIVE) {
+      counts.inconclusive += 1;
+    } else {
+      counts.unverified += 1;
+    }
+  }
+
+  return counts;
+};
+
+/**
+ * Core leased processor invoked inside executeVerificationJob for a claimed
+ * VerificationReport. Preserves original Article content & human review decisions.
+ */
+export const processVerificationReportCore = async (
+  claimedReport,
+  {
+    actorId = claimedReport.triggeredBy,
+    membershipRole = USER_ROLES.EDITOR,
+    editorUrls = [],
+    officialNotes = [],
+  } = {}
+) => {
+  const organizationId = claimedReport.organization;
+  const articleId = claimedReport.article;
+
+  const article = await Article.findOne({
+    _id: articleId,
+    organization: organizationId,
+  });
+  if (!article) {
+    throw new ApiError(404, "Target article not found in this organization.");
+  }
+
+  // 1. Grounded evidence collection & media inspection (Stage 2 reuse)
+  const evidenceBundle = await collectArticleEvidence({
+    organizationId,
+    reportId: claimedReport._id,
+    articleId: article._id,
+    userId: actorId,
+    membershipRole,
+    editorUrls,
+    officialNotes,
+  });
+
+  const mediaSummary = await inspectArticleMedia({
+    organizationId,
+    articleId: article._id,
+    userId: actorId,
+    membershipRole,
+    reportId: claimedReport._id,
+  });
+
+  // 2. Factual claim extraction (never fabricates if AI unavailable)
+  const extraction = await extractFactualClaimsForArticle({
+    article,
+    maxClaims: env.verification.maxClaimsPerArticle,
+  });
+
+  const existingClaims = await ArticleClaim.find({
+    organization: organizationId,
+    report: claimedReport._id,
+    article: article._id,
+  }).sort({ claimIndex: 1 });
+
+  let persistedClaims = [...existingClaims];
+
+  if (extraction.status === "completed") {
+    for (let idx = 0; idx < extraction.claims.length; idx += 1) {
+      const candidate = extraction.claims[idx];
+      const existingMatch = existingClaims.find(
+        (c) =>
+          c.claimText.toLowerCase() === candidate.claimText.toLowerCase()
+      );
+      if (existingMatch) {
+        // Never overwrite human verification fields on an existing claim
+        continue;
+      }
+
+      const createdClaim = await ArticleClaim.create({
+        organization: organizationId,
+        report: claimedReport._id,
+        article: article._id,
+        claimIndex: persistedClaims.length,
+        claimText: candidate.claimText,
+        claimCategory: candidate.claimCategory,
+        sourceSentence: candidate.sourceSentence,
+        importance: candidate.importance,
+        extractionStatus: candidate.extractionStatus,
+      });
+      persistedClaims.push(createdClaim);
+    }
+
+    await VerificationActivity.create({
+      organization: organizationId,
+      report: claimedReport._id,
+      article: article._id,
+      actor: actorId,
+      action: "claims.extracted",
+      summary: `Extracted ${extraction.claims.length} verifiable claim(s) from article copy.`,
+      details: {
+        extractedCount: extraction.claims.length,
+        excludedNonFactual: extraction.excludedCount,
+        deduplicated: extraction.deduplicatedCount,
+        untraceableRejected: extraction.untraceableRejectedCount,
+      },
+    });
+  } else {
+    await VerificationActivity.create({
+      organization: organizationId,
+      report: claimedReport._id,
+      article: article._id,
+      actor: actorId,
+      action: "report.unavailable",
+      summary:
+        "AI provider is unavailable; deterministic checks and grounded evidence remain accessible without fabricated verdicts.",
+      details: { aiConfigured: false },
+    });
+  }
+
+  const evidenceList = await VerificationEvidence.find({
+    organization: organizationId,
+    report: claimedReport._id,
+    article: article._id,
+  }).sort({ createdAt: -1 });
+
+  // 3. AI claim assessment strictly grounded to retrieved evidence IDs
+  let aiStatus = VERIFICATION_AI_STATUSES.UNAVAILABLE;
+  let aiProvider = extraction.provider || "";
+  let aiModel = extraction.model || "";
+  let aiConfidenceScore = null;
+  let assessmentOutcome = {
+    status: extraction.status,
+    preservedHumanDecisions: [],
+    rejectedReferenceCount: 0,
+    fabricatedUrlCount: 0,
+  };
+
+  if (extraction.status === "completed") {
+    assessmentOutcome = await assessClaimsAgainstEvidence({
+      organizationId,
+      reportId: claimedReport._id,
+      claims: persistedClaims,
+      evidenceList,
+    });
+
+    if (assessmentOutcome.status === "completed") {
+      aiStatus = VERIFICATION_AI_STATUSES.COMPLETED;
+      aiProvider = assessmentOutcome.provider || aiProvider;
+      aiModel = assessmentOutcome.model || aiModel;
+      aiConfidenceScore = assessmentOutcome.advisoryAverageConfidence;
+
+      await VerificationActivity.create({
+        organization: organizationId,
+        report: claimedReport._id,
+        article: article._id,
+        actor: actorId,
+        action: "claims.ai_assessed",
+        summary: `Completed advisory AI evaluation for ${persistedClaims.length} claim(s).`,
+        details: {
+          rejectedReferenceCount: assessmentOutcome.rejectedReferenceCount,
+          fabricatedUrlCount: assessmentOutcome.fabricatedUrlCount,
+          preservedHumanCount: assessmentOutcome.preservedHumanDecisions.length,
+        },
+      });
+
+      if (assessmentOutcome.preservedHumanDecisions.length > 0) {
+        await VerificationActivity.create({
+          organization: organizationId,
+          report: claimedReport._id,
+          article: article._id,
+          actor: actorId,
+          action: "human.decision_preserved",
+          summary: `Preserved ${assessmentOutcome.preservedHumanDecisions.length} prior human editorial claim decision(s).`,
+          details: {
+            decisions: assessmentOutcome.preservedHumanDecisions,
+          },
+        });
+      }
+    }
+  }
+
+  // Re-load claims cleanly after AI assessments
+  const finalClaims = await ArticleClaim.find({
+    organization: organizationId,
+    report: claimedReport._id,
+    article: article._id,
+  }).sort({ claimIndex: 1 });
+
+  // 4. Deterministic checks & conflict/rumour analysis
+  const deterministicFindings = runDeterministicArticleChecks({
+    article,
+    claims: finalClaims,
+    evidenceList,
+  });
+
+  const conflictAnalysis = detectVerificationConflictsAndRumours({
+    article,
+    claims: finalClaims,
+    evidenceList,
+  });
+
+  if (conflictAnalysis.conflictAlerts.length > 0) {
+    await VerificationActivity.create({
+      organization: organizationId,
+      report: claimedReport._id,
+      article: article._id,
+      actor: actorId,
+      action: "conflicts.detected",
+      summary: `Detected ${conflictAnalysis.conflictAlerts.length} potential conflict alert(s) for editorial review.`,
+      details: {
+        conflictCount: conflictAnalysis.conflictAlerts.length,
+        rumourSignalCount: conflictAnalysis.rumourSignals.length,
+        riskLevel: conflictAnalysis.riskLevel,
+      },
+    });
+  }
+
+  const claimCounts = buildClaimCounts(finalClaims);
+
+  // Determine conservative advisory overallStatus (never auto-marks verified_by_human)
+  let overallStatus = VERIFICATION_OVERALL_STATUSES.PENDING_REVIEW;
+  if (claimCounts.contradicted > 0) {
+    overallStatus = VERIFICATION_OVERALL_STATUSES.FLAGGED_CONTRADICTIONS;
+  } else if (
+    claimCounts.total > 0 &&
+    claimCounts.verified === claimCounts.total
+  ) {
+    overallStatus = VERIFICATION_OVERALL_STATUSES.VERIFIED_BY_HUMAN;
+  } else if (claimCounts.verified > 0) {
+    overallStatus = VERIFICATION_OVERALL_STATUSES.PARTIALLY_VERIFIED;
+  }
+
+  const hadInaccessibleSources =
+    (evidenceBundle.inaccessibleUrls?.length || 0) > 0 ||
+    mediaSummary.status === "failed";
+
+  let jobStatus = VERIFICATION_JOB_STATUSES.COMPLETED;
+  if (aiStatus === VERIFICATION_AI_STATUSES.UNAVAILABLE) {
+    jobStatus = VERIFICATION_JOB_STATUSES.UNAVAILABLE;
+  } else if (hadInaccessibleSources) {
+    jobStatus = VERIFICATION_JOB_STATUSES.PARTIAL;
+  }
+
+  const advisorySummary =
+    aiStatus === VERIFICATION_AI_STATUSES.UNAVAILABLE
+      ? "AI verification is currently unavailable. Deterministic structural checks, media inspection, and grounded evidence remain available; human editorial review is required."
+      : `Advisory assessment completed for ${claimCounts.total} claim(s) across ${evidenceList.length} evidence item(s). Human editorial sign-off remains mandatory before approval or publication.`;
+
+  await VerificationReport.updateOne(
+    { _id: claimedReport._id, organization: organizationId },
+    {
+      $set: {
+        aiStatus,
+        provider: aiProvider,
+        model: aiModel,
+        overallStatus,
+        riskLevel:
+          conflictAnalysis.riskLevel || VERIFICATION_RISK_LEVELS.MEDIUM,
+        rumourRiskScore: conflictAnalysis.rumourRiskScore,
+        aiConfidenceScore,
+        advisorySummary,
+        claimCounts,
+        conflictAlerts: conflictAnalysis.conflictAlerts,
+        rumourSignals: conflictAnalysis.rumourSignals,
+        deterministicFindings: {
+          missingAttribution: deterministicFindings.missingAttribution,
+          missingPublicationDate: deterministicFindings.missingPublicationDate,
+          missingLocationDetails: deterministicFindings.missingLocationDetails,
+          missingEvidenceCount: deterministicFindings.missingEvidenceCount,
+          unresolvedEvidenceCount: deterministicFindings.unresolvedEvidenceCount,
+          duplicateClaimCount: deterministicFindings.duplicateClaimCount,
+          inconsistencies: deterministicFindings.inconsistencies,
+          warnings: deterministicFindings.warnings,
+          checkedAt: deterministicFindings.checkedAt,
+        },
+      },
+    }
+  );
+
+  // Update ONLY Article.verificationSummary pointer (preserving content, status, and human sign-off)
+  await Article.updateOne(
+    { _id: article._id, organization: organizationId },
+    {
+      $set: {
+        "verificationSummary.latestReport": claimedReport._id,
+        "verificationSummary.overallStatus": overallStatus,
+        "verificationSummary.riskLevel":
+          conflictAnalysis.riskLevel || VERIFICATION_RISK_LEVELS.MEDIUM,
+        "verificationSummary.confidenceScore": aiConfidenceScore,
+        "verificationSummary.claimCounts": {
+          total: claimCounts.total,
+          verified: claimCounts.verified,
+          contradicted: claimCounts.contradicted,
+          unverified: claimCounts.unverified,
+        },
+        "verificationSummary.lastCheckedAt": new Date(),
+      },
+    }
+  );
+
+  const finalAction =
+    jobStatus === VERIFICATION_JOB_STATUSES.UNAVAILABLE
+      ? "report.unavailable"
+      : jobStatus === VERIFICATION_JOB_STATUSES.PARTIAL
+        ? "report.partial"
+        : "report.completed";
+
+  await Promise.all([
+    VerificationActivity.create({
+      organization: organizationId,
+      report: claimedReport._id,
+      article: article._id,
+      actor: actorId,
+      action: finalAction,
+      summary: `Verification run finished with job status "${jobStatus}" (${claimCounts.total} claims, risk: ${conflictAnalysis.riskLevel}).`,
+      details: {
+        jobStatus,
+        aiStatus,
+        overallStatus,
+        riskLevel: conflictAnalysis.riskLevel,
+      },
+    }),
+    EditorialActivity.create({
+      organization: organizationId,
+      actor: actorId,
+      article: article._id,
+      action: `verification_${jobStatus}`,
+      summary: `Ran verification checks for "${article.title}" (${jobStatus}; advisory risk: ${conflictAnalysis.riskLevel})`,
+      metadata: {
+        reportId: claimedReport._id.toString(),
+        jobStatus,
+        overallStatus,
+        riskLevel: conflictAnalysis.riskLevel,
+      },
+    }),
+  ]);
+
+  return {
+    jobStatus,
+    claims: finalClaims,
+    evidence: evidenceList,
+    inaccessibleUrls: evidenceBundle.inaccessibleUrls || [],
+    deterministicFindings,
+    conflictAnalysis,
+  };
+};
+
+// Register default background job processor cleanly
+registerVerificationJobProcessor((report) =>
+  processVerificationReportCore(report, {
+    actorId: report.triggeredBy,
+    membershipRole: USER_ROLES.EDITOR,
+  })
+);
+
+/**
+ * Initiates or reuses an active VerificationReport for an article inside the org.
+ */
+export const requestArticleVerification = async ({
+  organizationId,
+  articleId,
+  userId,
+  membershipRole,
+  triggerMode = VERIFICATION_TRIGGER_MODES.SYNC,
+  editorUrls = [],
+  officialNotes = [],
+}) => {
+  const article = await assertVerificationArticleAccess({
+    organizationId,
+    articleId,
+    userId,
+    membershipRole,
+    action: "run",
+  });
+
+  const safeTriggerMode = Object.values(VERIFICATION_TRIGGER_MODES).includes(
+    triggerMode
+  )
+    ? triggerMode
+    : VERIFICATION_TRIGGER_MODES.SYNC;
+
+  const snapshotHash = computeArticleSnapshotHash(article);
+
+  // Reuse existing active report (queued or running) instead of spawning duplicate concurrent jobs
+  const existingActive = await VerificationReport.findOne({
+    organization: organizationId,
+    article: article._id,
+    jobStatus: {
+      $in: [VERIFICATION_JOB_STATUSES.QUEUED, VERIFICATION_JOB_STATUSES.RUNNING],
+    },
+  }).sort({ createdAt: -1 });
+
+  if (existingActive) {
+    const [claims, evidence] = await Promise.all([
+      ArticleClaim.find({
+        organization: organizationId,
+        report: existingActive._id,
+      }).sort({ claimIndex: 1 }),
+      VerificationEvidence.find({
+        organization: organizationId,
+        report: existingActive._id,
+      }).sort({ createdAt: -1 }),
+    ]);
+
+    return {
+      report: formatSafeReport(existingActive),
+      claims,
+      evidence,
+      reusedActiveReport: true,
+    };
+  }
+
+  const createdReport = await VerificationReport.create({
+    organization: organizationId,
+    article: article._id,
+    triggeredBy: userId,
+    triggerMode: safeTriggerMode,
+    jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+    articleSnapshotHash: snapshotHash,
+  });
+
+  await VerificationActivity.create({
+    organization: organizationId,
+    report: createdReport._id,
+    article: article._id,
+    actor: userId,
+    action: "report.requested",
+    summary: `Requested ${safeTriggerMode} verification run for "${article.title}".`,
+    details: {
+      snapshotHash,
+      triggerMode: safeTriggerMode,
+    },
+  });
+
+  if (safeTriggerMode === VERIFICATION_TRIGGER_MODES.ASYNC) {
+    return {
+      report: formatSafeReport(createdReport),
+      claims: [],
+      evidence: [],
+      reusedActiveReport: false,
+      queued: true,
+    };
+  }
+
+  const workerId = `sync-${crypto.randomUUID().slice(0, 8)}`;
+  const execution = await executeVerificationJob({
+    reportId: createdReport._id,
+    organizationId,
+    workerId,
+    handlerFn: (claimed) =>
+      processVerificationReportCore(claimed, {
+        actorId: userId,
+        membershipRole,
+        editorUrls,
+        officialNotes,
+      }),
+  });
+
+  if (execution.failed) {
+    throw execution.error;
+  }
+
+  const refreshedReport = await VerificationReport.findOne({
+    _id: createdReport._id,
+    organization: organizationId,
+  });
+
+  return {
+    report: formatSafeReport(refreshedReport),
+    claims: execution.outcome?.claims || [],
+    evidence: execution.outcome?.evidence || [],
+    inaccessibleUrls: execution.outcome?.inaccessibleUrls || [],
+    deterministicChecks: execution.outcome?.deterministicFindings || null,
+    conflictAnalysis: execution.outcome?.conflictAnalysis || null,
+    reusedActiveReport: false,
+    queued: false,
+  };
+};
+
+/**
+ * Retrieves latest verification state for an article (strictly org & role scoped).
+ */
+export const getLatestArticleVerification = async ({
+  organizationId,
+  articleId,
+  userId,
+  membershipRole,
+}) => {
+  const article = await assertVerificationArticleAccess({
+    organizationId,
+    articleId,
+    userId,
+    membershipRole,
+    action: "view",
+  });
+
+  const latestReport = await VerificationReport.findOne({
+    organization: organizationId,
+    article: article._id,
+  })
+    .populate("triggeredBy", "fullName email")
+    .populate("humanReviewedBy", "fullName email")
+    .sort({ createdAt: -1 });
+
+  if (!latestReport) {
+    return {
+      articleId: article._id.toString(),
+      articleTitle: article.title,
+      articleStatus: article.status,
+      verificationSummary: article.verificationSummary,
+      report: null,
+      claims: [],
+      evidence: [],
+      activity: [],
+    };
+  }
+
+  const [claims, evidence, activity] = await Promise.all([
+    ArticleClaim.find({
+      organization: organizationId,
+      report: latestReport._id,
+    }).sort({ claimIndex: 1 }),
+    VerificationEvidence.find({
+      organization: organizationId,
+      report: latestReport._id,
+    }).sort({ createdAt: -1 }),
+    VerificationActivity.find({
+      organization: organizationId,
+      report: latestReport._id,
+    })
+      .populate("actor", "fullName email")
+      .sort({ createdAt: -1 })
+      .limit(30),
+  ]);
+
+  const currentSnapshotHash = computeArticleSnapshotHash(article);
+
+  return {
+    articleId: article._id.toString(),
+    articleTitle: article.title,
+    articleStatus: article.status,
+    snapshotChangedSinceReport:
+      currentSnapshotHash !== latestReport.articleSnapshotHash,
+    verificationSummary: article.verificationSummary,
+    report: formatSafeReport(latestReport),
+    claims,
+    evidence,
+    activity,
+  };
+};
+
+/**
+ * Retrieves details for a specific VerificationReport cleanly enforcing org
+ * and Journalist authorship access boundaries.
+ */
+export const getVerificationReportDetails = async ({
+  organizationId,
+  reportId,
+  userId,
+  membershipRole,
+}) => {
+  const report = await assertVerificationReportAccess({
+    organizationId,
+    reportId,
+  });
+
+  await assertVerificationArticleAccess({
+    organizationId,
+    articleId: report.article,
+    userId,
+    membershipRole,
+    action: "view",
+  });
+
+  const [claims, evidence, activity] = await Promise.all([
+    ArticleClaim.find({
+      organization: organizationId,
+      report: report._id,
+    }).sort({ claimIndex: 1 }),
+    VerificationEvidence.find({
+      organization: organizationId,
+      report: report._id,
+    }).sort({ createdAt: -1 }),
+    VerificationActivity.find({
+      organization: organizationId,
+      report: report._id,
+    })
+      .populate("actor", "fullName email")
+      .sort({ createdAt: -1 })
+      .limit(30),
+  ]);
+
+  return {
+    report: formatSafeReport(report),
+    claims,
+    evidence,
+    activity,
+  };
+};
+
+/**
+ * Lists organization verification reports with Journalist own-article scoping.
+ */
+export const listVerificationReports = async ({
+  organizationId,
+  userId,
+  membershipRole,
+  status = "",
+  riskLevel = "",
+  articleId = "",
+  page = 1,
+  limit = 20,
+}) => {
+  assertValidObjectId(organizationId, "Organization");
+
+  const query = { organization: organizationId };
+
+  if (membershipRole === USER_ROLES.JOURNALIST) {
+    const ownedArticles = await Article.find({
+      organization: organizationId,
+      author: userId,
+    }).select("_id");
+    const ownedIds = ownedArticles.map((a) => a._id);
+    if (articleId) {
+      assertValidObjectId(articleId, "Article");
+      if (!ownedIds.some((id) => id.toString() === String(articleId))) {
+        throw new ApiError(
+          403,
+          "Access denied. Journalists can only view verification reports for their own articles."
+        );
+      }
+      query.article = articleId;
+    } else {
+      query.article = { $in: ownedIds };
+    }
+  } else if (articleId) {
+    assertValidObjectId(articleId, "Article");
+    query.article = articleId;
+  }
+
+  if (status && Object.values(VERIFICATION_JOB_STATUSES).includes(status)) {
+    query.jobStatus = status;
+  }
+  if (riskLevel && Object.values(VERIFICATION_RISK_LEVELS).includes(riskLevel)) {
+    query.riskLevel = riskLevel;
+  }
+
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 20, 1), 50);
+  const safePage = Math.max(Number.parseInt(page, 10) || 1, 1);
+
+  const total = await VerificationReport.countDocuments(query);
+  const totalPages = Math.max(Math.ceil(total / safeLimit), 1);
+  const currentPage = Math.min(safePage, totalPages);
+
+  const docs = await VerificationReport.find(query)
+    .populate("article", "title status section")
+    .populate("triggeredBy", "fullName email")
+    .sort({ createdAt: -1 })
+    .skip((currentPage - 1) * safeLimit)
+    .limit(safeLimit);
+
+  return {
+    reports: docs.map(formatSafeReport),
+    pagination: {
+      total,
+      page: currentPage,
+      limit: safeLimit,
+      totalPages,
+    },
+  };
+};
+
+/**
+ * Retries a failed, unavailable, or partial VerificationReport safely within
+ * bounded retry limits without creating duplicate jobs.
+ */
+export const retryVerificationReport = async ({
+  organizationId,
+  reportId,
+  userId,
+  membershipRole,
+  triggerMode = VERIFICATION_TRIGGER_MODES.SYNC,
+}) => {
+  const report = await assertVerificationReportAccess({
+    organizationId,
+    reportId,
+  });
+
+  await assertVerificationArticleAccess({
+    organizationId,
+    articleId: report.article,
+    userId,
+    membershipRole,
+    action: "run",
+  });
+
+  if (
+    [
+      VERIFICATION_JOB_STATUSES.RUNNING,
+      VERIFICATION_JOB_STATUSES.COMPLETED,
+    ].includes(report.jobStatus)
+  ) {
+    throw new ApiError(
+      400,
+      `Verification report cannot be retried while in "${report.jobStatus}" state.`
+    );
+  }
+
+  if ((report.retryCount || 0) >= (report.maxRetries ?? 2)) {
+    throw new ApiError(
+      400,
+      "Maximum verification retry attempts reached for this report."
+    );
+  }
+
+  const now = new Date();
+  const requeued = await VerificationReport.findOneAndUpdate(
+    {
+      _id: report._id,
+      organization: organizationId,
+      jobStatus: {
+        $in: [
+          VERIFICATION_JOB_STATUSES.FAILED,
+          VERIFICATION_JOB_STATUSES.UNAVAILABLE,
+          VERIFICATION_JOB_STATUSES.PARTIAL,
+          VERIFICATION_JOB_STATUSES.QUEUED,
+        ],
+      },
+      retryCount: { $lt: report.maxRetries ?? 2 },
+    },
+    {
+      $inc: { retryCount: 1 },
+      $set: {
+        jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+        lockUntil: null,
+        lockOwner: "",
+        errorMessage: "",
+        completedAt: null,
+        lastFailedAt: now,
+      },
+    },
+    { new: true }
+  );
+
+  if (!requeued) {
+    throw new ApiError(
+      409,
+      "Verification report state changed or exceeded retry limits."
+    );
+  }
+
+  await VerificationActivity.create({
+    organization: organizationId,
+    report: requeued._id,
+    article: requeued.article,
+    actor: userId,
+    action: "report.retried",
+    summary: `Retry requested for verification report (${requeued.retryCount}/${requeued.maxRetries}).`,
+    details: { retryCount: requeued.retryCount, maxRetries: requeued.maxRetries },
+  });
+
+  if (triggerMode === VERIFICATION_TRIGGER_MODES.ASYNC) {
+    return {
+      report: formatSafeReport(requeued),
+      claims: [],
+      evidence: [],
+      queued: true,
+    };
+  }
+
+  const workerId = `retry-${crypto.randomUUID().slice(0, 8)}`;
+  const execution = await executeVerificationJob({
+    reportId: requeued._id,
+    organizationId,
+    workerId,
+    handlerFn: (claimed) =>
+      processVerificationReportCore(claimed, {
+        actorId: userId,
+        membershipRole,
+      }),
+  });
+
+  if (execution.failed) {
+    throw execution.error;
+  }
+
+  const refreshed = await VerificationReport.findOne({
+    _id: requeued._id,
+    organization: organizationId,
+  });
+
+  return {
+    report: formatSafeReport(refreshed),
+    claims: execution.outcome?.claims || [],
+    evidence: execution.outcome?.evidence || [],
+    queued: false,
+  };
+};
