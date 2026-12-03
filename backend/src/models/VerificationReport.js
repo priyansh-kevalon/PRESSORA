@@ -148,6 +148,15 @@ const verificationReportSchema = new mongoose.Schema(
       trim: true,
       maxlength: 120,
     },
+    leaseEpoch: {
+      type: Number,
+      default: 0,
+      min: [0, "Lease epoch cannot be negative"],
+    },
+    activeWorkflowSlot: {
+      type: Boolean,
+      default: undefined,
+    },
     startedAt: {
       type: Date,
       default: null,
@@ -295,6 +304,22 @@ const verificationReportSchema = new mongoose.Schema(
 );
 
 verificationReportSchema.index({ organization: 1, article: 1, createdAt: -1 });
+verificationReportSchema.index(
+  { organization: 1, article: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      activeWorkflowSlot: true,
+      jobStatus: {
+        $in: [
+          VERIFICATION_JOB_STATUSES.QUEUED,
+          VERIFICATION_JOB_STATUSES.RUNNING,
+        ],
+      },
+    },
+    name: "uniq_active_verification_report_per_article",
+  }
+);
 verificationReportSchema.index({
   organization: 1,
   overallStatus: 1,

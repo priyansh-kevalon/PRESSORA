@@ -8,6 +8,18 @@ import VerificationReport, {
 let runnerTimer = null;
 let isTickRunning = false;
 let registeredReportProcessor = null;
+const activeJobControllers = new Set();
+
+const createLeaseError = (
+  message = "Verification job lease ownership was lost.",
+  statusCode = 409,
+  code = "LEASE_LOST"
+) => {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.code = code;
+  return err;
+};
 
 /**
  * Registers the workflow processor invoked by background due-job sweeps
@@ -19,7 +31,7 @@ export const registerVerificationJobProcessor = (fn) => {
 
 /**
  * Atomically acquires a conditional MongoDB lease on a queued or stale-running
- * VerificationReport so two workers never process the same active job concurrently.
+ * VerificationReport and increments its monotonic leaseEpoch fencing counter.
  */
 export const acquireVerificationJobLease = async ({
   reportId,
@@ -28,7 +40,7 @@ export const acquireVerificationJobLease = async ({
   leaseMs = env.verification.jobLeaseMs,
 }) => {
   const now = new Date();
-  const safeLeaseMs = Math.max(Number(leaseMs) || env.verification.jobLeaseMs, 1000);
+  const safeLeaseMs = Math.max(Number(leaseMs) || env.verification.jobLeaseMs, 50);
   const lockExpiresAt = new Date(now.getTime() + safeLeaseMs);
 
   const filter = {
@@ -49,6 +61,7 @@ export const acquireVerificationJobLease = async ({
   return VerificationReport.findOneAndUpdate(
     filter,
     {
+      $inc: { leaseEpoch: 1 },
       $set: {
         jobStatus: VERIFICATION_JOB_STATUSES.RUNNING,
         lockUntil: lockExpiresAt,
@@ -61,24 +74,29 @@ export const acquireVerificationJobLease = async ({
 };
 
 /**
- * Releases a report lease only if held by the matching lockOwner, preventing
- * stale workers whose lease expired from overwriting a newer worker's state.
+ * Renews lockUntil for an active VerificationReport only when owned by matching
+ * workerId and monotonic leaseEpoch. Never renews another worker's lease.
  */
-export const releaseVerificationJobLease = async ({
+export const extendVerificationJobLease = async ({
   reportId,
+  organizationId = null,
   workerId,
-  updateFields = {},
+  leaseEpoch = undefined,
+  leaseMs = env.verification.jobLeaseMs,
 }) => {
+  const now = new Date();
+  const safeLeaseMs = Math.max(Number(leaseMs) || env.verification.jobLeaseMs, 50);
   return VerificationReport.findOneAndUpdate(
     {
       _id: reportId,
+      ...(organizationId ? { organization: organizationId } : {}),
+      jobStatus: VERIFICATION_JOB_STATUSES.RUNNING,
       lockOwner: workerId,
+      ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
     },
     {
       $set: {
-        ...updateFields,
-        lockUntil: null,
-        lockOwner: "",
+        lockUntil: new Date(now.getTime() + safeLeaseMs),
       },
     },
     { new: true }
@@ -86,8 +104,52 @@ export const releaseVerificationJobLease = async ({
 };
 
 /**
- * Executes a verification report job safely inside an atomic lease, with
- * timeout enforcement, bounded retries, clean lease release, and audit logging.
+ * Releases a report lease only if held by the matching lockOwner (and leaseEpoch
+ * when provided), preventing stale workers from overwriting a newer worker's state.
+ */
+export const releaseVerificationJobLease = async ({
+  reportId,
+  organizationId = null,
+  workerId,
+  leaseEpoch = undefined,
+  updateFields = {},
+}) => {
+  const keepsActiveState = [
+    VERIFICATION_JOB_STATUSES.QUEUED,
+    VERIFICATION_JOB_STATUSES.RUNNING,
+  ].includes(updateFields.jobStatus);
+
+  const updateOps = {
+    $set: {
+      ...updateFields,
+      lockUntil: null,
+      lockOwner: "",
+    },
+  };
+  if (!keepsActiveState) {
+    updateOps.$unset = { activeWorkflowSlot: 1 };
+  }
+
+  return VerificationReport.findOneAndUpdate(
+    {
+      _id: reportId,
+      ...(organizationId ? { organization: organizationId } : {}),
+      lockOwner: workerId,
+      ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
+    },
+    updateOps,
+    { new: true }
+  );
+};
+
+/**
+ * Timeout & Lease Coordination Design:
+ * - Evidence fetch timeout (urlFetcher default: 10,000ms per URL, bounded by maxEvidenceUrls)
+ *   and AI provider timeout (env.ai.timeoutMs default: 30,000ms) run inside each job.
+ * - jobTimeoutMs (default: 45,000ms) bounds single-job execution via AbortController.
+ * - VERIFICATION_JOB_LEASE_MS (default: 120,000ms, clamped [15,000..900,000]) provides an
+ *   initial worker lease window safely above typical jobTimeoutMs, while an owner-checked
+ *   heartbeat renews lockUntil before expiry for long jobs (aborted immediately on lease loss).
  */
 export const executeVerificationJob = async ({
   reportId,
@@ -96,13 +158,15 @@ export const executeVerificationJob = async ({
   leaseMs = env.verification.jobLeaseMs,
   jobTimeoutMs = 45000,
   autoRequeueOnFailure = false,
+  heartbeatIntervalMs = null,
   handlerFn,
 }) => {
+  const safeLeaseMs = Math.max(Number(leaseMs) || env.verification.jobLeaseMs, 50);
   const claimed = await acquireVerificationJobLease({
     reportId,
     organizationId,
     workerId,
-    leaseMs,
+    leaseMs: safeLeaseMs,
   });
 
   if (!claimed) {
@@ -112,6 +176,9 @@ export const executeVerificationJob = async ({
       report: null,
     };
   }
+
+  const leaseEpoch = claimed.leaseEpoch;
+  const effectiveOrgId = organizationId || claimed.organization;
 
   await VerificationActivity.create({
     organization: claimed.organization,
@@ -123,31 +190,109 @@ export const executeVerificationJob = async ({
     details: {
       triggerMode: claimed.triggerMode,
       retryCount: claimed.retryCount || 0,
+      leaseEpoch,
     },
   }).catch(() => {});
 
+  const controller = new AbortController();
+  activeJobControllers.add(controller);
+
   let timeoutHandle = null;
+  let heartbeatHandle = null;
+  let abortListener = null;
+  let finished = false;
+
+  const stopTimers = () => {
+    finished = true;
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+      timeoutHandle = null;
+    }
+    if (heartbeatHandle) {
+      clearInterval(heartbeatHandle);
+      heartbeatHandle = null;
+    }
+    if (abortListener) {
+      controller.signal.removeEventListener("abort", abortListener);
+      abortListener = null;
+    }
+    activeJobControllers.delete(controller);
+  };
+
   try {
-    const safeTimeoutMs = Math.max(Number(jobTimeoutMs) || 45000, 50);
-    const handlerPromise = Promise.resolve(handlerFn(claimed));
-    const timeoutPromise = new Promise((_, reject) => {
-      timeoutHandle = setTimeout(() => {
-        const err = new Error(
-          `Verification job exceeded execution timeout (${safeTimeoutMs}ms).`
+    const safeTimeoutMs = Math.max(Number(jobTimeoutMs) || 45000, 30);
+    const derivedHeartbeatMs =
+      heartbeatIntervalMs !== null
+        ? Math.max(Number(heartbeatIntervalMs), 15)
+        : Math.max(Math.min(Math.floor(safeLeaseMs / 2), 20000), 25);
+
+    heartbeatHandle = setInterval(() => {
+      if (finished || controller.signal.aborted) return;
+      extendVerificationJobLease({
+        reportId: claimed._id,
+        organizationId: effectiveOrgId,
+        workerId,
+        leaseEpoch,
+        leaseMs: safeLeaseMs,
+      })
+        .then((renewed) => {
+          if (!renewed && !finished && !controller.signal.aborted) {
+            controller.abort(
+              createLeaseError(
+                "Verification worker lease lost during heartbeat renewal.",
+                409,
+                "LEASE_LOST"
+              )
+            );
+          }
+        })
+        .catch(() => {
+          // Transient heartbeat error is tolerated until expiry or next beat; never leaves unhandled rejection.
+        });
+    }, derivedHeartbeatMs);
+    heartbeatHandle.unref?.();
+
+    const handlerPromise = Promise.resolve().then(() =>
+      handlerFn(claimed, {
+        signal: controller.signal,
+        workerId,
+        leaseEpoch,
+      })
+    );
+    // Attach no-op handler so post-timeout rejections from cancelled work never trigger unhandledRejection.
+    handlerPromise.catch(() => {});
+
+    const abortOrTimeoutPromise = new Promise((_, reject) => {
+      abortListener = () => {
+        reject(
+          controller.signal.reason ||
+            createLeaseError("Verification job aborted.", 499, "JOB_ABORTED")
         );
-        err.statusCode = 504;
-        reject(err);
+      };
+      controller.signal.addEventListener("abort", abortListener, { once: true });
+
+      timeoutHandle = setTimeout(() => {
+        const timeoutErr = createLeaseError(
+          `Verification job exceeded execution timeout (${safeTimeoutMs}ms).`,
+          504,
+          "JOB_TIMEOUT"
+        );
+        if (!controller.signal.aborted) {
+          controller.abort(timeoutErr);
+        }
       }, safeTimeoutMs);
       timeoutHandle.unref?.();
     });
 
-    const outcome = await Promise.race([handlerPromise, timeoutPromise]);
+    const outcome = await Promise.race([handlerPromise, abortOrTimeoutPromise]);
 
     const finalJobStatus =
       outcome?.jobStatus || VERIFICATION_JOB_STATUSES.COMPLETED;
     const updated = await releaseVerificationJobLease({
       reportId: claimed._id,
+      organizationId: effectiveOrgId,
       workerId,
+      leaseEpoch,
       updateFields: {
         jobStatus: finalJobStatus,
         completedAt: new Date(),
@@ -155,13 +300,38 @@ export const executeVerificationJob = async ({
       },
     });
 
+    if (!updated) {
+      return {
+        acquired: true,
+        failed: true,
+        leaseLost: true,
+        error: createLeaseError(
+          "Verification worker lost lease before final status release.",
+          409,
+          "LEASE_LOST"
+        ),
+        report: null,
+      };
+    }
+
     return {
       acquired: true,
+      leaseLost: false,
       report: updated,
       outcome,
     };
   } catch (err) {
     const now = new Date();
+    if (err?.code === "LEASE_LOST") {
+      return {
+        acquired: true,
+        failed: true,
+        leaseLost: true,
+        error: err,
+        report: null,
+      };
+    }
+
     const safeErrorMsg = String(
       err?.message || "Verification job execution failed."
     ).slice(0, 600);
@@ -171,7 +341,9 @@ export const executeVerificationJob = async ({
 
     const updated = await releaseVerificationJobLease({
       reportId: claimed._id,
+      organizationId: effectiveOrgId,
       workerId,
+      leaseEpoch,
       updateFields: shouldRequeue
         ? {
             jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
@@ -187,6 +359,20 @@ export const executeVerificationJob = async ({
           },
     });
 
+    if (!updated) {
+      return {
+        acquired: true,
+        failed: true,
+        leaseLost: true,
+        error: createLeaseError(
+          "Verification worker lost lease during failure release; state preserved.",
+          409,
+          "LEASE_LOST"
+        ),
+        report: null,
+      };
+    }
+
     await VerificationActivity.create({
       organization: claimed.organization,
       report: claimed._id,
@@ -200,19 +386,19 @@ export const executeVerificationJob = async ({
         statusCode: err?.statusCode || 500,
         requeued: shouldRequeue,
         retryCount: shouldRequeue ? currentRetry + 1 : currentRetry,
+        leaseEpoch,
       },
     }).catch(() => {});
 
     return {
       acquired: true,
       failed: true,
+      leaseLost: false,
       error: err,
       report: updated,
     };
   } finally {
-    if (timeoutHandle) {
-      clearTimeout(timeoutHandle);
-    }
+    stopTimers();
   }
 };
 
@@ -306,6 +492,15 @@ export const startVerificationJobRunner = () => {
 };
 
 export const stopVerificationJobRunner = () => {
+  for (const controller of activeJobControllers) {
+    if (!controller.signal.aborted) {
+      controller.abort(
+        createLeaseError("Verification runner stopped during shutdown.", 503, "RUNNER_STOPPED")
+      );
+    }
+  }
+  activeJobControllers.clear();
+
   if (runnerTimer) {
     clearInterval(runnerTimer);
     runnerTimer = null;

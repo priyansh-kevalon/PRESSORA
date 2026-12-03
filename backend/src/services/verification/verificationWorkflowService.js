@@ -46,11 +46,56 @@ export const formatSafeReport = (reportDoc) => {
       ? reportDoc.toObject()
       : { ...reportDoc };
   delete plain.lockOwner;
+  delete plain.lockUntil;
+  delete plain.leaseEpoch;
+  delete plain.activeWorkflowSlot;
   delete plain.__v;
   return {
     ...plain,
     id: plain._id?.toString(),
   };
+};
+
+const createLeaseLostError = (
+  message = "Verification worker lost active job lease ownership."
+) => {
+  const err = new ApiError(409, message);
+  err.code = "LEASE_LOST";
+  return err;
+};
+
+/**
+ * Verifies that the job signal is not aborted and the MongoDB lease on the
+ * running VerificationReport still belongs to this worker & monotonic epoch.
+ */
+const assertActiveReportLease = async ({
+  reportId,
+  organizationId,
+  lockOwner,
+  leaseEpoch = undefined,
+  signal = null,
+}) => {
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error
+      ? signal.reason
+      : createLeaseLostError("Verification job was aborted.");
+  }
+
+  if (!lockOwner) {
+    throw createLeaseLostError("Verification worker has no valid lease owner.");
+  }
+
+  const active = await VerificationReport.findOne({
+    _id: reportId,
+    organization: organizationId,
+    jobStatus: VERIFICATION_JOB_STATUSES.RUNNING,
+    lockOwner,
+    ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
+  }).select("_id lockUntil");
+
+  if (!active || (active.lockUntil && active.lockUntil < new Date())) {
+    throw createLeaseLostError();
+  }
 };
 
 const buildClaimCounts = (claims = []) => {
@@ -89,7 +134,8 @@ const buildClaimCounts = (claims = []) => {
 
 /**
  * Core leased processor invoked inside executeVerificationJob for a claimed
- * VerificationReport. Preserves original Article content & human review decisions.
+ * VerificationReport. Enforces strict lease ownership fencing before every write
+ * and preserves original Article content & human review decisions.
  */
 export const processVerificationReportCore = async (
   claimedReport,
@@ -98,10 +144,24 @@ export const processVerificationReportCore = async (
     membershipRole = USER_ROLES.EDITOR,
     editorUrls = [],
     officialNotes = [],
+    signal = null,
   } = {}
 ) => {
   const organizationId = claimedReport.organization;
   const articleId = claimedReport.article;
+  const lockOwner = String(claimedReport.lockOwner || "").trim();
+  const leaseEpoch = claimedReport.leaseEpoch;
+
+  const ensureOwnership = () =>
+    assertActiveReportLease({
+      reportId: claimedReport._id,
+      organizationId,
+      lockOwner,
+      leaseEpoch,
+      signal,
+    });
+
+  await ensureOwnership();
 
   const article = await Article.findOne({
     _id: articleId,
@@ -122,6 +182,8 @@ export const processVerificationReportCore = async (
     officialNotes,
   });
 
+  await ensureOwnership();
+
   const mediaSummary = await inspectArticleMedia({
     organizationId,
     articleId: article._id,
@@ -130,11 +192,15 @@ export const processVerificationReportCore = async (
     reportId: claimedReport._id,
   });
 
+  await ensureOwnership();
+
   // 2. Factual claim extraction (never fabricates if AI unavailable)
   const extraction = await extractFactualClaimsForArticle({
     article,
     maxClaims: env.verification.maxClaimsPerArticle,
   });
+
+  await ensureOwnership();
 
   const existingClaims = await ArticleClaim.find({
     organization: organizationId,
@@ -146,6 +212,8 @@ export const processVerificationReportCore = async (
 
   if (extraction.status === "completed") {
     for (let idx = 0; idx < extraction.claims.length; idx += 1) {
+      await ensureOwnership();
+
       const candidate = extraction.claims[idx];
       const existingMatch = existingClaims.find(
         (c) =>
@@ -169,6 +237,8 @@ export const processVerificationReportCore = async (
       });
       persistedClaims.push(createdClaim);
     }
+
+    await ensureOwnership();
 
     await VerificationActivity.create({
       organization: organizationId,
@@ -197,6 +267,8 @@ export const processVerificationReportCore = async (
     });
   }
 
+  await ensureOwnership();
+
   const evidenceList = await VerificationEvidence.find({
     organization: organizationId,
     report: claimedReport._id,
@@ -221,7 +293,10 @@ export const processVerificationReportCore = async (
       reportId: claimedReport._id,
       claims: persistedClaims,
       evidenceList,
+      assertLeaseValid: ensureOwnership,
     });
+
+    await ensureOwnership();
 
     if (assessmentOutcome.status === "completed") {
       aiStatus = VERIFICATION_AI_STATUSES.COMPLETED;
@@ -259,6 +334,8 @@ export const processVerificationReportCore = async (
     }
   }
 
+  await ensureOwnership();
+
   // Re-load claims cleanly after AI assessments
   const finalClaims = await ArticleClaim.find({
     organization: organizationId,
@@ -280,6 +357,7 @@ export const processVerificationReportCore = async (
   });
 
   if (conflictAnalysis.conflictAlerts.length > 0) {
+    await ensureOwnership();
     await VerificationActivity.create({
       organization: organizationId,
       report: claimedReport._id,
@@ -326,8 +404,17 @@ export const processVerificationReportCore = async (
       ? "AI verification is currently unavailable. Deterministic structural checks, media inspection, and grounded evidence remain available; human editorial review is required."
       : `Advisory assessment completed for ${claimCounts.total} claim(s) across ${evidenceList.length} evidence item(s). Human editorial sign-off remains mandatory before approval or publication.`;
 
-  await VerificationReport.updateOne(
-    { _id: claimedReport._id, organization: organizationId },
+  await ensureOwnership();
+
+  // Fenced update: requires active RUNNING lease with matching lockOwner & leaseEpoch.
+  const reportUpdateResult = await VerificationReport.updateOne(
+    {
+      _id: claimedReport._id,
+      organization: organizationId,
+      jobStatus: VERIFICATION_JOB_STATUSES.RUNNING,
+      lockOwner,
+      ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
+    },
     {
       $set: {
         aiStatus,
@@ -357,7 +444,13 @@ export const processVerificationReportCore = async (
     }
   );
 
-  // Update ONLY Article.verificationSummary pointer (preserving content, status, and human sign-off)
+  if (reportUpdateResult.matchedCount !== 1) {
+    throw createLeaseLostError(
+      "Verification worker lost job lease before saving report findings."
+    );
+  }
+
+  // Update ONLY Article.verificationSummary pointer after fenced report update succeeds.
   await Article.updateOne(
     { _id: article._id, organization: organizationId },
     {
@@ -426,10 +519,11 @@ export const processVerificationReportCore = async (
 };
 
 // Register default background job processor cleanly
-registerVerificationJobProcessor((report) =>
+registerVerificationJobProcessor((report, execContext = {}) =>
   processVerificationReportCore(report, {
     actorId: report.triggeredBy,
     membershipRole: USER_ROLES.EDITOR,
+    signal: execContext.signal || null,
   })
 );
 
@@ -461,7 +555,27 @@ export const requestArticleVerification = async ({
 
   const snapshotHash = computeArticleSnapshotHash(article);
 
-  // Reuse existing active report (queued or running) instead of spawning duplicate concurrent jobs
+  const loadActiveReportResult = async (activeReport) => {
+    const [claims, evidence] = await Promise.all([
+      ArticleClaim.find({
+        organization: organizationId,
+        report: activeReport._id,
+      }).sort({ claimIndex: 1 }),
+      VerificationEvidence.find({
+        organization: organizationId,
+        report: activeReport._id,
+      }).sort({ createdAt: -1 }),
+    ]);
+
+    return {
+      report: formatSafeReport(activeReport),
+      claims,
+      evidence,
+      reusedActiveReport: true,
+    };
+  };
+
+  // Reuse existing active report (queued or running) instead of spawning duplicate concurrent jobs.
   const existingActive = await VerificationReport.findOne({
     organization: organizationId,
     article: article._id,
@@ -471,33 +585,37 @@ export const requestArticleVerification = async ({
   }).sort({ createdAt: -1 });
 
   if (existingActive) {
-    const [claims, evidence] = await Promise.all([
-      ArticleClaim.find({
-        organization: organizationId,
-        report: existingActive._id,
-      }).sort({ claimIndex: 1 }),
-      VerificationEvidence.find({
-        organization: organizationId,
-        report: existingActive._id,
-      }).sort({ createdAt: -1 }),
-    ]);
-
-    return {
-      report: formatSafeReport(existingActive),
-      claims,
-      evidence,
-      reusedActiveReport: true,
-    };
+    return loadActiveReportResult(existingActive);
   }
 
-  const createdReport = await VerificationReport.create({
-    organization: organizationId,
-    article: article._id,
-    triggeredBy: userId,
-    triggerMode: safeTriggerMode,
-    jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
-    articleSnapshotHash: snapshotHash,
-  });
+  let createdReport = null;
+  try {
+    createdReport = await VerificationReport.create({
+      organization: organizationId,
+      article: article._id,
+      triggeredBy: userId,
+      triggerMode: safeTriggerMode,
+      jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+      activeWorkflowSlot: true,
+      articleSnapshotHash: snapshotHash,
+    });
+  } catch (err) {
+    // Partial unique index guards simultaneous requests from creating duplicate active jobs.
+    if (err?.code === 11000) {
+      const concurrentActive = await VerificationReport.findOne({
+        organization: organizationId,
+        article: article._id,
+        jobStatus: {
+          $in: [VERIFICATION_JOB_STATUSES.QUEUED, VERIFICATION_JOB_STATUSES.RUNNING],
+        },
+      }).sort({ createdAt: -1 });
+
+      if (concurrentActive) {
+        return loadActiveReportResult(concurrentActive);
+      }
+    }
+    throw err;
+  }
 
   await VerificationActivity.create({
     organization: organizationId,
@@ -527,12 +645,13 @@ export const requestArticleVerification = async ({
     reportId: createdReport._id,
     organizationId,
     workerId,
-    handlerFn: (claimed) =>
+    handlerFn: (claimed, execContext = {}) =>
       processVerificationReportCore(claimed, {
         actorId: userId,
         membershipRole,
         editorUrls,
         officialNotes,
+        signal: execContext.signal || null,
       }),
   });
 
@@ -776,6 +895,7 @@ export const retryVerificationReport = async ({
 
   if (
     [
+      VERIFICATION_JOB_STATUSES.QUEUED,
       VERIFICATION_JOB_STATUSES.RUNNING,
       VERIFICATION_JOB_STATUSES.COMPLETED,
     ].includes(report.jobStatus)
@@ -794,33 +914,44 @@ export const retryVerificationReport = async ({
   }
 
   const now = new Date();
-  const requeued = await VerificationReport.findOneAndUpdate(
-    {
-      _id: report._id,
-      organization: organizationId,
-      jobStatus: {
-        $in: [
-          VERIFICATION_JOB_STATUSES.FAILED,
-          VERIFICATION_JOB_STATUSES.UNAVAILABLE,
-          VERIFICATION_JOB_STATUSES.PARTIAL,
-          VERIFICATION_JOB_STATUSES.QUEUED,
-        ],
+  let requeued = null;
+  try {
+    requeued = await VerificationReport.findOneAndUpdate(
+      {
+        _id: report._id,
+        organization: organizationId,
+        jobStatus: {
+          $in: [
+            VERIFICATION_JOB_STATUSES.FAILED,
+            VERIFICATION_JOB_STATUSES.UNAVAILABLE,
+            VERIFICATION_JOB_STATUSES.PARTIAL,
+          ],
+        },
+        retryCount: { $lt: report.maxRetries ?? 2 },
       },
-      retryCount: { $lt: report.maxRetries ?? 2 },
-    },
-    {
-      $inc: { retryCount: 1 },
-      $set: {
-        jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
-        lockUntil: null,
-        lockOwner: "",
-        errorMessage: "",
-        completedAt: null,
-        lastFailedAt: now,
+      {
+        $inc: { retryCount: 1 },
+        $set: {
+          jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+          activeWorkflowSlot: true,
+          lockUntil: null,
+          lockOwner: "",
+          errorMessage: "",
+          completedAt: null,
+          lastFailedAt: now,
+        },
       },
-    },
-    { new: true }
-  );
+      { new: true }
+    );
+  } catch (err) {
+    if (err?.code === 11000) {
+      throw new ApiError(
+        409,
+        "Another verification report is already queued or running for this article."
+      );
+    }
+    throw err;
+  }
 
   if (!requeued) {
     throw new ApiError(
@@ -853,10 +984,11 @@ export const retryVerificationReport = async ({
     reportId: requeued._id,
     organizationId,
     workerId,
-    handlerFn: (claimed) =>
+    handlerFn: (claimed, execContext = {}) =>
       processVerificationReportCore(claimed, {
         actorId: userId,
         membershipRole,
+        signal: execContext.signal || null,
       }),
   });
 

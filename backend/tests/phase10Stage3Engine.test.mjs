@@ -24,7 +24,10 @@ import VerificationActivity from "../src/models/VerificationActivity.js";
 import EditorialActivity from "../src/models/EditorialActivity.js";
 import { setAiProviderTransportForTesting } from "../src/services/ai/aiProvider.js";
 import { setUrlFetcherMocksForTesting } from "../src/services/ai/urlFetcher.js";
-import { extractFactualClaimsForArticle } from "../src/services/verification/claimExtractionService.js";
+import {
+  extractFactualClaimsForArticle,
+  isClaimTraceableToArticle,
+} from "../src/services/verification/claimExtractionService.js";
 import {
   assessClaimsAgainstEvidence,
   validateGroundedAssessment,
@@ -34,12 +37,14 @@ import { computeArticleSnapshotHash } from "../src/services/verification/determi
 import {
   acquireVerificationJobLease,
   executeVerificationJob,
+  extendVerificationJobLease,
   releaseVerificationJobLease,
   runDueVerificationJobsOnce,
 } from "../src/services/verification/verificationJobRunnerService.js";
 import {
   processVerificationReportCore,
   requestArticleVerification,
+  retryVerificationReport,
 } from "../src/services/verification/verificationWorkflowService.js";
 
 const TEST_MONGODB_URI =
@@ -126,6 +131,7 @@ const clearCollections = async () => {
 
 test.before(async () => {
   await mongoose.connect(TEST_MONGODB_URI);
+  await VerificationReport.syncIndexes();
   await clearCollections();
 
   [adminA, editorA, journalist1, journalist2, editorB] = await User.create([
@@ -1021,15 +1027,18 @@ test("6. API Routes enforce Auth, CSRF, RBAC, Org Isolation, Rate Limiting, Inpu
     };
   });
 
-  const runRes = await editorAClient.request(
+  const completedRes = await editorAClient.request(
     "POST",
     `/api/verification/articles/${articleDraftJ1._id}/run`,
     { triggerMode: "sync" }
   );
-  assert.equal(runRes.status, 200);
-  assert.equal(runRes.body.data.report.lockOwner, undefined);
+  assert.equal(completedRes.status, 200);
+  assert.equal(completedRes.body.data.report.lockOwner, undefined);
+  assert.equal(completedRes.body.data.report.lockUntil, undefined);
+  assert.equal(completedRes.body.data.report.leaseEpoch, undefined);
+  assert.equal(completedRes.body.data.report.activeWorkflowSlot, undefined);
 
-  const reportId = runRes.body.data.report.id;
+  const reportId = completedRes.body.data.report.id;
 
   // Report details & Journalist listing scoping (J2 sees 0 reports, J1 sees only own)
   const reportDetailsRes = await editorAClient.request(
@@ -1038,6 +1047,9 @@ test("6. API Routes enforce Auth, CSRF, RBAC, Org Isolation, Rate Limiting, Inpu
   );
   assert.equal(reportDetailsRes.status, 200);
   assert.equal(reportDetailsRes.body.data.report.lockOwner, undefined);
+  assert.equal(reportDetailsRes.body.data.report.lockUntil, undefined);
+  assert.equal(reportDetailsRes.body.data.report.leaseEpoch, undefined);
+  assert.equal(reportDetailsRes.body.data.report.activeWorkflowSlot, undefined);
 
   const j2ListRes = await j2Client.request("GET", "/api/verification/reports");
   assert.equal(j2ListRes.status, 200);
@@ -1100,4 +1112,644 @@ test("6. API Routes enforce Auth, CSRF, RBAC, Org Isolation, Rate Limiting, Inpu
     actLogs.some((a) => /sk-|apiKey|token/i.test(JSON.stringify(a))),
     false
   );
+});
+
+test("7. Hardening: Traceability rejects fabricated claimText/numbers/years/percentages/currencies with genuine sourceSentence", async () => {
+  const fullText = articleDraftJ1.content;
+  const realSentence =
+    "The Metro Rail Authority approved a $42 million contract on March 14, 2026 to install digital signaling across 18 northern corridor stations.";
+
+  // Mandatory unit traceability checks on isClaimTraceableToArticle
+  assert.equal(
+    isClaimTraceableToArticle(
+      realSentence,
+      "The Metro Rail Authority approved a $42 million contract on March 14, 2026 to install digital signaling across 18 northern corridor stations.",
+      fullText
+    ),
+    true
+  );
+  assert.equal(
+    isClaimTraceableToArticle(
+      realSentence,
+      "Metro Rail Authority authorized $42 million in March 2026 for digital signaling at 18 corridor stations.",
+      fullText
+    ),
+    true
+  );
+  // Fabricated claimText paired with verbatim sourceSentence -> rejected
+  assert.equal(
+    isClaimTraceableToArticle(
+      realSentence,
+      "Emergency senators ratified a controversial treaty in Berlin yesterday.",
+      fullText
+    ),
+    false
+  );
+  // Fabricated number -> rejected
+  assert.equal(
+    isClaimTraceableToArticle(
+      realSentence,
+      "Metro Rail Authority approved a $42 million contract across 29 northern corridor stations.",
+      fullText
+    ),
+    false
+  );
+  // Fabricated year -> rejected
+  assert.equal(
+    isClaimTraceableToArticle(
+      realSentence,
+      "Metro Rail Authority approved a $42 million contract on March 14, 2024.",
+      fullText
+    ),
+    false
+  );
+  // Fabricated percentage -> rejected
+  assert.equal(
+    isClaimTraceableToArticle(
+      realSentence,
+      "Metro Rail Authority approved a $42 million contract with 15% overhead.",
+      fullText
+    ),
+    false
+  );
+  // Fabricated currency amount -> rejected
+  assert.equal(
+    isClaimTraceableToArticle(
+      realSentence,
+      "Metro Rail Authority approved a $99 million contract on March 14, 2026.",
+      fullText
+    ),
+    false
+  );
+  // Missing sourceSentence -> rejected
+  assert.equal(
+    isClaimTraceableToArticle(
+      "",
+      "Metro Rail Authority approved a $42 million contract.",
+      fullText
+    ),
+    false
+  );
+  // Empty claimText -> rejected
+  assert.equal(isClaimTraceableToArticle(realSentence, "", fullText), false);
+
+  // End-to-end extractFactualClaimsForArticle rejects fabricated claim details even with real sourceSentence
+  setAiProviderTransportForTesting(async () => ({
+    provider: "openai",
+    model: "mock-gpt",
+    rawContent: JSON.stringify({
+      claims: [
+        {
+          claimText:
+            "Metro Rail Authority approved a $42 million contract for 18 corridor stations.",
+          claimCategory: "statistic",
+          sourceSentence: realSentence,
+          importance: "high",
+        },
+        {
+          claimText:
+            "Metro Rail Authority approved a $95 million contract in March 2023 showing 22% growth.",
+          claimCategory: "statistic",
+          sourceSentence: realSentence,
+          importance: "high",
+        },
+        {
+          claimText: "Critics argued the project is overly ambitious and exciting.",
+          claimCategory: "other",
+          sourceSentence:
+            "Critics argued the project is overly ambitious and exciting for taxpayers.",
+          isOpinion: true,
+        },
+      ],
+    }),
+  }));
+
+  const extraction = await extractFactualClaimsForArticle({
+    article: articleDraftJ1,
+    maxClaims: 5,
+  });
+  assert.equal(extraction.claims.length, 1);
+  assert.equal(extraction.untraceableRejectedCount, 1);
+  assert.equal(extraction.excludedCount, 1);
+});
+
+test("8. Hardening: Zero-evidence downgraded claims null confidence & exclude null confidence from aggregation", async () => {
+  const report = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleDraftJ1._id,
+    triggeredBy: editorA._id,
+    articleSnapshotHash: computeArticleSnapshotHash(articleDraftJ1),
+  });
+
+  const evidence = await VerificationEvidence.create({
+    organization: orgA._id,
+    report: report._id,
+    article: articleDraftJ1._id,
+    evidenceType: EVIDENCE_TYPES.OFFICIAL_DOCUMENT_NOTE,
+    stance: EVIDENCE_STANCES.SUPPORTING,
+    title: "Authority Minutes",
+    excerpt: "Approved $42 million upgrade.",
+    credibilitySnapshot: { tier: "trusted", score: 85 },
+    addedBy: editorA._id,
+  });
+
+  const [cValid, cEmptySup, cPartialNoEv, cContraNoEv, cUnverifiedHighConf] =
+    await ArticleClaim.create([
+      {
+        organization: orgA._id,
+        report: report._id,
+        article: articleDraftJ1._id,
+        claimIndex: 0,
+        claimText: "Approved $42 million upgrade.",
+        claimCategory: "statistic",
+      },
+      {
+        organization: orgA._id,
+        report: report._id,
+        article: articleDraftJ1._id,
+        claimIndex: 1,
+        claimText: "Supported claim lacking refs.",
+        claimCategory: "other",
+      },
+      {
+        organization: orgA._id,
+        report: report._id,
+        article: articleDraftJ1._id,
+        claimIndex: 2,
+        claimText: "Partially supported lacking refs.",
+        claimCategory: "other",
+      },
+      {
+        organization: orgA._id,
+        report: report._id,
+        article: articleDraftJ1._id,
+        claimIndex: 3,
+        claimText: "Contradicted lacking refs.",
+        claimCategory: "other",
+      },
+      {
+        organization: orgA._id,
+        report: report._id,
+        article: articleDraftJ1._id,
+        claimIndex: 4,
+        claimText: "Directly unverified without refs.",
+        claimCategory: "other",
+      },
+    ]);
+
+  // Direct unit checks
+  const partialCheck = validateGroundedAssessment(
+    {
+      claimId: cPartialNoEv._id.toString(),
+      assessmentStatus: "partially_supported",
+      supportingEvidenceReferences: [],
+      contradictingEvidenceReferences: [],
+      confidenceScore: 91,
+    },
+    {
+      validClaimIds: new Set([cPartialNoEv._id.toString()]),
+      validEvidenceIds: new Set([evidence._id.toString()]),
+      validEvidenceUrls: new Set(),
+    }
+  );
+  assert.equal(partialCheck.assessmentStatus, CLAIM_AI_STATUSES.UNVERIFIED);
+  assert.equal(partialCheck.confidenceScore, null);
+
+  const contraCheck = validateGroundedAssessment(
+    {
+      claimId: cContraNoEv._id.toString(),
+      assessmentStatus: "contradicted",
+      supportingEvidenceReferences: [],
+      contradictingEvidenceReferences: [],
+      confidenceScore: 89,
+    },
+    {
+      validClaimIds: new Set([cContraNoEv._id.toString()]),
+      validEvidenceIds: new Set([evidence._id.toString()]),
+      validEvidenceUrls: new Set(),
+    }
+  );
+  assert.equal(contraCheck.assessmentStatus, CLAIM_AI_STATUSES.UNVERIFIED);
+  assert.equal(contraCheck.confidenceScore, null);
+
+  // Mixed batch: only cValid (80) has grounded evidence -> average MUST be 80 (not dragged by nulled 95/88 scores)
+  setAiProviderTransportForTesting(async () => ({
+    provider: "openai",
+    model: "mock-gpt",
+    rawContent: JSON.stringify({
+      assessments: [
+        {
+          claimId: cValid._id.toString(),
+          assessmentStatus: "supported",
+          supportingEvidenceReferences: [evidence._id.toString()],
+          contradictingEvidenceReferences: [],
+          confidenceScore: 80,
+        },
+        {
+          claimId: cEmptySup._id.toString(),
+          assessmentStatus: "supported",
+          supportingEvidenceReferences: [],
+          contradictingEvidenceReferences: [],
+          confidenceScore: 95,
+        },
+        {
+          claimId: cPartialNoEv._id.toString(),
+          assessmentStatus: "partially_supported",
+          supportingEvidenceReferences: [],
+          contradictingEvidenceReferences: [],
+          confidenceScore: 91,
+        },
+        {
+          claimId: cContraNoEv._id.toString(),
+          assessmentStatus: "contradicted",
+          supportingEvidenceReferences: [],
+          contradictingEvidenceReferences: [],
+          confidenceScore: 89,
+        },
+        {
+          claimId: cUnverifiedHighConf._id.toString(),
+          assessmentStatus: "unverified",
+          supportingEvidenceReferences: [],
+          contradictingEvidenceReferences: [],
+          confidenceScore: 88,
+        },
+      ],
+    }),
+  }));
+
+  const mixedResult = await assessClaimsAgainstEvidence({
+    organizationId: orgA._id,
+    reportId: report._id,
+    claims: [cValid, cEmptySup, cPartialNoEv, cContraNoEv, cUnverifiedHighConf],
+    evidenceList: [evidence],
+  });
+  assert.equal(mixedResult.advisoryAverageConfidence, 80);
+
+  const reloadedEmptySup = await ArticleClaim.findById(cEmptySup._id);
+  const reloadedUnverified = await ArticleClaim.findById(cUnverifiedHighConf._id);
+  assert.equal(reloadedEmptySup.aiStatus, CLAIM_AI_STATUSES.UNVERIFIED);
+  assert.equal(reloadedEmptySup.aiConfidence, null);
+  assert.equal(reloadedUnverified.aiConfidence, null);
+
+  // Zero-evidence run produces null report/article average confidence
+  setAiProviderTransportForTesting(async () => ({
+    provider: "openai",
+    model: "mock-gpt",
+    rawContent: JSON.stringify({
+      assessments: [
+        {
+          claimId: cUnverifiedHighConf._id.toString(),
+          assessmentStatus: "supported",
+          supportingEvidenceReferences: [],
+          contradictingEvidenceReferences: [],
+          confidenceScore: 93,
+        },
+      ],
+    }),
+  }));
+  const zeroEvResult = await assessClaimsAgainstEvidence({
+    organizationId: orgA._id,
+    reportId: report._id,
+    claims: [cUnverifiedHighConf],
+    evidenceList: [],
+  });
+  assert.equal(zeroEvResult.advisoryAverageConfidence, null);
+});
+
+test("9. Hardening: Concurrent requestArticleVerification & concurrent retryVerificationReport uniqueness & bounds", async () => {
+  await VerificationReport.deleteMany({});
+
+  // Ensure partial unique index is synced on collection before concurrent Promise.all test
+  await VerificationReport.syncIndexes();
+
+  // 9a. Two simultaneous async verification requests for the same org + article produce ONE active report
+  const [r1, r2] = await Promise.all([
+    requestArticleVerification({
+      organizationId: orgA._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+    requestArticleVerification({
+      organizationId: orgA._id,
+      articleId: articleDraftJ1._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+  ]);
+
+  assert.equal(r1.report.id, r2.report.id);
+  const reuseFlags = [r1.reusedActiveReport, r2.reusedActiveReport].sort();
+  assert.deepEqual(reuseFlags, [false, true]);
+  const activeCountJ1 = await VerificationReport.countDocuments({
+    organization: orgA._id,
+    article: articleDraftJ1._id,
+    jobStatus: {
+      $in: [VERIFICATION_JOB_STATUSES.QUEUED, VERIFICATION_JOB_STATUSES.RUNNING],
+    },
+  });
+  assert.equal(activeCountJ1, 1);
+
+  // Different article (orgA J2) and different org (orgB) still create independent active reports cleanly
+  const [otherArticleRun, otherOrgRun] = await Promise.all([
+    requestArticleVerification({
+      organizationId: orgA._id,
+      articleId: articleDraftJ2._id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+    requestArticleVerification({
+      organizationId: orgB._id,
+      articleId: articleOrgB._id,
+      userId: editorB._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+  ]);
+  assert.notEqual(otherArticleRun.report.id, r1.report.id);
+  assert.notEqual(otherOrgRun.report.id, r1.report.id);
+
+  // 9b. Retrying an already QUEUED report rejects with 400
+  await assert.rejects(
+    retryVerificationReport({
+      organizationId: orgA._id,
+      reportId: r1.report.id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+    (err) => err.statusCode === 400
+  );
+
+  // 9c. Retrying a RUNNING report rejects with 400
+  await VerificationReport.updateOne(
+    { _id: r1.report.id },
+    { $set: { jobStatus: VERIFICATION_JOB_STATUSES.RUNNING, lockOwner: "w-run" } }
+  );
+  await assert.rejects(
+    retryVerificationReport({
+      organizationId: orgA._id,
+      reportId: r1.report.id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+    (err) => err.statusCode === 400
+  );
+
+  // 9d. Two concurrent retry requests on FAILED report: exactly ONE wins, retryCount increments only once
+  await VerificationReport.updateOne(
+    { _id: r1.report.id },
+    {
+      $set: {
+        jobStatus: VERIFICATION_JOB_STATUSES.FAILED,
+        lockOwner: "",
+        lockUntil: null,
+        retryCount: 0,
+        maxRetries: 2,
+      },
+    }
+  );
+  const concurrentRetries = await Promise.allSettled([
+    retryVerificationReport({
+      organizationId: orgA._id,
+      reportId: r1.report.id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+    retryVerificationReport({
+      organizationId: orgA._id,
+      reportId: r1.report.id,
+      userId: editorA._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+  ]);
+
+  const fulfilledRetries = concurrentRetries.filter((x) => x.status === "fulfilled");
+  const rejectedRetries = concurrentRetries.filter((x) => x.status === "rejected");
+  assert.equal(fulfilledRetries.length, 1);
+  assert.equal(rejectedRetries.length, 1);
+  assert.ok([400, 409].includes(rejectedRetries[0].reason.statusCode));
+
+  const retriedDoc = await VerificationReport.findById(r1.report.id);
+  assert.equal(retriedDoc.retryCount, 1);
+  assert.equal(retriedDoc.jobStatus, VERIFICATION_JOB_STATUSES.QUEUED);
+
+  // Cross-org retry rejects cleanly with 404
+  await assert.rejects(
+    retryVerificationReport({
+      organizationId: orgB._id,
+      reportId: r1.report.id,
+      userId: editorB._id,
+      membershipRole: USER_ROLES.EDITOR,
+      triggerMode: "async",
+    }),
+    (err) => err.statusCode === 404
+  );
+});
+
+test("10. Hardening: Fenced worker lease ownership blocks stale overwrite, heartbeat extends lease & AbortSignal cancels timeout cleanly", async () => {
+  await VerificationReport.deleteMany({});
+
+  // Create isolated report for stale worker overwrite simulation
+  const fencedReport = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleDraftJ1._id,
+    triggeredBy: editorA._id,
+    triggerMode: "async",
+    jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+    articleSnapshotHash: computeArticleSnapshotHash(articleDraftJ1),
+  });
+
+  // 10a. Acquire lease as Worker 1 (leaseEpoch 1), pause Worker 1 during AI call while Worker 2 steals expired lease and completes!
+  const worker1Claimed = await acquireVerificationJobLease({
+    reportId: fencedReport._id,
+    organizationId: orgA._id,
+    workerId: "worker-stale-1",
+    leaseMs: 5000,
+  });
+  assert.equal(worker1Claimed.leaseEpoch, 1);
+
+  let releaseWorker1Ai;
+  let worker1EnteredAi;
+  const worker1AiStartedPromise = new Promise((resolve) => {
+    worker1EnteredAi = resolve;
+  });
+
+  setUrlFetcherMocksForTesting({
+    dnsLookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetchFn: async () =>
+      new Response(
+        "<html><head><title>Signal Notice</title></head><body><p>$42 million across 18 stations.</p></body></html>",
+        { status: 200, headers: { "content-type": "text/html" } }
+      ),
+  });
+  setAiProviderTransportForTesting(async ({ operationType }) => {
+    if (operationType === "claim_extraction") {
+      worker1EnteredAi();
+      await new Promise((resolve) => {
+        releaseWorker1Ai = resolve;
+      });
+    }
+    return {
+      provider: "openai",
+      model: "mock-stale",
+      rawContent: JSON.stringify({
+        claims: [
+          {
+            claimText: "Stale worker fabricated overwrite check.",
+            claimCategory: "other",
+            sourceSentence:
+              "The Metro Rail Authority approved a $42 million contract on March 14, 2026 to install digital signaling across 18 northern corridor stations.",
+          },
+        ],
+        assessments: [],
+      }),
+    };
+  });
+
+  const worker1Promise = processVerificationReportCore(worker1Claimed, {
+    actorId: editorA._id,
+    membershipRole: USER_ROLES.EDITOR,
+  }).catch((err) => err);
+
+  await worker1AiStartedPromise;
+
+  // Simulate Worker 1 lease expiring while paused in AI call
+  await VerificationReport.updateOne(
+    { _id: fencedReport._id },
+    { $set: { lockUntil: new Date(Date.now() - 5000) } }
+  );
+
+  // Worker 2 acquires stolen lease (leaseEpoch becomes 2) and writes legitimate findings!
+  setAiProviderTransportForTesting(async ({ operationType }) => {
+    if (operationType === "claim_extraction") {
+      return {
+        provider: "anthropic",
+        model: "mock-fresh-worker2",
+        rawContent: JSON.stringify({
+          claims: [
+            {
+              claimText:
+                "Metro Rail Authority approved a $42 million contract across 18 stations.",
+              claimCategory: "statistic",
+              sourceSentence:
+                "The Metro Rail Authority approved a $42 million contract on March 14, 2026 to install digital signaling across 18 northern corridor stations.",
+              importance: "high",
+            },
+          ],
+        }),
+      };
+    }
+    return {
+      provider: "anthropic",
+      model: "mock-fresh-worker2",
+      rawContent: JSON.stringify({ assessments: [] }),
+    };
+  });
+
+  const worker2Run = await executeVerificationJob({
+    reportId: fencedReport._id,
+    organizationId: orgA._id,
+    workerId: "worker-fresh-2",
+    leaseMs: 30000,
+    handlerFn: (claimed, ctx) =>
+      processVerificationReportCore(claimed, {
+        actorId: editorA._id,
+        membershipRole: USER_ROLES.EDITOR,
+        signal: ctx.signal,
+      }),
+  });
+  assert.equal(worker2Run.acquired, true);
+  assert.equal(worker2Run.leaseLost, false);
+  assert.equal(worker2Run.report.jobStatus, VERIFICATION_JOB_STATUSES.COMPLETED);
+  assert.equal(worker2Run.report.provider, "anthropic");
+
+  // Unblock stale Worker 1 -> MUST reject with LEASE_LOST and leave Worker 2's completed findings intact!
+  releaseWorker1Ai();
+  const worker1Result = await worker1Promise;
+  assert.equal(worker1Result.code, "LEASE_LOST");
+
+  const finalDocAfterRace = await VerificationReport.findById(fencedReport._id);
+  assert.equal(finalDocAfterRace.jobStatus, VERIFICATION_JOB_STATUSES.COMPLETED);
+  assert.equal(finalDocAfterRace.provider, "anthropic");
+  assert.equal(finalDocAfterRace.model, "mock-fresh-worker2");
+  assert.equal(finalDocAfterRace.leaseEpoch, 2);
+
+  // 10b. Heartbeat extends lockUntil for matching lockOwner + stops cleanly, & AbortSignal cancels long-running job on timeout
+  const hbReport = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleDraftJ2._id,
+    triggeredBy: editorA._id,
+    triggerMode: "async",
+    jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+    articleSnapshotHash: computeArticleSnapshotHash(articleDraftJ2),
+  });
+
+  let signalAbortedObserved = false;
+  let initialLockUntil = null;
+  let extendedLockUntil = null;
+
+  const hbRun = await executeVerificationJob({
+    reportId: hbReport._id,
+    organizationId: orgA._id,
+    workerId: "worker-hb",
+    leaseMs: 200,
+    heartbeatIntervalMs: 40,
+    jobTimeoutMs: 2000,
+    handlerFn: async (claimed, ctx) => {
+      initialLockUntil = claimed.lockUntil?.getTime() || 0;
+      await new Promise((resolve) => setTimeout(resolve, 110));
+      const midDoc = await VerificationReport.findById(hbReport._id);
+      extendedLockUntil = midDoc.lockUntil?.getTime() || 0;
+      assert.equal(ctx.signal.aborted, false);
+      return { jobStatus: VERIFICATION_JOB_STATUSES.COMPLETED };
+    },
+  });
+  assert.equal(hbRun.acquired, true);
+  assert.ok(extendedLockUntil > initialLockUntil);
+
+  // Timeout aborts signal cleanly without writing stale state
+  const timeoutReport = await VerificationReport.create({
+    organization: orgA._id,
+    article: articleDraftJ2._id,
+    triggeredBy: editorA._id,
+    triggerMode: "async",
+    jobStatus: VERIFICATION_JOB_STATUSES.QUEUED,
+    articleSnapshotHash: computeArticleSnapshotHash(articleDraftJ2),
+    maxRetries: 1,
+  });
+
+  const abortTimeoutRun = await executeVerificationJob({
+    reportId: timeoutReport._id,
+    organizationId: orgA._id,
+    workerId: "worker-timeout-abort",
+    leaseMs: 5000,
+    jobTimeoutMs: 50,
+    autoRequeueOnFailure: false,
+    handlerFn: (_claimed, ctx) =>
+      new Promise((resolve) => {
+        ctx.signal.addEventListener("abort", () => {
+          signalAbortedObserved = true;
+          resolve({ jobStatus: VERIFICATION_JOB_STATUSES.COMPLETED });
+        });
+      }),
+  });
+  assert.equal(signalAbortedObserved, true);
+  assert.equal(abortTimeoutRun.failed, true);
+  assert.equal(abortTimeoutRun.report.jobStatus, VERIFICATION_JOB_STATUSES.FAILED);
+
+  // Confirm extendVerificationJobLease refuses mismatched owner/epoch
+  const invalidExtend = await extendVerificationJobLease({
+    reportId: timeoutReport._id,
+    organizationId: orgA._id,
+    workerId: "wrong-worker",
+    leaseEpoch: 99,
+  });
+  assert.equal(invalidExtend, null);
 });

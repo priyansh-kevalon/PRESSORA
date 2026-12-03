@@ -17,15 +17,109 @@ const normalizeWhitespace = (text = "") =>
     .replace(/\s+/g, " ")
     .trim();
 
+const stripPunctuation = (text = "") =>
+  normalizeWhitespace(text)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
 const splitIntoSentences = (text = "") =>
   normalizeWhitespace(text)
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
+const normalizeExpandedText = (text = "") =>
+  normalizeWhitespace(text)
+    .toLowerCase()
+    .replace(/\b(\d+(?:\.\d+)?)\s*m\b/g, "$1 million")
+    .replace(/\b(\d+(?:\.\d+)?)\s*b\b/g, "$1 billion")
+    .replace(/\b(\d+(?:\.\d+)?)\s*k\b/g, "$1 thousand")
+    .replace(/(\d+(?:\.\d+)?)\s*percent\b/g, "$1%");
+
+const MONTH_NAME_PREFIXES = new Set([
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+  "jan",
+  "feb",
+  "mar",
+  "apr",
+  "jun",
+  "jul",
+  "aug",
+  "sep",
+  "sept",
+  "oct",
+  "nov",
+  "dec",
+]);
+
+const SCALE_UNITS = new Set([
+  "thousand",
+  "million",
+  "billion",
+  "trillion",
+  "crore",
+  "lakh",
+]);
+
+const extractNumericMarkers = (text = "") => {
+  const expanded = normalizeExpandedText(text);
+  const percentages = new Set(
+    (expanded.match(/\b\d[\d,]*(?:\.\d+)?%/g) || []).map((p) =>
+      p.replace(/,/g, "")
+    )
+  );
+  const numbers = new Set(
+    (expanded.match(/\b\d[\d,]*(?:\.\d+)?\b/g) || []).map((n) =>
+      n.replace(/,/g, "")
+    )
+  );
+  const currencies = new Set(expanded.match(/[$₹€£]/g) || []);
+  const months = new Set(
+    (expanded.match(/\b[a-z]{3,9}\b/g) || [])
+      .filter((w) => MONTH_NAME_PREFIXES.has(w))
+      .map((w) => w.slice(0, 3))
+  );
+  const scales = new Set(
+    (expanded.match(/\b[a-z]+\b/g) || []).filter((w) => SCALE_UNITS.has(w))
+  );
+
+  return { percentages, numbers, currencies, months, scales };
+};
+
+const tokenMatchesSet = (token, targetWords) => {
+  if (targetWords.has(token)) return true;
+  if (/^\d+$/.test(token) || token.length < 5) return false;
+  const stem = token.slice(0, 4);
+  for (const candidate of targetWords) {
+    if (candidate.length >= 5 && candidate.startsWith(stem)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const extractProperEntities = (text = "") => {
+  const matches = normalizeWhitespace(text).match(/\b[A-Z][a-zA-Z]{2,}\b/g) || [];
+  return [...new Set(matches.map((m) => m.toLowerCase()))];
+};
+
 /**
- * Checks whether an extracted claim and its cited sourceSentence trace directly
- * back to the original Article text without fabrication.
+ * Checks whether both the cited sourceSentence and the claimText itself
+ * trace directly back to the original Article without fabricated figures,
+ * dates, percentages, currencies, or unrelated assertions.
  */
 export const isClaimTraceableToArticle = (
   sourceSentence = "",
@@ -36,34 +130,112 @@ export const isClaimTraceableToArticle = (
   const cleanSentence = normalizeWhitespace(sourceSentence).toLowerCase();
   const cleanClaim = normalizeWhitespace(claimText).toLowerCase();
 
-  if (!normalizedArticle || (!cleanSentence && !cleanClaim)) {
+  // Require both non-empty sourceSentence and non-empty claimText.
+  if (!normalizedArticle || !cleanSentence || !cleanClaim) {
     return false;
   }
 
-  if (cleanSentence && normalizedArticle.includes(cleanSentence)) {
-    return true;
+  // 1. Verify sourceSentence traces back to the original Article copy.
+  const strippedArticle = stripPunctuation(articleFullText);
+  const strippedSentence = stripPunctuation(sourceSentence);
+  let sentenceFoundInArticle =
+    normalizedArticle.includes(cleanSentence) ||
+    (strippedSentence.length > 0 && strippedArticle.includes(strippedSentence));
+
+  if (!sentenceFoundInArticle) {
+    const sentenceTokens = normalizeWords(cleanSentence);
+    if (sentenceTokens.length === 0) return false;
+
+    const articleSentences = splitIntoSentences(articleFullText);
+    for (const candidateSentence of articleSentences) {
+      const candidateSet = new Set(normalizeWords(candidateSentence));
+      if (candidateSet.size === 0) continue;
+
+      let matched = 0;
+      for (const token of sentenceTokens) {
+        if (tokenMatchesSet(token, candidateSet)) matched += 1;
+      }
+      if (matched / sentenceTokens.length >= 0.7) {
+        sentenceFoundInArticle = true;
+        break;
+      }
+    }
   }
 
-  const probeTokens = normalizeWords(cleanSentence || cleanClaim);
-  if (probeTokens.length === 0) return false;
+  if (!sentenceFoundInArticle) {
+    return false;
+  }
 
-  const articleSentences = splitIntoSentences(articleFullText);
-  for (const candidateSentence of articleSentences) {
-    const sentenceWordSet = new Set(normalizeWords(candidateSentence));
-    if (sentenceWordSet.size === 0) continue;
+  // 2. Verify every number, percentage, scale, month, and currency in claimText exists in sourceSentence/article.
+  const claimMarkers = extractNumericMarkers(claimText);
+  const sentenceMarkers = extractNumericMarkers(sourceSentence);
+  const articleMarkers = extractNumericMarkers(articleFullText);
 
-    let matched = 0;
-    for (const token of probeTokens) {
-      if (sentenceWordSet.has(token)) matched += 1;
+  for (const num of claimMarkers.numbers) {
+    if (!sentenceMarkers.numbers.has(num) || !articleMarkers.numbers.has(num)) {
+      return false;
     }
-
-    const tokenCoverage = matched / probeTokens.length;
-    if (tokenCoverage >= 0.6) {
-      return true;
+  }
+  for (const pct of claimMarkers.percentages) {
+    if (
+      !sentenceMarkers.percentages.has(pct) ||
+      !articleMarkers.percentages.has(pct)
+    ) {
+      return false;
+    }
+  }
+  for (const scale of claimMarkers.scales) {
+    if (!sentenceMarkers.scales.has(scale) || !articleMarkers.scales.has(scale)) {
+      return false;
+    }
+  }
+  for (const month of claimMarkers.months) {
+    if (!sentenceMarkers.months.has(month) || !articleMarkers.months.has(month)) {
+      return false;
+    }
+  }
+  for (const curr of claimMarkers.currencies) {
+    if (
+      !sentenceMarkers.currencies.has(curr) &&
+      !articleMarkers.currencies.has(curr)
+    ) {
+      return false;
     }
   }
 
-  return false;
+  // 3. Verify claimText has genuine token & entity correspondence with sourceSentence and Article.
+  const claimWords = normalizeWords(cleanClaim);
+  if (claimWords.length === 0) return false;
+
+  const sentenceWordSet = new Set(normalizeWords(cleanSentence));
+  const articleWordSet = new Set(normalizeWords(normalizedArticle));
+
+  let matchedSentenceWords = 0;
+  let matchedArticleWords = 0;
+  for (const token of claimWords) {
+    if (tokenMatchesSet(token, sentenceWordSet)) matchedSentenceWords += 1;
+    if (tokenMatchesSet(token, articleWordSet)) matchedArticleWords += 1;
+  }
+
+  const sentenceOverlap = matchedSentenceWords / claimWords.length;
+  const articleOverlap = matchedArticleWords / claimWords.length;
+  if (sentenceOverlap < 0.45 || articleOverlap < 0.55) {
+    return false;
+  }
+
+  // Check multi-character proper entities (beyond leading word) trace to the article.
+  const claimWithoutLeadingCap = String(claimText || "")
+    .trim()
+    .replace(/^[A-Z][a-zA-Z]{2,}\s+/, "");
+  const claimEntities = extractProperEntities(claimWithoutLeadingCap);
+  for (const entity of claimEntities) {
+    if (MONTH_NAME_PREFIXES.has(entity)) continue;
+    if (!tokenMatchesSet(entity, articleWordSet)) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 /**

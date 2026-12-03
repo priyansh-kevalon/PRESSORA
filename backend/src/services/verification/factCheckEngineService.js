@@ -140,20 +140,21 @@ export const validateGroundedAssessment = (
       .slice(0, 600);
   }
 
+  const hasGroundedEvidence = hasValidSupporting || hasValidContradicting;
   let confidenceScore = null;
   if (
+    hasGroundedEvidence &&
+    assessmentStatus !== CLAIM_AI_STATUSES.UNVERIFIED &&
+    assessmentStatus !== CLAIM_AI_STATUSES.NOT_EVALUATED &&
     rawItem.confidenceScore !== null &&
     rawItem.confidenceScore !== undefined &&
     typeof rawItem.confidenceScore === "number" &&
-    Number.isFinite(rawItem.confidenceScore) &&
-    assessmentStatus !== CLAIM_AI_STATUSES.NOT_EVALUATED
+    Number.isFinite(rawItem.confidenceScore)
   ) {
-    const bounded = Math.max(0, Math.min(100, Math.round(rawItem.confidenceScore)));
-    // Do not retain high confidence when references were rejected as ungrounded.
-    confidenceScore =
-      rejectedInvalidRefs.length > 0 && !hasValidSupporting && !hasValidContradicting
-        ? null
-        : bounded;
+    confidenceScore = Math.max(
+      0,
+      Math.min(100, Math.round(rawItem.confidenceScore))
+    );
   }
 
   if (rejectedInvalidRefs.length > 0 || fabricatedUrlsDetected.length > 0) {
@@ -208,6 +209,7 @@ export const assessClaimsAgainstEvidence = async ({
   reportId,
   claims = [],
   evidenceList = [],
+  assertLeaseValid = null,
 }) => {
   if (!Array.isArray(claims) || claims.length === 0) {
     return {
@@ -318,6 +320,9 @@ Return strict JSON:
     const confidenceScores = [];
 
     for (const claim of claims) {
+      if (typeof assertLeaseValid === "function") {
+        await assertLeaseValid();
+      }
       const assessed = assessmentByClaimId.get(claim._id.toString());
       if (!assessed) continue;
 
