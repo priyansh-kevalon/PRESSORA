@@ -43,16 +43,16 @@ const SidebarContent = ({ onClose }) => {
 
   return (
     <div className="flex h-full flex-col bg-[#0B132B] text-slate-200">
-      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-        <Link to="/" onClick={onClose}>
-          <BrandLogo dark />
+      <div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
+        <Link to="/" onClick={onClose} aria-label="PRESSORA Home">
+          <BrandLogo size="md" />
         </Link>
         {onClose && (
           <button
             type="button"
             onClick={onClose}
             aria-label="Close sidebar"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#0B132B] lg:hidden"
           >
             <X className="h-5 w-5" />
           </button>

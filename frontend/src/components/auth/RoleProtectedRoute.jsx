@@ -16,7 +16,7 @@ const RoleProtectedRoute = ({
   if (loading || (scope === "organization" && isAuthenticated && orgLoading)) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <LoadingSpinner label="Checking role permissions..." />
+        <LoadingSpinner branded label="Checking role permissions..." />
       </div>
     );
   }

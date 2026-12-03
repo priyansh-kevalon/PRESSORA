@@ -43,10 +43,10 @@ const Header = () => {
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
         <Link
           to="/"
-          className="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-700"
+          className="inline-flex items-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-700"
           aria-label="PRESSORA Home"
         >
-          <BrandLogo />
+          <BrandLogo size="md" />
         </Link>
 
         <nav aria-label="Primary navigation" className="hidden items-center gap-1 lg:flex">

@@ -9,7 +9,7 @@ const ProtectedRoute = ({ children }) => {
   if (loading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <LoadingSpinner label="Verifying newsroom session..." />
+        <LoadingSpinner branded label="Verifying newsroom session..." />
       </div>
     );
   }

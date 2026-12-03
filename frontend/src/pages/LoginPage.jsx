@@ -16,7 +16,7 @@ const LoginPage = () => {
   if (loading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <LoadingSpinner label="Checking active session..." />
+        <LoadingSpinner branded label="Checking active session..." />
       </div>
     );
   }

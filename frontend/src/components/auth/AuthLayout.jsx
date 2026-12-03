@@ -24,7 +24,9 @@ const AuthLayout = ({
         {/* Left Visual Editorial Panel */}
         <div className="bg-navy-grid relative flex flex-col justify-between bg-[#0B132B] p-8 text-white lg:col-span-5 lg:p-10">
           <div>
-            <BrandLogo dark />
+            <Link to="/" className="inline-block" aria-label="PRESSORA Home">
+              <BrandLogo size="md" surface="dark" />
+            </Link>
             <p className="mt-8 text-xs font-semibold tracking-[0.18em] text-blue-400 uppercase">
               Global Editorial Security
             </p>
@@ -68,6 +70,11 @@ const AuthLayout = ({
           transition={{ duration: 0.4, ease: "easeOut" }}
           className="p-7 sm:p-10 lg:col-span-7 lg:p-12"
         >
+          <div className="mb-6 flex justify-center sm:justify-start">
+            <Link to="/" aria-label="PRESSORA Home">
+              <BrandLogo size="lg" />
+            </Link>
+          </div>
           <p className="text-xs font-semibold tracking-[0.16em] text-blue-700 uppercase">
             {eyebrow}
           </p>

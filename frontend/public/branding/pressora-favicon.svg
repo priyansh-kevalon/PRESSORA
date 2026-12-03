@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#FFFFFF" />
+  <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" stroke="#E2E8F0" stroke-width="2" />
+  <defs>
+    <radialGradient id="globeGrad" cx="38%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="55%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#0B2545" />
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="19" fill="url(#globeGrad)" />
+  <path
+    d="M23 22c3-2.5 8-3 11.5-1 2 1.2 1.8 3.8.2 5.4-1.6 1.5-4.4 1.6-4.8 3.9-.4 2 2.4 3.4 2 6-.5 3-3.8 5.2-6.5 4.4-2.5-.8-4.5-4.3-4.8-8.2-.3-4.2.5-8.6 2.4-10.5Z"
+    fill="#F8FAFC"
+    fill-opacity="0.92"
+  />
+  <path
+    d="M37.5 23.5c2.8 1.2 5.7 4 6.5 7.4.7 3.1-.7 6-2.5 7-1.6.9-3.2-.5-3.6-2.5-.4-2.1-1.8-3.6-2.1-6-.3-2.5.4-6.4 1.7-5.9Z"
+    fill="#F8FAFC"
+    fill-opacity="0.88"
+  />
+  <path
+    d="M15 21.5C21 11.5 34.5 8.5 44 15.5c4.5 3.3 7.3 8.2 7.8 13.7-2.2-7-7.4-12.5-14.2-14.5-8.2-2.4-16.8-.1-22.6 6.8Z"
+    fill="#0B2545"
+  />
+  <path
+    d="M49 30.5c-.2 10.6-8.4 19.6-19 20.8-7.4.8-14.4-2.1-18.8-7.5 5.4 3.6 12.2 4.8 18.8 3.2 8.7-2.2 15.6-8.6 19-16.5Z"
+    fill="#FF7A00"
+  />
+</svg>

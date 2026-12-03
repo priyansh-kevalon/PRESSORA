@@ -1,44 +1,41 @@
-const BrandLogo = ({ dark = false }) => (
-  <span className="inline-flex items-center gap-2.5">
-    <span
-      className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
-        dark
-          ? "border-slate-700 bg-[#132043] text-blue-400"
-          : "border-slate-800 bg-[#0B132B] text-white"
-      }`}
-      aria-hidden="true"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        className="h-5 w-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-      >
-        <path d="M5 4h11a3 3 0 0 1 3 3v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1Z" />
-        <path d="M8 8h7" />
-        <path d="M8 12h7" />
-        <path d="M8 16h4" />
-        <path d="M19 9h2v9a2 2 0 0 1-2 2" />
-      </svg>
-    </span>
-    <span className="flex flex-col leading-none">
-      <span
-        className={`font-serif text-xl font-bold tracking-tight ${
-          dark ? "text-white" : "text-[#0B132B]"
-        }`}
-      >
-        PRESSORA
+const SIZE_CLASSES = {
+  sm: "h-8 sm:h-9",
+  md: "h-10 sm:h-11",
+  lg: "h-12 sm:h-14",
+  hero: "h-12 sm:h-14 lg:h-16",
+};
+
+const BrandLogo = ({
+  dark = false,
+  surface = "light",
+  size = "md",
+  className = "",
+}) => {
+  const heightClass = SIZE_CLASSES[size] || SIZE_CLASSES.md;
+  const onDarkSurface = surface === "dark" || dark;
+
+  const imgElement = (
+    <img
+      src="/branding/pressora-logo.webp"
+      alt="PRESSORA — Global News Network"
+      width={1024}
+      height={341}
+      loading="eager"
+      decoding="async"
+      draggable={false}
+      className={`block ${heightClass} w-auto max-w-full object-contain select-none ${className}`.trim()}
+    />
+  );
+
+  if (onDarkSurface) {
+    return (
+      <span className="inline-flex items-center rounded-xl bg-white px-3.5 py-2 shadow-sm ring-1 ring-white/20">
+        {imgElement}
       </span>
-      <span
-        className={`mt-0.5 text-[10px] font-semibold tracking-[0.2em] uppercase ${
-          dark ? "text-blue-400" : "text-blue-700"
-        }`}
-      >
-        Editorial AI
-      </span>
-    </span>
-  </span>
-);
+    );
+  }
+
+  return <span className="inline-flex items-center">{imgElement}</span>;
+};
 
 export default BrandLogo;

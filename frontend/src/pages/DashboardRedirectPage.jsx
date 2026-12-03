@@ -10,7 +10,7 @@ const DashboardRedirectPage = () => {
   if (loading || (isAuthenticated && orgLoading)) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <LoadingSpinner label="Routing to your newsroom workspace..." />
+        <LoadingSpinner branded label="Routing to your newsroom workspace..." />
       </div>
     );
   }

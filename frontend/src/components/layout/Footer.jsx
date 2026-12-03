@@ -12,8 +12,8 @@ const Footer = () => (
     <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
       <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
         <div className="md:col-span-4">
-          <Link to="/" className="inline-block">
-            <BrandLogo dark />
+          <Link to="/" className="inline-block" aria-label="PRESSORA Home">
+            <BrandLogo size="md" surface="dark" />
           </Link>
           <p className="mt-4 max-w-sm text-sm leading-relaxed text-slate-400">
             AI-powered newspaper automation and editorial management platform
