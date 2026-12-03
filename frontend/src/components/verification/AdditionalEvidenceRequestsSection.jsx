@@ -13,11 +13,16 @@ import {
   requestAdditionalEvidence,
   resolveAdditionalEvidenceRequest,
 } from "../../services/verificationService.js";
-import { formatDateTime, getIdString } from "../../utils/verificationHelpers.js";
+import {
+  formatDateTime,
+  getIdString,
+  resolveReviewerDisplayName,
+} from "../../utils/verificationHelpers.js";
 
 const AdditionalEvidenceRequestsSection = ({
   report,
   claims = [],
+  activities = [],
   canReview = false,
   onMutated,
   onToast,
@@ -135,6 +140,7 @@ const AdditionalEvidenceRequestsSection = ({
               <textarea
                 id="additional-evidence-summary"
                 rows={3}
+                maxLength={1000}
                 value={summary}
                 onChange={(e) => {
                   setSummary(e.target.value);
@@ -235,7 +241,13 @@ const AdditionalEvidenceRequestsSection = ({
                               tone="amber"
                             />
                             <span className="font-mono text-[11px] text-slate-500">
-                              Requested {formatDateTime(req.requestedAt)}
+                              Requested by{" "}
+                              {resolveReviewerDisplayName(
+                                req.requestedBy,
+                                activities,
+                                "report.additional_evidence_requested"
+                              )}{" "}
+                              &bull; {formatDateTime(req.requestedAt)}
                             </span>
                           </div>
                           <p className="mt-2 text-xs font-semibold leading-relaxed text-[#0B132B]">
@@ -299,7 +311,13 @@ const AdditionalEvidenceRequestsSection = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <TonePill label="Resolved" tone="emerald" />
                       <span className="font-mono text-[11px] text-slate-500">
-                        Resolved {formatDateTime(req.resolvedAt)}
+                        Resolved by{" "}
+                        {resolveReviewerDisplayName(
+                          req.resolvedBy,
+                          activities,
+                          "report.additional_evidence_resolved"
+                        )}{" "}
+                        &bull; {formatDateTime(req.resolvedAt)}
                       </span>
                     </div>
                     <p className="mt-2 font-medium text-[#0B132B]">

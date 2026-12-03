@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Building2,
@@ -67,14 +67,31 @@ const VerificationWorkbenchPage = ({ initialTab = "overview" }) => {
   const [error, setError] = useState("");
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const latestLoadSeqRef = useRef(0);
 
   useEffect(() => {
-    setFilters((prev) => ({ ...prev, articleId: articleIdFilter, page: 1 }));
-  }, [articleIdFilter]);
+    setReports([]);
+    setPagination({ total: 0, page: 1, limit: 20, totalPages: 1 });
+    setSampledClaimsByReportId(new Map());
+    setRecentActivities([]);
+    setFilters({
+      status: "",
+      riskLevel: "",
+      reviewStatus: "",
+      articleId: articleIdFilter,
+      page: 1,
+    });
+    setError("");
+    setToast(null);
+  }, [orgId, articleIdFilter]);
 
   const loadData = useCallback(async () => {
+    const requestSeq = ++latestLoadSeqRef.current;
+
     if (!orgId) {
       setReports([]);
+      setSampledClaimsByReportId(new Map());
+      setRecentActivities([]);
       setLoading(false);
       return;
     }
@@ -90,6 +107,8 @@ const VerificationWorkbenchPage = ({ initialTab = "overview" }) => {
         page: isOverview ? 1 : filters.page,
         limit: isOverview ? 50 : 15,
       });
+
+      if (requestSeq !== latestLoadSeqRef.current) return;
 
       const fetchedReports = listRes?.data?.reports || [];
       const fetchedPagination = listRes?.data?.pagination || {
@@ -115,6 +134,8 @@ const VerificationWorkbenchPage = ({ initialTab = "overview" }) => {
           ),
         ]);
 
+        if (requestSeq !== latestLoadSeqRef.current) return;
+
         const claimsMap = new Map();
         toInspect.forEach((rep, idx) => {
           const outcome = claimResults[idx];
@@ -134,11 +155,17 @@ const VerificationWorkbenchPage = ({ initialTab = "overview" }) => {
           (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
         );
         setRecentActivities(mergedActivities.slice(0, 20));
+      } else {
+        setSampledClaimsByReportId(new Map());
+        setRecentActivities([]);
       }
     } catch (err) {
+      if (requestSeq !== latestLoadSeqRef.current) return;
       setError(err?.message || "Failed to load verification workbench.");
     } finally {
-      setLoading(false);
+      if (requestSeq === latestLoadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [orgId, initialTab, filters]);
 

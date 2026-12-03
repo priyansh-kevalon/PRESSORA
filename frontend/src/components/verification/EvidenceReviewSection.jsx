@@ -339,6 +339,7 @@ const EvidenceReviewSection = ({
                           <input
                             id={`reject-reason-${evId}`}
                             type="text"
+                            maxLength={1000}
                             value={rejectReason}
                             onChange={(e) => setRejectReason(e.target.value)}
                             placeholder="e.g. Outdated dataset, non-authoritative mirror, or entity mismatch..."

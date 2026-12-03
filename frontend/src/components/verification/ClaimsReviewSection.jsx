@@ -31,6 +31,8 @@ import {
   filterReportClaims,
   formatDateTime,
   getIdString,
+  resolveFilteredClaimSelection,
+  resolveReviewerDisplayName,
 } from "../../utils/verificationHelpers.js";
 
 const CLAIM_FILTERS = [
@@ -100,17 +102,37 @@ const ClaimsReviewSection = ({
   }, [claims, filterTab, searchTerm]);
 
   useEffect(() => {
-    if (initialClaimParam && claims.some((c) => getIdString(c) === initialClaimParam)) {
+    if (
+      initialClaimParam &&
+      claims.some((c) => getIdString(c) === initialClaimParam)
+    ) {
       setSelectedClaimId(initialClaimParam);
     }
   }, [initialClaimParam, claims]);
 
-  const activeClaim = useMemo(() => {
-    if (!claims.length) return null;
-    const found = claims.find((c) => getIdString(c) === selectedClaimId);
-    if (found) return found;
-    return filteredClaims[0] || claims[0];
-  }, [claims, filteredClaims, selectedClaimId]);
+  const activeClaim = useMemo(
+    () =>
+      resolveFilteredClaimSelection(
+        filteredClaims,
+        selectedClaimId,
+        initialClaimParam
+      ),
+    [filteredClaims, selectedClaimId, initialClaimParam]
+  );
+
+  useEffect(() => {
+    const activeId = getIdString(activeClaim);
+    if (selectedClaimId && activeId !== selectedClaimId) {
+      setSelectedClaimId(activeId);
+      const next = new URLSearchParams(searchParams);
+      if (activeId) {
+        next.set("claimId", activeId);
+      } else {
+        next.delete("claimId");
+      }
+      setSearchParams(next, { replace: true });
+    }
+  }, [activeClaim, selectedClaimId, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (!activeClaim) return;
@@ -578,6 +600,7 @@ const ClaimsReviewSection = ({
                         <input
                           id="claim-update-reason"
                           type="text"
+                          maxLength={1000}
                           value={reason}
                           onChange={(e) => setReason(e.target.value)}
                           placeholder="Explain why the prior verdict is being updated (min 3 characters)..."
@@ -593,12 +616,13 @@ const ClaimsReviewSection = ({
                       >
                         Reviewer Notes{" "}
                         <span className="font-normal text-slate-500">
-                          (optional)
+                          (optional, max 1000 chars)
                         </span>
                       </label>
                       <textarea
                         id="claim-review-notes"
                         rows={2}
+                        maxLength={1000}
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
                         placeholder="Cite verified primary records, desk confirmations, or scope clarifications..."
@@ -692,7 +716,7 @@ const ClaimsReviewSection = ({
                             <p className="mt-1 text-slate-600">{entry.notes}</p>
                           )}
                           <p className="mt-1 text-[11px] text-slate-500">
-                            Reviewer: {entry.reviewedBy?.fullName || "Authorized Reviewer"}
+                            Reviewer: {resolveReviewerDisplayName(entry.reviewedBy)}
                           </p>
                         </li>
                       ))}

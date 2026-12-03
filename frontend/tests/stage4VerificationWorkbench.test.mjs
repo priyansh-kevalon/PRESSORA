@@ -18,6 +18,9 @@ import {
   filterReportClaims,
   groupEvidenceByStance,
   isSafeHttpUrl,
+  isWorkspaceReportCurrent,
+  resolveFilteredClaimSelection,
+  resolveReviewerDisplayName,
 } from "../src/utils/verificationHelpers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -747,4 +750,218 @@ test("9. Phase 1-9 navigation & router remain intact alongside Stage 4 Verificat
   ]) {
     assert.ok(routerSrc.includes(routeNeedle), `Missing existing route: ${routeNeedle}`);
   }
+});
+
+test("10. Stage 3 Fix 1: SignOffConfirmDialog resets all acknowledgement & note states on open/cancel and prevents duplicate submission", async () => {
+  const { SignOffConfirmDialog } = await viteServer.ssrLoadModule(
+    "/src/components/verification/EditorialReviewSignOffSection.jsx"
+  );
+
+  const openHtml = renderToStaticMarkup(
+    React.createElement(SignOffConfirmDialog, {
+      open: true,
+      report: { _id: "rep-10", reviewVersion: 4, aiStatus: "completed", conflictAlerts: [] },
+      article: { title: "Audit Article", status: "Under Review" },
+      eligibility: {
+        eligible: true,
+        requiresUnresolvedRisksAcknowledgement: true,
+        stats: { unresolvedOutcomeClaimsCount: 1, disagreementsCount: 1 },
+      },
+      loading: false,
+      error: "",
+      onConfirm: () => {},
+      onCancel: () => {},
+    })
+  );
+
+  assert.match(openHtml, /Confirm Final Editorial Sign-off/);
+  assert.match(openHtml, /Required Limitation Acknowledgement/);
+  assert.match(openHtml, /Required Unresolved-Risk Acknowledgement/);
+  assert.match(openHtml, /maxLength="1500"/);
+  // Fresh open renders both checkboxes unchecked
+  assert.doesNotMatch(openHtml, /checked=""/);
+
+  const closedHtml = renderToStaticMarkup(
+    React.createElement(SignOffConfirmDialog, {
+      open: false,
+      report: { _id: "rep-10" },
+      article: { title: "Audit Article", status: "Under Review" },
+      eligibility: { eligible: true },
+    })
+  );
+  assert.equal(closedHtml, "");
+
+  const dialogSrc = fs.readFileSync(
+    path.join(frontendRoot, "src/components/verification/EditorialReviewSignOffSection.jsx"),
+    "utf8"
+  );
+  assert.match(dialogSrc, /useEffect\(\(\) => \{\s*setAckLimitations\(false\);/);
+  assert.match(dialogSrc, /if \(loading\) return;/);
+  assert.match(dialogSrc, /\{confirmOpen && \(\s*<SignOffConfirmDialog/);
+});
+
+test("11. Stage 3 Fix 2: VerificationReportWorkspacePage guards against stale A->B, A->invalid, rapid A->B->C, and failed loads", () => {
+  assert.equal(
+    isWorkspaceReportCurrent({
+      summaryData: { report: { _id: "rep-A" } },
+      routeReportId: "rep-B",
+    }),
+    false
+  );
+  assert.equal(
+    isWorkspaceReportCurrent({
+      summaryData: { report: { _id: "rep-B" } },
+      routeReportId: "rep-B",
+    }),
+    true
+  );
+  assert.equal(
+    isWorkspaceReportCurrent({
+      summaryData: null,
+      routeReportId: "not-a-valid-id",
+    }),
+    false
+  );
+
+  const workspaceSrc = fs.readFileSync(
+    path.join(frontendRoot, "src/pages/VerificationReportWorkspacePage.jsx"),
+    "utf8"
+  );
+  assert.match(workspaceSrc, /latestLoadSeqRef/);
+  assert.match(workspaceSrc, /requestSeq !== latestLoadSeqRef\.current/);
+  assert.match(workspaceSrc, /if \(loading && !loadedMatchesRoute\)/);
+  assert.match(workspaceSrc, /if \(error \|\| !loadedMatchesRoute\)/);
+});
+
+test("12. Stage 3 Part 2: Reviewer identity fallback, filtered claim consistency, validation maxLength, RunVerificationModal & org reset", async () => {
+  const activities = [
+    {
+      action: "report.signed_off",
+      actor: { _id: "user-admin-1", fullName: "Chief Editor Alpha" },
+    },
+    {
+      action: "report.signoff_invalidated",
+      actor: { _id: "user-admin-2", fullName: "Desk Managing Editor" },
+    },
+  ];
+  assert.equal(
+    resolveReviewerDisplayName({ fullName: "Direct User" }, activities),
+    "Direct User"
+  );
+  assert.equal(
+    resolveReviewerDisplayName("user-admin-1", activities),
+    "Chief Editor Alpha"
+  );
+  assert.equal(
+    resolveReviewerDisplayName("unknown-id", activities),
+    "Authorized Reviewer"
+  );
+
+  // Filtered claim consistency when updated claim no longer matches active filter
+  const remainingFiltered = [
+    { _id: "c-2", claimIndex: 1, humanStatus: "pending" },
+  ];
+  const nextClaim = resolveFilteredClaimSelection(remainingFiltered, "c-1", "c-1");
+  assert.equal(nextClaim?._id, "c-2");
+  assert.equal(resolveFilteredClaimSelection([], "c-1", "c-1"), null);
+
+  const [
+    { default: EditorialReviewSignOffSection },
+    { default: SignOffHistoryTimelineSection },
+    { default: AdditionalEvidenceRequestsSection },
+    { default: RunVerificationModal },
+  ] = await Promise.all([
+    viteServer.ssrLoadModule("/src/components/verification/EditorialReviewSignOffSection.jsx"),
+    viteServer.ssrLoadModule("/src/components/verification/SignOffHistoryTimelineSection.jsx"),
+    viteServer.ssrLoadModule("/src/components/verification/AdditionalEvidenceRequestsSection.jsx"),
+    viteServer.ssrLoadModule("/src/components/verification/RunVerificationModal.jsx"),
+  ]);
+
+  const unpopulatedSignedReport = {
+    _id: "rep-20",
+    jobStatus: "completed",
+    reviewStatus: "signed_off",
+    reviewVersion: 3,
+    humanReviewedBy: "user-admin-1",
+    humanReviewedAt: "2026-12-03T11:00:00Z",
+    editorialReviewNotes: [
+      { note: "Checked council gazette.", addedBy: "user-admin-1", addedAt: "2026-12-03T10:50:00Z" },
+    ],
+    additionalEvidenceRequests: [
+      {
+        _id: "req-10",
+        summary: "Attach signed annex",
+        requestedBy: "user-admin-1",
+        requestedAt: "2026-12-03T10:20:00Z",
+        resolved: true,
+        resolvedBy: "user-admin-2",
+        resolvedAt: "2026-12-03T10:40:00Z",
+      },
+    ],
+    signOffHistory: [
+      {
+        signedOffBy: "user-admin-1",
+        signedOffAt: "2026-12-03T10:30:00Z",
+        snapshotHash: "sha256:11223344",
+        acknowledgedLimitations: true,
+        invalidatedAt: "2026-12-03T10:45:00Z",
+        invalidatedBy: "user-admin-2",
+        invalidationReason: "Copy updated",
+      },
+    ],
+  };
+
+  const signOffHtml = renderWithRouter(
+    React.createElement(EditorialReviewSignOffSection, {
+      report: unpopulatedSignedReport,
+      article: { title: "Audit Copy", status: "Draft" },
+      signOffEligibility: { eligible: true, blockers: [], stats: {} },
+      activities,
+      canReview: true,
+      canSignOff: true,
+    })
+  );
+  assert.match(signOffHtml, /Signed off by <span[^>]*>Chief Editor Alpha<\/span>/);
+  assert.match(signOffHtml, /maxLength="1500"/);
+
+  const historyHtml = renderWithRouter(
+    React.createElement(SignOffHistoryTimelineSection, {
+      report: unpopulatedSignedReport,
+      activities,
+    })
+  );
+  assert.match(historyHtml, /Chief Editor Alpha/);
+  assert.match(historyHtml, /Invalidated by Desk Managing Editor/);
+
+  const reqHtml = renderWithRouter(
+    React.createElement(AdditionalEvidenceRequestsSection, {
+      report: unpopulatedSignedReport,
+      claims: [],
+      activities,
+      canReview: true,
+    })
+  );
+  assert.match(reqHtml, /Resolved by Desk Managing Editor/);
+  assert.match(reqHtml, /maxLength="1000"/);
+
+  const closedModal = renderToStaticMarkup(
+    React.createElement(RunVerificationModal, {
+      open: false,
+      organizationId: "org-1",
+      onClose: () => {},
+    })
+  );
+  assert.equal(closedModal, "");
+
+  const modalSrc = fs.readFileSync(
+    path.join(frontendRoot, "src/components/verification/RunVerificationModal.jsx"),
+    "utf8"
+  );
+  assert.match(modalSrc, /\}, \[open, organizationId\]\);/);
+
+  const workbenchSrc = fs.readFileSync(
+    path.join(frontendRoot, "src/pages/VerificationWorkbenchPage.jsx"),
+    "utf8"
+  );
+  assert.match(workbenchSrc, /setSampledClaimsByReportId\(new Map\(\)\);\s*setRecentActivities\(\[\]\);/);
 });

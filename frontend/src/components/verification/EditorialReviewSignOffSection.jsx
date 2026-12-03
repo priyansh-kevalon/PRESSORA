@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,9 +21,10 @@ import {
   extractConflictRefreshState,
   formatDateTime,
   getIdString,
+  resolveReviewerDisplayName,
 } from "../../utils/verificationHelpers.js";
 
-const SignOffConfirmDialog = ({
+export const SignOffConfirmDialog = ({
   open,
   report,
   article,
@@ -38,6 +39,13 @@ const SignOffConfirmDialog = ({
   const [notes, setNotes] = useState("");
   const [validationError, setValidationError] = useState("");
 
+  useEffect(() => {
+    setAckLimitations(false);
+    setAckUnresolvedRisks(false);
+    setNotes("");
+    setValidationError("");
+  }, [open]);
+
   if (!open) return null;
 
   const requiresUnresolved = Boolean(
@@ -45,8 +53,17 @@ const SignOffConfirmDialog = ({
   );
   const stats = eligibility?.stats || {};
 
+  const resetAndCancel = () => {
+    setAckLimitations(false);
+    setAckUnresolvedRisks(false);
+    setNotes("");
+    setValidationError("");
+    onCancel?.();
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (loading) return;
     if (!ackLimitations) {
       setValidationError(
         "You must acknowledge advisory verification limitations before final sign-off."
@@ -85,7 +102,7 @@ const SignOffConfirmDialog = ({
                 id="signoff-modal-title"
                 className="font-serif text-xl font-semibold text-[#0B132B]"
               >
-                Confirm Final Human Verification Sign-off
+                Confirm Final Editorial Sign-off
               </h2>
               <p className="mt-1 text-xs text-slate-600">
                 Report <span className="font-mono">{getIdString(report)}</span>{" "}
@@ -95,9 +112,10 @@ const SignOffConfirmDialog = ({
           </div>
           <button
             type="button"
-            onClick={onCancel}
+            disabled={loading}
+            onClick={resetAndCancel}
             aria-label="Close sign-off dialog"
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -111,7 +129,7 @@ const SignOffConfirmDialog = ({
             <p className="mt-1 text-slate-600">
               Current Article Editorial Status:{" "}
               <span className="font-semibold">{article?.status || "Unknown"}</span>{" "}
-              (Signing off records editorial verification completion only and{" "}
+              (Signing off records editorial dossier completion only and{" "}
               <span className="font-semibold">does not</span> auto-approve or
               publish this article.)
             </p>
@@ -162,8 +180,8 @@ const SignOffConfirmDialog = ({
               <span className="leading-relaxed text-slate-700">
                 <strong>Required Limitation Acknowledgement:</strong> I
                 acknowledge that AI outputs and source credibility signals are
-                advisory aids with known limitations, and human verification sign-off
-                rests on reviewed evidence and editorial judgment.
+                advisory aids with known limitations, and final editorial sign-off
+                rests on reviewed evidence and human judgment.
               </span>
             </label>
 
@@ -193,11 +211,12 @@ const SignOffConfirmDialog = ({
               htmlFor="final-signoff-notes"
               className="block text-xs font-semibold text-[#0B132B]"
             >
-              Final Editorial Sign-off Notes (optional)
+              Final Editorial Sign-off Notes (optional, max 1500 chars)
             </label>
             <textarea
               id="final-signoff-notes"
               rows={3}
+              maxLength={1500}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Summary of desk clearance, corrections applied, or conditions..."
@@ -218,8 +237,8 @@ const SignOffConfirmDialog = ({
             <button
               type="button"
               disabled={loading}
-              onClick={onCancel}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              onClick={resetAndCancel}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               Cancel
             </button>
@@ -246,6 +265,7 @@ const EditorialReviewSignOffSection = ({
   report,
   article,
   signOffEligibility,
+  activities = [],
   canReview = false,
   canSignOff = false,
   onMutated,
@@ -402,9 +422,12 @@ const EditorialReviewSignOffSection = ({
                 <p className="mt-1 text-xs">
                   Signed off by{" "}
                   <span className="font-semibold">
-                    {report.humanReviewedBy?.fullName ||
-                      article?.verificationSummary?.humanSignOffBy?.fullName ||
-                      "Authorized Reviewer"}
+                    {resolveReviewerDisplayName(
+                      report.humanReviewedBy ||
+                        article?.verificationSummary?.humanSignOffBy,
+                      activities,
+                      "report.signed_off"
+                    )}
                   </span>{" "}
                   on{" "}
                   <span className="font-mono">
@@ -626,7 +649,12 @@ const EditorialReviewSignOffSection = ({
                 >
                   <p className="text-[#0B132B]">{entry.note}</p>
                   <p className="mt-1 font-mono text-[10px] text-slate-500">
-                    {formatDateTime(entry.addedAt)}
+                    {resolveReviewerDisplayName(
+                      entry.addedBy,
+                      activities,
+                      "report.review_note_added"
+                    )}{" "}
+                    &bull; {formatDateTime(entry.addedAt)}
                   </p>
                 </li>
               ))}
@@ -641,6 +669,7 @@ const EditorialReviewSignOffSection = ({
               <textarea
                 id="editorial-note-input"
                 rows={2}
+                maxLength={1500}
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
                 placeholder="Record desk guidance, copy verification observations, or pre-signoff notes..."
@@ -659,16 +688,20 @@ const EditorialReviewSignOffSection = ({
         </section>
       </div>
 
-      <SignOffConfirmDialog
-        open={confirmOpen}
-        report={report}
-        article={article}
-        eligibility={eligibility}
-        loading={signingOff}
-        error={modalError}
-        onConfirm={handleConfirmSignOff}
-        onCancel={() => setConfirmOpen(false)}
-      />
+      {confirmOpen && (
+        <SignOffConfirmDialog
+          open={confirmOpen}
+          report={report}
+          article={article}
+          eligibility={eligibility}
+          loading={signingOff}
+          error={modalError}
+          onConfirm={handleConfirmSignOff}
+          onCancel={() => {
+            if (!signingOff) setConfirmOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 };

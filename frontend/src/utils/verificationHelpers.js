@@ -435,3 +435,79 @@ export const buildOverviewMetrics = ({
     pendingReviewTasks,
   };
 };
+
+/**
+ * Resolves a human-readable reviewer name from a populated user object or
+ * matching populated VerificationActivity entry without fabricating names.
+ */
+export const resolveReviewerDisplayName = (
+  actorField,
+  activities = [],
+  fallbackAction = "",
+  fallbackLabel = "Authorized Reviewer"
+) => {
+  if (actorField && typeof actorField === "object" && actorField.fullName) {
+    return actorField.fullName;
+  }
+
+  const targetId = getIdString(actorField);
+  if (targetId && Array.isArray(activities)) {
+    const matchedById = activities.find(
+      (act) => getIdString(act?.actor) === targetId && act?.actor?.fullName
+    );
+    if (matchedById) {
+      return matchedById.actor.fullName;
+    }
+  }
+
+  if (fallbackAction && Array.isArray(activities)) {
+    const matchedByAction = activities.find(
+      (act) =>
+        act?.action === fallbackAction &&
+        (!targetId || getIdString(act?.actor) === targetId) &&
+        act?.actor?.fullName
+    );
+    if (matchedByAction) {
+      return matchedByAction.actor.fullName;
+    }
+  }
+
+  return fallbackLabel;
+};
+
+/**
+ * Selects the active claim from the visible filtered list so the detail view
+ * remains strictly consistent with active filters and URL deep links.
+ */
+export const resolveFilteredClaimSelection = (
+  filteredClaims = [],
+  selectedClaimId = "",
+  initialClaimParam = ""
+) => {
+  if (!Array.isArray(filteredClaims) || filteredClaims.length === 0) {
+    return null;
+  }
+  if (selectedClaimId) {
+    const selectedMatch = filteredClaims.find(
+      (c) => getIdString(c) === selectedClaimId
+    );
+    if (selectedMatch) return selectedMatch;
+  }
+  if (initialClaimParam) {
+    const paramMatch = filteredClaims.find(
+      (c) => getIdString(c) === initialClaimParam
+    );
+    if (paramMatch) return paramMatch;
+  }
+  return filteredClaims[0];
+};
+
+/**
+ * Determines whether loaded report workspace data belongs to the active route.
+ */
+export const isWorkspaceReportCurrent = ({ summaryData, routeReportId }) =>
+  Boolean(
+    summaryData?.report &&
+      routeReportId &&
+      getIdString(summaryData.report) === String(routeReportId)
+  );

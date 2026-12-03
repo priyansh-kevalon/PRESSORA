@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -49,6 +48,8 @@ import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 import {
   formatDateTime,
   getIdString,
+  isWorkspaceReportCurrent,
+  resolveReviewerDisplayName,
 } from "../utils/verificationHelpers.js";
 
 const REPORT_SECTIONS = [
@@ -103,22 +104,43 @@ const VerificationReportWorkspacePage = ({ section = "overview" }) => {
   const [toast, setToast] = useState(null);
   const [retrying, setRetrying] = useState(false);
   const [retryConfirmOpen, setRetryConfirmOpen] = useState(false);
+  const latestLoadSeqRef = useRef(0);
+  const loadedReportIdRef = useRef("");
 
   const loadWorkspace = useCallback(async () => {
+    const requestSeq = ++latestLoadSeqRef.current;
+
     if (!orgId || !reportId) {
+      loadedReportIdRef.current = "";
+      setSummaryData(null);
+      setArticleContext(null);
+      setActivities([]);
       setLoading(false);
       return;
     }
 
+    const isSameReportRefresh = loadedReportIdRef.current === String(reportId);
     setLoading(true);
     setError("");
+    if (!isSameReportRefresh) {
+      loadedReportIdRef.current = "";
+      setSummaryData(null);
+      setArticleContext(null);
+      setActivities([]);
+    }
+
     try {
       const [summaryRes, activitiesRes] = await Promise.all([
         getReportReviewSummary(reportId),
         listReportActivities(reportId, { limit: 100 }).catch(() => null),
       ]);
 
+      if (requestSeq !== latestLoadSeqRef.current) {
+        return;
+      }
+
       const data = summaryRes?.data || null;
+      loadedReportIdRef.current = getIdString(data?.report);
       setSummaryData(data);
       setActivities(
         activitiesRes?.data?.activities || data?.activity || []
@@ -131,17 +153,32 @@ const VerificationReportWorkspacePage = ({ section = "overview" }) => {
           limit: 20,
         })
           .then((artRes) => {
+            if (requestSeq !== latestLoadSeqRef.current) return;
             const match = (artRes?.data?.articles || []).find(
               (a) => a.id === data.article.id
             );
             setArticleContext(match || null);
           })
-          .catch(() => setArticleContext(null));
+          .catch(() => {
+            if (requestSeq === latestLoadSeqRef.current) {
+              setArticleContext(null);
+            }
+          });
+      } else {
+        setArticleContext(null);
       }
     } catch (err) {
+      if (requestSeq !== latestLoadSeqRef.current) {
+        return;
+      }
+      loadedReportIdRef.current = "";
+      setSummaryData(null);
+      setArticleContext(null);
       setError(err?.message || "Unable to load verification report workspace.");
     } finally {
-      setLoading(false);
+      if (requestSeq === latestLoadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [orgId, reportId]);
 
@@ -179,11 +216,16 @@ const VerificationReportWorkspacePage = ({ section = "overview" }) => {
     }
   };
 
-  if (loading && !summaryData) {
+  const loadedMatchesRoute = isWorkspaceReportCurrent({
+    summaryData,
+    routeReportId: reportId,
+  });
+
+  if (loading && !loadedMatchesRoute) {
     return <WorkbenchSkeleton rows={5} />;
   }
 
-  if (error || !summaryData?.report) {
+  if (error || !loadedMatchesRoute) {
     return (
       <div className="space-y-4">
         <Link
@@ -308,8 +350,12 @@ const VerificationReportWorkspacePage = ({ section = "overview" }) => {
                   Reporter / Triggered:{" "}
                   <strong className="text-[#0B132B]">
                     {articleContext?.author?.fullName ||
-                      report.triggeredBy?.fullName ||
-                      "Authorized Staff"}
+                      resolveReviewerDisplayName(
+                        report.triggeredBy,
+                        activities,
+                        "report.requested",
+                        "Authorized Staff"
+                      )}
                   </strong>
                 </span>
               </span>
@@ -476,6 +522,7 @@ const VerificationReportWorkspacePage = ({ section = "overview" }) => {
         <AdditionalEvidenceRequestsSection
           report={report}
           claims={claims}
+          activities={activities}
           canReview={canReview}
           onMutated={loadWorkspace}
           onToast={setToast}
@@ -487,6 +534,7 @@ const VerificationReportWorkspacePage = ({ section = "overview" }) => {
           report={report}
           article={article}
           signOffEligibility={signOffEligibility}
+          activities={activities}
           canReview={canReview}
           canSignOff={canSignOff}
           onMutated={loadWorkspace}

@@ -19,7 +19,16 @@ const RunVerificationModal = ({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!open || !organizationId) return;
+    if (!open) {
+      setSelectedArticleId("");
+      setTriggerMode("sync");
+      setUrlInput("");
+      setEditorUrls([]);
+      setError("");
+      setSubmitting(false);
+      return;
+    }
+    if (!organizationId) return;
     let active = true;
     setLoadingArticles(true);
     setError("");
@@ -28,9 +37,9 @@ const RunVerificationModal = ({
         if (!active) return;
         const list = res?.data?.articles || [];
         setArticles(list);
-        if (list.length > 0 && !selectedArticleId) {
-          setSelectedArticleId(list[0].id);
-        }
+        setSelectedArticleId((prev) =>
+          prev && list.some((a) => a.id === prev) ? prev : list[0]?.id || ""
+        );
       })
       .catch((err) => {
         if (active) setError(err?.message || "Unable to load organization articles.");
@@ -41,7 +50,7 @@ const RunVerificationModal = ({
     return () => {
       active = false;
     };
-  }, [open, organizationId, selectedArticleId]);
+  }, [open, organizationId]);
 
   if (!open) return null;
 
@@ -58,6 +67,7 @@ const RunVerificationModal = ({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (!selectedArticleId) {
       setError("Select an article to run verification.");
       return;
@@ -100,9 +110,10 @@ const RunVerificationModal = ({
           </div>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Close run verification modal"
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -176,6 +187,7 @@ const RunVerificationModal = ({
               <input
                 id="verification-editor-url"
                 type="url"
+                maxLength={600}
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="https://official-agency.gov/release"

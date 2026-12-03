@@ -13,6 +13,7 @@ import {
   ACTIVITY_ACTION_LABELS,
   formatDateTime,
   getIdString,
+  resolveReviewerDisplayName,
 } from "../../utils/verificationHelpers.js";
 
 const AUDIT_ACTION_FILTERS = [
@@ -127,6 +128,16 @@ const SignOffHistoryTimelineSection = ({
 
                     <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-600">
                       <span>
+                        Signed off by:{" "}
+                        <strong>
+                          {resolveReviewerDisplayName(
+                            entry.signedOffBy,
+                            activities,
+                            "report.signed_off"
+                          )}
+                        </strong>
+                      </span>
+                      <span>
                         Limitations acknowledged:{" "}
                         <strong>
                           {entry.acknowledgedLimitations ? "Yes" : "No"}
@@ -145,7 +156,13 @@ const SignOffHistoryTimelineSection = ({
                         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                         <div>
                           <p className="font-semibold">
-                            Invalidated on {formatDateTime(entry.invalidatedAt)}
+                            Invalidated by{" "}
+                            {resolveReviewerDisplayName(
+                              entry.invalidatedBy,
+                              activities,
+                              "report.signoff_invalidated"
+                            )}{" "}
+                            on {formatDateTime(entry.invalidatedAt)}
                           </p>
                           <p className="mt-0.5 text-slate-700">
                             {entry.invalidationReason ||
