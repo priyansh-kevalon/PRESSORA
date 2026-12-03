@@ -132,16 +132,16 @@ export const assertSafeExternalUrl = async (rawUrl) => {
   return parsed;
 };
 
-const readResponseWithLimit = async (response, maxBytes) => {
+const readResponseBufferWithLimit = async (response, maxBytes) => {
   if (!response.body || typeof response.body.getReader !== "function") {
-    const buf = await response.arrayBuffer();
+    const buf = new Uint8Array(await response.arrayBuffer());
     if (buf.byteLength > maxBytes) {
       throw new ApiError(
         400,
         `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
       );
     }
-    return new TextDecoder("utf-8", { fatal: false }).decode(buf);
+    return Buffer.from(buf);
   }
 
   const reader = response.body.getReader();
@@ -159,24 +159,23 @@ const readResponseWithLimit = async (response, maxBytes) => {
         `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
       );
     }
-    chunks.push(value);
+    chunks.push(Buffer.from(value));
   }
 
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(combined);
+  return Buffer.concat(chunks, total);
 };
 
-export const fetchSafeExternalText = async (
+const readResponseWithLimit = async (response, maxBytes) => {
+  const buf = await readResponseBufferWithLimit(response, maxBytes);
+  return new TextDecoder("utf-8", { fatal: false }).decode(buf);
+};
+
+const executeSafeExternalRequest = async (
   rawUrl,
   {
+    method = "GET",
     accept = "text/html, text/plain;q=0.9",
     timeoutMs = FETCH_TIMEOUT_MS,
-    maxBytes = MAX_RESPONSE_BYTES,
     allowedContentTypes = ["text/html", "text/plain"],
   } = {}
 ) => {
@@ -190,7 +189,7 @@ export const fetchSafeExternalText = async (
     let response;
     try {
       response = await activeFetch(currentUrl, {
-        method: "GET",
+        method,
         redirect: "manual",
         signal: controller.signal,
         headers: {
@@ -240,15 +239,78 @@ export const fetchSafeExternalText = async (
       );
     }
 
-    const rawText = await readResponseWithLimit(response, maxBytes);
     return {
       finalUrl: currentUrl,
+      status: response.status,
       contentType,
-      rawText,
+      response,
     };
   }
 
   throw new ApiError(400, "Unable to fetch source URL safely.");
+};
+
+export const fetchSafeExternalText = async (
+  rawUrl,
+  {
+    accept = "text/html, text/plain;q=0.9",
+    timeoutMs = FETCH_TIMEOUT_MS,
+    maxBytes = MAX_RESPONSE_BYTES,
+    allowedContentTypes = ["text/html", "text/plain"],
+  } = {}
+) => {
+  const { finalUrl, status, contentType, response } =
+    await executeSafeExternalRequest(rawUrl, {
+      method: "GET",
+      accept,
+      timeoutMs,
+      allowedContentTypes,
+    });
+
+  const rawText = await readResponseWithLimit(response, maxBytes);
+  return {
+    finalUrl,
+    status,
+    contentType,
+    rawText,
+  };
+};
+
+export const fetchSafeExternalBinary = async (
+  rawUrl,
+  {
+    accept = "image/png, image/jpeg, image/webp;q=0.9, */*;q=0.1",
+    timeoutMs = FETCH_TIMEOUT_MS,
+    maxBytes = 2 * 1024 * 1024,
+    allowedContentTypes = ["image/"],
+  } = {}
+) => {
+  const { finalUrl, status, contentType, response } =
+    await executeSafeExternalRequest(rawUrl, {
+      method: "GET",
+      accept,
+      timeoutMs,
+      allowedContentTypes,
+    });
+
+  const contentLengthHeader = Number.parseInt(
+    response.headers.get("content-length") || "",
+    10
+  );
+  if (Number.isFinite(contentLengthHeader) && contentLengthHeader > maxBytes) {
+    throw new ApiError(
+      400,
+      `Source response exceeds maximum fetch size (${Math.round(maxBytes / 1024)}KB).`
+    );
+  }
+
+  const buffer = await readResponseBufferWithLimit(response, maxBytes);
+  return {
+    finalUrl,
+    status,
+    contentType,
+    buffer,
+  };
 };
 
 const extractPlainTextFromHtml = (html = "", limit = 12000) => {
