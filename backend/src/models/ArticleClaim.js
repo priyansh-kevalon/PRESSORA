@@ -21,11 +21,70 @@ export const CLAIM_AI_STATUSES = Object.freeze({
 export const CLAIM_HUMAN_STATUSES = Object.freeze({
   PENDING: "pending",
   VERIFIED: "verified",
+  PARTIALLY_VERIFIED: "partially_verified",
+  FALSE: "false",
+  DISPUTED: "disputed",
+  UNABLE_TO_VERIFY: "unable_to_verify",
   PARTIALLY_SUPPORTED: "partially_supported",
   CONTRADICTED: "contradicted",
   UNVERIFIED: "unverified",
   INCONCLUSIVE: "inconclusive",
 });
+
+export const CLAIM_REVIEW_DECISIONS = Object.freeze({
+  VERIFIED: "verified",
+  PARTIALLY_VERIFIED: "partially_verified",
+  FALSE: "false",
+  DISPUTED: "disputed",
+  UNABLE_TO_VERIFY: "unable_to_verify",
+});
+
+const humanDecisionHistorySchema = new mongoose.Schema(
+  {
+    decision: {
+      type: String,
+      enum: Object.values(CLAIM_HUMAN_STATUSES),
+      required: [true, "Decision is required"],
+    },
+    previousDecision: {
+      type: String,
+      enum: Object.values(CLAIM_HUMAN_STATUSES),
+      default: CLAIM_HUMAN_STATUSES.PENDING,
+    },
+    notes: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 1000,
+    },
+    reason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 1000,
+    },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "Reviewer user ID is required"],
+    },
+    reviewedAt: {
+      type: Date,
+      required: [true, "Review timestamp is required"],
+    },
+    aiStatusAtReview: {
+      type: String,
+      enum: Object.values(CLAIM_AI_STATUSES),
+      default: CLAIM_AI_STATUSES.NOT_EVALUATED,
+    },
+    reviewVersion: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+  },
+  { _id: false }
+);
 
 const articleClaimSchema = new mongoose.Schema(
   {
@@ -121,6 +180,12 @@ const articleClaimSchema = new mongoose.Schema(
       trim: true,
       maxlength: [1000, "Human notes cannot exceed 1000 characters"],
     },
+    humanReviewReason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [1000, "Human review reason cannot exceed 1000 characters"],
+    },
     verifiedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -129,6 +194,15 @@ const articleClaimSchema = new mongoose.Schema(
     verifiedAt: {
       type: Date,
       default: null,
+    },
+    reviewVersion: {
+      type: Number,
+      default: 0,
+      min: [0, "Review version cannot be negative"],
+    },
+    humanDecisionHistory: {
+      type: [humanDecisionHistorySchema],
+      default: [],
     },
     assessmentConflictWithHuman: {
       type: Boolean,

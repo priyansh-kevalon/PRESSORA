@@ -17,6 +17,17 @@ export const VERIFICATION_ACTIVITY_ACTIONS = Object.freeze([
   "claims.ai_assessed",
   "conflicts.detected",
   "human.decision_preserved",
+  "claim.reviewed",
+  "claim.review_updated",
+  "evidence.accepted",
+  "evidence.rejected",
+  "evidence.review_requested",
+  "report.review_note_added",
+  "report.additional_evidence_requested",
+  "report.additional_evidence_resolved",
+  "report.ready_for_signoff",
+  "report.signed_off",
+  "report.signoff_invalidated",
 ]);
 
 const verificationActivitySchema = new mongoose.Schema(
@@ -81,6 +92,42 @@ const verificationActivitySchema = new mongoose.Schema(
 verificationActivitySchema.index({ organization: 1, createdAt: -1 });
 verificationActivitySchema.index({ organization: 1, article: 1, createdAt: -1 });
 verificationActivitySchema.index({ organization: 1, report: 1, createdAt: -1 });
+
+const rejectActivityMutation = function blockMutation(next) {
+  next(
+    new Error(
+      "VerificationActivity audit history is append-only and cannot be modified or deleted."
+    )
+  );
+};
+
+for (const op of [
+  "updateOne",
+  "updateMany",
+  "findOneAndUpdate",
+  "replaceOne",
+  "deleteOne",
+  "findOneAndDelete",
+]) {
+  verificationActivitySchema.pre(op, rejectActivityMutation);
+}
+
+// Allow empty test-suite collection cleanup ONLY when running in NODE_ENV="test" or a *_test DB.
+verificationActivitySchema.pre("deleteMany", function guardDeleteMany(next) {
+  const filter = this.getFilter() || {};
+  const dbName = String(this.model?.db?.name || "");
+  const isEmptyTestWipe =
+    Object.keys(filter).length === 0 &&
+    (process.env.NODE_ENV === "test" || dbName.endsWith("_test"));
+  if (isEmptyTestWipe) {
+    return next();
+  }
+  return next(
+    new Error(
+      "VerificationActivity audit history is append-only and cannot be deleted."
+    )
+  );
+});
 
 const VerificationActivity = mongoose.model(
   "VerificationActivity",

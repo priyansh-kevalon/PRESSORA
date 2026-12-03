@@ -43,6 +43,135 @@ export const MEDIA_VERIFICATION_STATUSES = Object.freeze({
   FAILED: "failed",
 });
 
+export const REPORT_REVIEW_STATUSES = Object.freeze({
+  NOT_STARTED: "not_started",
+  IN_REVIEW: "in_review",
+  ADDITIONAL_EVIDENCE_REQUESTED: "additional_evidence_requested",
+  READY_FOR_SIGNOFF: "ready_for_signoff",
+  SIGNED_OFF: "signed_off",
+  SIGNOFF_INVALIDATED: "signoff_invalidated",
+});
+
+const editorialReviewNoteSchema = new mongoose.Schema(
+  {
+    note: {
+      type: String,
+      required: [true, "Review note cannot be empty"],
+      trim: true,
+      maxlength: 1500,
+    },
+    addedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    addedAt: {
+      type: Date,
+      required: true,
+    },
+  },
+  { _id: false }
+);
+
+const additionalEvidenceRequestSchema = new mongoose.Schema(
+  {
+    summary: {
+      type: String,
+      required: [true, "Additional evidence request summary is required"],
+      trim: true,
+      maxlength: 1000,
+    },
+    claimIds: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: "ArticleClaim",
+      default: [],
+    },
+    requestedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    requestedAt: {
+      type: Date,
+      required: true,
+    },
+    resolved: {
+      type: Boolean,
+      default: false,
+    },
+    resolvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    resolvedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: true }
+);
+
+const signOffHistorySchema = new mongoose.Schema(
+  {
+    signedOffBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    signedOffAt: {
+      type: Date,
+      required: true,
+    },
+    notes: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 1500,
+    },
+    snapshotHash: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 128,
+    },
+    articleSnapshotHash: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 128,
+    },
+    acknowledgedLimitations: {
+      type: Boolean,
+      required: true,
+    },
+    acknowledgedUnverifiedClaims: {
+      type: Boolean,
+      default: false,
+    },
+    claimSummarySnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+    invalidatedAt: {
+      type: Date,
+      default: null,
+    },
+    invalidatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    invalidationReason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 600,
+    },
+  },
+  { _id: false }
+);
+
 const conflictAlertSchema = new mongoose.Schema(
   {
     severity: {
@@ -290,6 +419,44 @@ const verificationReportSchema = new mongoose.Schema(
       default: "",
       trim: true,
       maxlength: [1500, "Human decision notes cannot exceed 1500 characters"],
+    },
+    reviewStatus: {
+      type: String,
+      enum: Object.values(REPORT_REVIEW_STATUSES),
+      default: REPORT_REVIEW_STATUSES.NOT_STARTED,
+      index: true,
+    },
+    reviewVersion: {
+      type: Number,
+      default: 0,
+      min: [0, "Review version cannot be negative"],
+    },
+    editorialReviewNotes: {
+      type: [editorialReviewNoteSchema],
+      default: [],
+    },
+    additionalEvidenceRequests: {
+      type: [additionalEvidenceRequestSchema],
+      default: [],
+    },
+    readyForSignOffBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    readyForSignOffAt: {
+      type: Date,
+      default: null,
+    },
+    signOffSnapshotHash: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 128,
+    },
+    signOffHistory: {
+      type: [signOffHistorySchema],
+      default: [],
     },
   },
   {

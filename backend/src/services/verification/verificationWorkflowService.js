@@ -98,7 +98,7 @@ const assertActiveReportLease = async ({
   }
 };
 
-const buildClaimCounts = (claims = []) => {
+export const buildClaimCounts = (claims = []) => {
   const counts = {
     total: claims.length,
     verified: 0,
@@ -113,12 +113,27 @@ const buildClaimCounts = (claims = []) => {
     if (claim.humanStatus === CLAIM_HUMAN_STATUSES.VERIFIED) {
       counts.verified += 1;
     }
+
+    const humanNegative = [
+      CLAIM_HUMAN_STATUSES.FALSE,
+      CLAIM_HUMAN_STATUSES.CONTRADICTED,
+      CLAIM_HUMAN_STATUSES.DISPUTED,
+    ].includes(claim.humanStatus);
+
+    const humanPartial = [
+      CLAIM_HUMAN_STATUSES.PARTIALLY_VERIFIED,
+      CLAIM_HUMAN_STATUSES.PARTIALLY_SUPPORTED,
+    ].includes(claim.humanStatus);
+
     if (claim.aiStatus === CLAIM_AI_STATUSES.SUPPORTED) {
       counts.supported += 1;
-    } else if (claim.aiStatus === CLAIM_AI_STATUSES.PARTIALLY_SUPPORTED) {
+    } else if (
+      claim.aiStatus === CLAIM_AI_STATUSES.PARTIALLY_SUPPORTED ||
+      humanPartial
+    ) {
       counts.partiallySupported += 1;
     } else if (
-      claim.humanStatus === CLAIM_HUMAN_STATUSES.CONTRADICTED ||
+      humanNegative ||
       claim.aiStatus === CLAIM_AI_STATUSES.CONTRADICTED
     ) {
       counts.contradicted += 1;
@@ -130,6 +145,46 @@ const buildClaimCounts = (claims = []) => {
   }
 
   return counts;
+};
+
+export const deriveReportOverallStatus = (claimCounts, claims = []) => {
+  const hasHumanContradiction = claims.some((c) =>
+    [
+      CLAIM_HUMAN_STATUSES.FALSE,
+      CLAIM_HUMAN_STATUSES.CONTRADICTED,
+      CLAIM_HUMAN_STATUSES.DISPUTED,
+    ].includes(c.humanStatus)
+  );
+  if (claimCounts.contradicted > 0 || hasHumanContradiction) {
+    return VERIFICATION_OVERALL_STATUSES.FLAGGED_CONTRADICTIONS;
+  }
+  if (claimCounts.total > 0 && claimCounts.verified === claimCounts.total) {
+    return VERIFICATION_OVERALL_STATUSES.VERIFIED_BY_HUMAN;
+  }
+  const hasPartialOrVerified =
+    claimCounts.verified > 0 ||
+    claims.some((c) =>
+      [
+        CLAIM_HUMAN_STATUSES.VERIFIED,
+        CLAIM_HUMAN_STATUSES.PARTIALLY_VERIFIED,
+        CLAIM_HUMAN_STATUSES.PARTIALLY_SUPPORTED,
+      ].includes(c.humanStatus)
+    );
+  if (hasPartialOrVerified) {
+    return VERIFICATION_OVERALL_STATUSES.PARTIALLY_VERIFIED;
+  }
+  if (
+    claims.length > 0 &&
+    claims.every((c) =>
+      [
+        CLAIM_HUMAN_STATUSES.UNABLE_TO_VERIFY,
+        CLAIM_HUMAN_STATUSES.UNVERIFIED,
+      ].includes(c.humanStatus)
+    )
+  ) {
+    return VERIFICATION_OVERALL_STATUSES.UNVERIFIED;
+  }
+  return VERIFICATION_OVERALL_STATUSES.PENDING_REVIEW;
 };
 
 /**
@@ -376,17 +431,7 @@ export const processVerificationReportCore = async (
   const claimCounts = buildClaimCounts(finalClaims);
 
   // Determine conservative advisory overallStatus (never auto-marks verified_by_human)
-  let overallStatus = VERIFICATION_OVERALL_STATUSES.PENDING_REVIEW;
-  if (claimCounts.contradicted > 0) {
-    overallStatus = VERIFICATION_OVERALL_STATUSES.FLAGGED_CONTRADICTIONS;
-  } else if (
-    claimCounts.total > 0 &&
-    claimCounts.verified === claimCounts.total
-  ) {
-    overallStatus = VERIFICATION_OVERALL_STATUSES.VERIFIED_BY_HUMAN;
-  } else if (claimCounts.verified > 0) {
-    overallStatus = VERIFICATION_OVERALL_STATUSES.PARTIALLY_VERIFIED;
-  }
+  const overallStatus = deriveReportOverallStatus(claimCounts, finalClaims);
 
   const hadInaccessibleSources =
     (evidenceBundle.inaccessibleUrls?.length || 0) > 0 ||
@@ -451,6 +496,11 @@ export const processVerificationReportCore = async (
   }
 
   // Update ONLY Article.verificationSummary pointer after fenced report update succeeds.
+  const clearStaleSignOff =
+    Boolean(article.verificationSummary?.humanSignOffBy) &&
+    article.verificationSummary?.latestReport?.toString() !==
+      claimedReport._id.toString();
+
   await Article.updateOne(
     { _id: article._id, organization: organizationId },
     {
@@ -467,6 +517,12 @@ export const processVerificationReportCore = async (
           unverified: claimCounts.unverified,
         },
         "verificationSummary.lastCheckedAt": new Date(),
+        ...(clearStaleSignOff
+          ? {
+              "verificationSummary.humanSignOffBy": null,
+              "verificationSummary.humanSignOffAt": null,
+            }
+          : {}),
       },
     }
   );

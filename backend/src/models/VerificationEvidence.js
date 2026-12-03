@@ -14,6 +14,49 @@ export const EVIDENCE_STANCES = Object.freeze({
   NEUTRAL_CONTEXT: "neutral_context",
 });
 
+export const HUMAN_EVIDENCE_REVIEW_STATUSES = Object.freeze({
+  PENDING: "pending",
+  ACCEPTED: "accepted",
+  REJECTED: "rejected",
+  NEEDS_MORE_REVIEW: "needs_more_review",
+});
+
+const evidenceReviewHistorySchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: Object.values(HUMAN_EVIDENCE_REVIEW_STATUSES),
+      required: [true, "Evidence review status is required"],
+    },
+    previousStatus: {
+      type: String,
+      enum: Object.values(HUMAN_EVIDENCE_REVIEW_STATUSES),
+      default: HUMAN_EVIDENCE_REVIEW_STATUSES.PENDING,
+    },
+    reason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 1000,
+    },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "Reviewer user ID is required"],
+    },
+    reviewedAt: {
+      type: Date,
+      required: [true, "Review timestamp is required"],
+    },
+    reviewVersion: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+  },
+  { _id: false }
+);
+
 const isValidHttpUrl = (value) => {
   if (!value) return true;
   try {
@@ -149,6 +192,37 @@ const verificationEvidenceSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
+    },
+    // Human evidence review state stays completely independent of AI stance & source provenance.
+    humanReviewStatus: {
+      type: String,
+      enum: Object.values(HUMAN_EVIDENCE_REVIEW_STATUSES),
+      default: HUMAN_EVIDENCE_REVIEW_STATUSES.PENDING,
+      index: true,
+    },
+    humanReviewReason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [1000, "Evidence review reason cannot exceed 1000 characters"],
+    },
+    humanReviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    humanReviewedAt: {
+      type: Date,
+      default: null,
+    },
+    humanReviewVersion: {
+      type: Number,
+      default: 0,
+      min: [0, "Evidence review version cannot be negative"],
+    },
+    humanReviewHistory: {
+      type: [evidenceReviewHistorySchema],
+      default: [],
     },
   },
   {

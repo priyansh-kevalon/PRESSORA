@@ -181,19 +181,41 @@ export const validateGroundedAssessment = (
   };
 };
 
-const humanAndAiDisagree = (humanStatus, aiStatus) => {
+const AFFIRMATIVE_HUMAN_STATUSES = new Set([
+  CLAIM_HUMAN_STATUSES.VERIFIED,
+  CLAIM_HUMAN_STATUSES.PARTIALLY_VERIFIED,
+  CLAIM_HUMAN_STATUSES.PARTIALLY_SUPPORTED,
+]);
+
+const NEGATIVE_OR_DISPUTED_HUMAN_STATUSES = new Set([
+  CLAIM_HUMAN_STATUSES.FALSE,
+  CLAIM_HUMAN_STATUSES.CONTRADICTED,
+  CLAIM_HUMAN_STATUSES.DISPUTED,
+]);
+
+/**
+ * Computes whether an authoritative human verification decision conflicts
+ * with the advisory AI assessment status without mutating the human decision.
+ */
+export const doesHumanDisagreeWithAi = (humanStatus, aiStatus) => {
   if (!humanStatus || humanStatus === CLAIM_HUMAN_STATUSES.PENDING) return false;
   if (
-    humanStatus === CLAIM_HUMAN_STATUSES.VERIFIED &&
+    AFFIRMATIVE_HUMAN_STATUSES.has(humanStatus) &&
     aiStatus === CLAIM_AI_STATUSES.CONTRADICTED
   ) {
     return true;
   }
   if (
-    humanStatus === CLAIM_HUMAN_STATUSES.CONTRADICTED &&
+    NEGATIVE_OR_DISPUTED_HUMAN_STATUSES.has(humanStatus) &&
     [CLAIM_AI_STATUSES.SUPPORTED, CLAIM_AI_STATUSES.PARTIALLY_SUPPORTED].includes(
       aiStatus
     )
+  ) {
+    return true;
+  }
+  if (
+    humanStatus === CLAIM_HUMAN_STATUSES.UNABLE_TO_VERIFY &&
+    aiStatus === CLAIM_AI_STATUSES.SUPPORTED
   ) {
     return true;
   }
@@ -340,7 +362,7 @@ Return strict JSON:
 
       const hasDisagreement =
         isHumanReviewed &&
-        humanAndAiDisagree(claim.humanStatus, assessed.assessmentStatus);
+        doesHumanDisagreeWithAi(claim.humanStatus, assessed.assessmentStatus);
 
       if (isHumanReviewed) {
         preservedHumanDecisions.push({
