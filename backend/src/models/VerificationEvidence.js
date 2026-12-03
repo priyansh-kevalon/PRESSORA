@@ -1,0 +1,190 @@
+import mongoose from "mongoose";
+
+export const EVIDENCE_TYPES = Object.freeze({
+  INTERNAL_COLLECTED_NEWS: "internal_collected_news",
+  INTERNAL_ARTICLE: "internal_article",
+  SOURCE_URL: "source_url",
+  EDITOR_SUPPLIED_URL: "editor_supplied_url",
+  OFFICIAL_DOCUMENT_NOTE: "official_document_note",
+});
+
+export const EVIDENCE_STANCES = Object.freeze({
+  SUPPORTING: "supporting",
+  CONTRADICTING: "contradicting",
+  NEUTRAL_CONTEXT: "neutral_context",
+});
+
+const isValidHttpUrl = (value) => {
+  if (!value) return true;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const credibilitySnapshotSchema = new mongoose.Schema(
+  {
+    tier: { type: String, default: "pending", trim: true, maxlength: 40 },
+    score: { type: Number, default: null, min: 0, max: 100 },
+  },
+  { _id: false }
+);
+
+const verificationEvidenceSchema = new mongoose.Schema(
+  {
+    organization: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Organization",
+      required: [true, "Organization is required"],
+      index: true,
+    },
+    report: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "VerificationReport",
+      required: [true, "Verification report is required"],
+      index: true,
+    },
+    article: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Article",
+      required: [true, "Article is required"],
+      index: true,
+    },
+    claim: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ArticleClaim",
+      default: null,
+      index: true,
+    },
+    collectedNews: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "CollectedNews",
+      default: null,
+    },
+    referencedArticle: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Article",
+      default: null,
+    },
+    newsSource: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "NewsSource",
+      default: null,
+    },
+    evidenceType: {
+      type: String,
+      enum: Object.values(EVIDENCE_TYPES),
+      required: [true, "Evidence type is required"],
+      index: true,
+    },
+    stance: {
+      type: String,
+      enum: Object.values(EVIDENCE_STANCES),
+      default: EVIDENCE_STANCES.NEUTRAL_CONTEXT,
+      index: true,
+    },
+    title: {
+      type: String,
+      required: [true, "Evidence title is required"],
+      trim: true,
+      minlength: [2, "Evidence title must be at least 2 characters"],
+      maxlength: [260, "Evidence title cannot exceed 260 characters"],
+    },
+    url: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [600, "Evidence URL cannot exceed 600 characters"],
+      validate: {
+        validator: isValidHttpUrl,
+        message: "Evidence URL must use http:// or https:// protocol.",
+      },
+    },
+    domain: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+      maxlength: [255, "Domain cannot exceed 255 characters"],
+    },
+    excerpt: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [2500, "Excerpt cannot exceed 2500 characters"],
+    },
+    fetchedAt: {
+      type: Date,
+      default: null,
+    },
+    httpStatus: {
+      type: Number,
+      default: null,
+      min: [100, "HTTP status must be valid"],
+      max: [599, "HTTP status must be valid"],
+    },
+    similarityScore: {
+      type: Number,
+      default: null,
+      min: [0, "Similarity score cannot be negative"],
+      max: [100, "Similarity score cannot exceed 100"],
+    },
+    credibilitySnapshot: {
+      type: credibilitySnapshotSchema,
+      default: () => ({}),
+    },
+    // Guarantees evidence objects always represent grounded source provenance rather than synthetic AI text.
+    isGrounded: {
+      type: Boolean,
+      default: true,
+      immutable: true,
+      validate: {
+        validator: (value) => value === true,
+        message: "VerificationEvidence must remain grounded (isGrounded = true).",
+      },
+    },
+    addedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret) => {
+        delete ret.__v;
+        return ret;
+      },
+    },
+  }
+);
+
+verificationEvidenceSchema.pre("validate", function ensureProvenance(next) {
+  const hasUrl = Boolean(this.url && this.url.trim());
+  const hasInternalRef = Boolean(this.collectedNews || this.referencedArticle);
+  const hasOfficialDocNote =
+    this.evidenceType === EVIDENCE_TYPES.OFFICIAL_DOCUMENT_NOTE &&
+    Boolean(this.excerpt && this.excerpt.trim());
+
+  if (!hasUrl && !hasInternalRef && !hasOfficialDocNote) {
+    this.invalidate(
+      "url",
+      "Verification evidence must reference a valid URL, internal record, or official document excerpt."
+    );
+  }
+  next();
+});
+
+verificationEvidenceSchema.index({ organization: 1, report: 1, createdAt: -1 });
+verificationEvidenceSchema.index({ organization: 1, article: 1, claim: 1 });
+verificationEvidenceSchema.index({ organization: 1, domain: 1 });
+
+const VerificationEvidence = mongoose.model(
+  "VerificationEvidence",
+  verificationEvidenceSchema
+);
+
+export default VerificationEvidence;

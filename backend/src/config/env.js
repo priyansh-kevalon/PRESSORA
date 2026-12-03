@@ -88,6 +88,44 @@ const env = {
       1
     ),
   },
+  verification: {
+    rateLimitMax: Math.min(
+      Math.max(
+        Number.parseInt(process.env.VERIFICATION_RATE_LIMIT_MAX || "30", 10) ||
+          30,
+        1
+      ),
+      500
+    ),
+    jobLeaseMs: Math.min(
+      Math.max(
+        Number.parseInt(
+          process.env.VERIFICATION_JOB_LEASE_MS || "120000",
+          10
+        ) || 120000,
+        15000
+      ),
+      900000
+    ),
+    maxClaimsPerArticle: Math.min(
+      Math.max(
+        Number.parseInt(
+          process.env.VERIFICATION_MAX_CLAIMS_PER_ARTICLE || "20",
+          10
+        ) || 20,
+        1
+      ),
+      50
+    ),
+    maxEvidenceUrls: Math.min(
+      Math.max(
+        Number.parseInt(process.env.VERIFICATION_MAX_EVIDENCE_URLS || "5", 10) ||
+          5,
+        1
+      ),
+      20
+    ),
+  },
 };
 
 export default env;

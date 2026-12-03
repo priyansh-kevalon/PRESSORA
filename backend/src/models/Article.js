@@ -141,6 +141,55 @@ const articleSchema = new mongoose.Schema(
       ],
       default: [],
     },
+    verificationSummary: {
+      latestReport: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "VerificationReport",
+        default: null,
+      },
+      overallStatus: {
+        type: String,
+        enum: [
+          "not_verified",
+          "pending_review",
+          "verified_by_human",
+          "partially_verified",
+          "flagged_contradictions",
+          "unverified",
+        ],
+        default: "not_verified",
+      },
+      riskLevel: {
+        type: String,
+        enum: ["unknown", "low", "medium", "high", "critical"],
+        default: "unknown",
+      },
+      confidenceScore: {
+        type: Number,
+        default: null,
+        min: 0,
+        max: 100,
+      },
+      claimCounts: {
+        total: { type: Number, default: 0, min: 0 },
+        verified: { type: Number, default: 0, min: 0 },
+        contradicted: { type: Number, default: 0, min: 0 },
+        unverified: { type: Number, default: 0, min: 0 },
+      },
+      lastCheckedAt: {
+        type: Date,
+        default: null,
+      },
+      humanSignOffBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+      },
+      humanSignOffAt: {
+        type: Date,
+        default: null,
+      },
+    },
   },
   {
     timestamps: true,
@@ -154,6 +203,11 @@ const articleSchema = new mongoose.Schema(
 );
 
 articleSchema.index({ organization: 1, status: 1, updatedAt: -1 });
+articleSchema.index({
+  organization: 1,
+  "verificationSummary.overallStatus": 1,
+  "verificationSummary.riskLevel": 1,
+});
 
 const Article = mongoose.model("Article", articleSchema);
 

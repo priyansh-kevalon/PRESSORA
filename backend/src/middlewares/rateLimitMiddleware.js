@@ -63,3 +63,17 @@ export const newsIngestionRateLimiter = rateLimit({
     "News source fetch/import rate limit reached. Please wait a few minutes before trying again."
   ),
 });
+
+/**
+ * Per-user rate limiter for fact-checking and evidence fetch actions.
+ */
+export const verificationRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => env.verification.rateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || "anonymous-verification",
+  handler: createLimiterHandler(
+    "Verification rate limit reached. Please wait a few minutes before running another verification check."
+  ),
+});
