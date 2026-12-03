@@ -797,6 +797,8 @@ test("10. Stage 3 Fix 1: SignOffConfirmDialog resets all acknowledgement & note 
   );
   assert.match(dialogSrc, /useEffect\(\(\) => \{\s*setAckLimitations\(false\);/);
   assert.match(dialogSrc, /if \(loading\) return;/);
+  assert.match(dialogSrc, /if \(submitLockRef\.current\) return;/);
+  assert.match(dialogSrc, /if \(signingOffRef\.current\) return;/);
   assert.match(dialogSrc, /\{confirmOpen && \(\s*<SignOffConfirmDialog/);
 });
 

@@ -27,6 +27,8 @@ import {
 } from "./verificationAccessHelper.js";
 import {
   buildClaimCounts,
+  buildReportPromotionArticleFence,
+  buildSameReportArticleFence,
   deriveReportOverallStatus,
   formatSafeReport,
 } from "./verificationWorkflowService.js";
@@ -144,13 +146,15 @@ export const invalidateActiveReportSignOff = async ({
 
   await Promise.all([
     Article.updateOne(
-      {
-        _id: report.article,
-        organization: organizationId,
-        "verificationSummary.latestReport": report._id,
-      },
+      buildSameReportArticleFence({
+        organizationId,
+        articleId: report.article,
+        reportId: report._id,
+        reportReviewVersion: updated.reviewVersion,
+      }),
       {
         $set: {
+          "verificationSummary.reportReviewVersion": updated.reviewVersion,
           "verificationSummary.humanSignOffBy": null,
           "verificationSummary.humanSignOffAt": null,
         },
@@ -312,9 +316,39 @@ const runSerializedPerReport = async (reportIdStr, taskFn) => {
 };
 
 /**
+ * Atomically projects committed report summary fields onto Article.verificationSummary
+ * using a monotonic reportReviewVersion fence safe across multiple Node workers.
+ */
+export const applyArticleSummaryUpdateFromReport = async ({
+  organizationId,
+  articleId,
+  report,
+}) =>
+  Article.updateOne(
+    buildSameReportArticleFence({
+      organizationId,
+      articleId,
+      reportId: report._id,
+      reportReviewVersion: report.reviewVersion,
+    }),
+    {
+      $set: {
+        "verificationSummary.reportReviewVersion": report.reviewVersion,
+        "verificationSummary.overallStatus": report.overallStatus,
+        "verificationSummary.claimCounts": {
+          total: report.claimCounts.total,
+          verified: report.claimCounts.verified,
+          contradicted: report.claimCounts.contradicted,
+          unverified: report.claimCounts.unverified,
+        },
+      },
+    }
+  );
+
+/**
  * Synchronizes report-level claimCounts and overallStatus using bounded optimistic
- * concurrency (VerificationReport.reviewVersion CAS + per-report serialization)
- * so concurrent reviews of different claims cannot write stale counts.
+ * concurrency (VerificationReport.reviewVersion CAS + monotonic Article fence)
+ * so concurrent reviews across processes cannot write stale counts.
  */
 const syncReportAndArticleClaimSummary = async ({
   organizationId,
@@ -372,24 +406,11 @@ const syncReportAndArticleClaimSummary = async ({
         continue;
       }
 
-      await Article.updateOne(
-        {
-          _id: articleId,
-          organization: organizationId,
-          "verificationSummary.latestReport": reportId,
-        },
-        {
-          $set: {
-            "verificationSummary.overallStatus": updatedReport.overallStatus,
-            "verificationSummary.claimCounts": {
-              total: updatedReport.claimCounts.total,
-              verified: updatedReport.claimCounts.verified,
-              contradicted: updatedReport.claimCounts.contradicted,
-              unverified: updatedReport.claimCounts.unverified,
-            },
-          },
-        }
-      );
+      await applyArticleSummaryUpdateFromReport({
+        organizationId,
+        articleId,
+        report: updatedReport,
+      });
 
       return {
         claims,
@@ -1548,12 +1569,22 @@ export const signOffVerificationReport = async ({
     );
   }
 
-  // Update ONLY Article.verificationSummary sign-off fields; NEVER auto-approve or publish Article.
+  // Atomically update Article.verificationSummary sign-off fields under monotonic guard; NEVER auto-approve/publish Article.
   await Article.updateOne(
-    { _id: article._id, organization: organizationId },
+    buildReportPromotionArticleFence({
+      organizationId,
+      articleId: article._id,
+      reportId: signedOffReport._id,
+      reportReviewVersion: signedOffReport.reviewVersion,
+      reportCreatedAt: signedOffReport.createdAt,
+    }),
     {
       $set: {
         "verificationSummary.latestReport": signedOffReport._id,
+        "verificationSummary.latestReportCreatedAt":
+          signedOffReport.createdAt || now,
+        "verificationSummary.reportReviewVersion":
+          signedOffReport.reviewVersion,
         "verificationSummary.overallStatus": overallStatus,
         "verificationSummary.claimCounts": {
           total: claimCounts.total,

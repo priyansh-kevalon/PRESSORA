@@ -99,6 +99,81 @@ const assertActiveReportLease = async ({
   }
 };
 
+/**
+ * Builds an atomic MongoDB filter ensuring an Article verificationSummary update
+ * for the active report cannot overwrite a newer monotonic reportReviewVersion.
+ */
+export const buildSameReportArticleFence = ({
+  organizationId,
+  articleId,
+  reportId,
+  reportReviewVersion,
+}) => ({
+  _id: articleId,
+  organization: organizationId,
+  "verificationSummary.latestReport": reportId,
+  $or: [
+    {
+      "verificationSummary.reportReviewVersion": {
+        $lt: reportReviewVersion,
+      },
+    },
+    { "verificationSummary.reportReviewVersion": { $exists: false } },
+    { "verificationSummary.reportReviewVersion": null },
+  ],
+});
+
+/**
+ * Builds an atomic MongoDB filter allowing initialization, newer-version
+ * updates for the same report, or strict total-order promotion to a newer report.
+ */
+export const buildReportPromotionArticleFence = ({
+  organizationId,
+  articleId,
+  reportId,
+  reportReviewVersion,
+  reportCreatedAt = null,
+}) => ({
+  _id: articleId,
+  organization: organizationId,
+  $or: [
+    { "verificationSummary.latestReport": null },
+    { "verificationSummary.latestReport": { $exists: false } },
+    {
+      "verificationSummary.latestReport": reportId,
+      $or: [
+        {
+          "verificationSummary.reportReviewVersion": {
+            $lt: reportReviewVersion,
+          },
+        },
+        { "verificationSummary.reportReviewVersion": { $exists: false } },
+        { "verificationSummary.reportReviewVersion": null },
+      ],
+    },
+    {
+      "verificationSummary.latestReport": { $ne: reportId },
+      $or: [
+        { "verificationSummary.latestReportCreatedAt": null },
+        { "verificationSummary.latestReportCreatedAt": { $exists: false } },
+        ...(reportCreatedAt
+          ? [
+              {
+                "verificationSummary.latestReportCreatedAt": {
+                  $lt: reportCreatedAt,
+                },
+              },
+              {
+                "verificationSummary.latestReportCreatedAt": reportCreatedAt,
+                "verificationSummary.latestReport": { $lt: reportId },
+              },
+            ]
+          : []),
+      ],
+    },
+  ],
+});
+
 export const buildClaimCounts = (claims = []) => {
   const counts = {
     total: claims.length,
@@ -477,7 +552,8 @@ export const processVerificationReportCore = async (
     : {};
 
   // Fenced update: requires active RUNNING lease with matching lockOwner & leaseEpoch.
-  const reportUpdateResult = await VerificationReport.updateOne(
+  // Always increments reviewVersion monotonically so Article summary writes stay fenced.
+  const finalizedReport = await VerificationReport.findOneAndUpdate(
     {
       _id: claimedReport._id,
       organization: organizationId,
@@ -512,28 +588,40 @@ export const processVerificationReportCore = async (
         },
         ...invalidationFields,
       },
-      ...(shouldInvalidateSelfSignOff ? { $inc: { reviewVersion: 1 } } : {}),
-    }
+      $inc: { reviewVersion: 1 },
+    },
+    { new: true }
   );
 
-  if (reportUpdateResult.matchedCount !== 1) {
+  if (!finalizedReport) {
     throw createLeaseLostError(
       "Verification worker lost job lease before saving report findings."
     );
   }
 
-  // Update ONLY Article.verificationSummary pointer after fenced report update succeeds.
+  // Atomically update Article.verificationSummary only if no newer report/version won.
   const clearStaleSignOff =
     shouldInvalidateSelfSignOff ||
+    finalizedReport.reviewStatus !== REPORT_REVIEW_STATUSES.SIGNED_OFF ||
     (Boolean(article.verificationSummary?.humanSignOffBy) &&
       article.verificationSummary?.latestReport?.toString() !==
-        claimedReport._id.toString());
+        finalizedReport._id.toString());
 
   await Article.updateOne(
-    { _id: article._id, organization: organizationId },
+    buildReportPromotionArticleFence({
+      organizationId,
+      articleId: article._id,
+      reportId: finalizedReport._id,
+      reportReviewVersion: finalizedReport.reviewVersion,
+      reportCreatedAt: finalizedReport.createdAt,
+    }),
     {
       $set: {
-        "verificationSummary.latestReport": claimedReport._id,
+        "verificationSummary.latestReport": finalizedReport._id,
+        "verificationSummary.latestReportCreatedAt":
+          finalizedReport.createdAt || new Date(),
+        "verificationSummary.reportReviewVersion":
+          finalizedReport.reviewVersion,
         "verificationSummary.overallStatus": overallStatus,
         "verificationSummary.riskLevel":
           conflictAnalysis.riskLevel || VERIFICATION_RISK_LEVELS.MEDIUM,
@@ -1085,13 +1173,15 @@ export const retryVerificationReport = async ({
   if (hadActiveSignOff) {
     await Promise.all([
       Article.updateOne(
-        {
-          _id: requeued.article,
-          organization: organizationId,
-          "verificationSummary.latestReport": requeued._id,
-        },
+        buildSameReportArticleFence({
+          organizationId,
+          articleId: requeued.article,
+          reportId: requeued._id,
+          reportReviewVersion: requeued.reviewVersion,
+        }),
         {
           $set: {
+            "verificationSummary.reportReviewVersion": requeued.reviewVersion,
             "verificationSummary.humanSignOffBy": null,
             "verificationSummary.humanSignOffAt": null,
           },

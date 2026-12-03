@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -38,12 +38,14 @@ export const SignOffConfirmDialog = ({
   const [ackUnresolvedRisks, setAckUnresolvedRisks] = useState(false);
   const [notes, setNotes] = useState("");
   const [validationError, setValidationError] = useState("");
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     setAckLimitations(false);
     setAckUnresolvedRisks(false);
     setNotes("");
     setValidationError("");
+    submitLockRef.current = false;
   }, [open]);
 
   if (!open) return null;
@@ -54,6 +56,8 @@ export const SignOffConfirmDialog = ({
   const stats = eligibility?.stats || {};
 
   const resetAndCancel = () => {
+    if (loading) return;
+    if (submitLockRef.current) return;
     setAckLimitations(false);
     setAckUnresolvedRisks(false);
     setNotes("");
@@ -64,6 +68,7 @@ export const SignOffConfirmDialog = ({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (loading) return;
+    if (submitLockRef.current) return;
     if (!ackLimitations) {
       setValidationError(
         "You must acknowledge advisory verification limitations before final sign-off."
@@ -77,10 +82,15 @@ export const SignOffConfirmDialog = ({
       return;
     }
     setValidationError("");
-    onConfirm({
-      notes: notes.trim(),
-      acknowledgeLimitations: true,
-      acknowledgeUnresolvedRisks: requiresUnresolved ? ackUnresolvedRisks : false,
+    submitLockRef.current = true;
+    Promise.resolve(
+      onConfirm({
+        notes: notes.trim(),
+        acknowledgeLimitations: true,
+        acknowledgeUnresolvedRisks: requiresUnresolved ? ackUnresolvedRisks : false,
+      })
+    ).finally(() => {
+      submitLockRef.current = false;
     });
   };
 
@@ -278,6 +288,7 @@ const EditorialReviewSignOffSection = ({
   const [signingOff, setSigningOff] = useState(false);
   const [actionError, setActionError] = useState("");
   const [modalError, setModalError] = useState("");
+  const signingOffRef = useRef(false);
 
   const reportId = getIdString(report);
   const eligibility = signOffEligibility || {
@@ -382,6 +393,8 @@ const EditorialReviewSignOffSection = ({
   };
 
   const handleConfirmSignOff = async (payload) => {
+    if (signingOffRef.current) return;
+    signingOffRef.current = true;
     setSigningOff(true);
     setModalError("");
     try {
@@ -403,6 +416,7 @@ const EditorialReviewSignOffSection = ({
         await onMutated?.();
       }
     } finally {
+      signingOffRef.current = false;
       setSigningOff(false);
     }
   };

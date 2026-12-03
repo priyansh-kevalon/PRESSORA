@@ -147,6 +147,15 @@ const articleSchema = new mongoose.Schema(
         ref: "VerificationReport",
         default: null,
       },
+      latestReportCreatedAt: {
+        type: Date,
+        default: null,
+      },
+      reportReviewVersion: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
       overallStatus: {
         type: String,
         enum: [

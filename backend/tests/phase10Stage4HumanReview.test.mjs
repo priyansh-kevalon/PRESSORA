@@ -28,6 +28,7 @@ import VerificationReport, {
 import { setAiProviderTransportForTesting } from "../src/services/ai/aiProvider.js";
 import { computeArticleSnapshotHash } from "../src/services/verification/deterministicSupportService.js";
 import { assessClaimsAgainstEvidence } from "../src/services/verification/factCheckEngineService.js";
+import { applyArticleSummaryUpdateFromReport } from "../src/services/verification/humanReviewService.js";
 
 const TEST_MONGODB_URI =
   process.env.TEST_MONGODB_URI ||
@@ -1123,6 +1124,8 @@ test("7. Fix 1: Retrying a signed-off partial/unavailable report invalidates act
     {
       $set: {
         "verificationSummary.latestReport": partialReport._id,
+        "verificationSummary.latestReportCreatedAt": partialReport.createdAt,
+        "verificationSummary.reportReviewVersion": partialReport.reviewVersion,
         "verificationSummary.humanSignOffBy": adminA._id,
         "verificationSummary.humanSignOffAt": new Date(),
       },
@@ -1283,4 +1286,320 @@ test("9. Fix 3: VerificationActivity pre-save hook & immutable fields reject doc
     ),
     /append-only|cannot be modified/i
   );
+});
+
+test("10. Multi-process consistency: monotonic Article reportReviewVersion fence blocks out-of-order and delayed workers", async () => {
+  await VerificationReport.deleteMany({});
+  const prevRateLimitMax = env.verification.rateLimitMax;
+  env.verification.rateLimitMax = 200;
+
+  try {
+    const { report, claim1, claim2 } = await seedReportFixture({
+      withHighConflict: false,
+    });
+    await Article.updateOne(
+      { _id: articleJ1._id },
+      {
+        $set: {
+          "verificationSummary.latestReport": report._id,
+          "verificationSummary.latestReportCreatedAt": report.createdAt,
+          "verificationSummary.reportReviewVersion": 0,
+          "verificationSummary.humanSignOffBy": null,
+          "verificationSummary.humanSignOffAt": null,
+        },
+      }
+    );
+
+    // Review both claims via HTTP so report transitions through versions cleanly
+    const r1 = await editorAClient.request(
+      "POST",
+      `/api/verification/reports/${report._id}/claims/${claim1._id}/review`,
+      { decision: CLAIM_HUMAN_STATUSES.VERIFIED }
+    );
+    assert.equal(r1.status, 200);
+
+    const r2 = await editorAClient.request(
+      "POST",
+      `/api/verification/reports/${report._id}/claims/${claim2._id}/review`,
+      { decision: CLAIM_HUMAN_STATUSES.VERIFIED }
+    );
+    assert.equal(r2.status, 200);
+
+    const currentReport = await VerificationReport.findById(report._id);
+    const currentArticle = await Article.findById(articleJ1._id);
+    assert.ok(currentReport.reviewVersion >= 2);
+    assert.equal(
+      currentArticle.verificationSummary.reportReviewVersion,
+      currentReport.reviewVersion
+    );
+
+    // Worker B (newer reviewVersion = current + 3) commits to Article first
+    const workerBVersion = currentReport.reviewVersion + 3;
+    const workerBRes = await applyArticleSummaryUpdateFromReport({
+      organizationId: orgA._id,
+      articleId: articleJ1._id,
+      report: {
+        _id: report._id,
+        reviewVersion: workerBVersion,
+        overallStatus: "partially_verified",
+        claimCounts: { total: 2, verified: 2, contradicted: 0, unverified: 0 },
+      },
+    });
+    assert.equal(workerBRes.matchedCount, 1);
+
+    // Delayed Worker A arrives late carrying an older version AND a duplicate replay version
+    const delayedStaleRes = await applyArticleSummaryUpdateFromReport({
+      organizationId: orgA._id,
+      articleId: articleJ1._id,
+      report: {
+        _id: report._id,
+        reviewVersion: workerBVersion - 1,
+        overallStatus: "flagged_contradictions",
+        claimCounts: { total: 2, verified: 0, contradicted: 2, unverified: 0 },
+      },
+    });
+    assert.equal(delayedStaleRes.matchedCount, 0);
+    assert.equal(delayedStaleRes.modifiedCount, 0);
+
+    const replaySameVersionRes = await applyArticleSummaryUpdateFromReport({
+      organizationId: orgA._id,
+      articleId: articleJ1._id,
+      report: {
+        _id: report._id,
+        reviewVersion: workerBVersion,
+        overallStatus: "unverified",
+        claimCounts: { total: 2, verified: 0, contradicted: 0, unverified: 2 },
+      },
+    });
+    assert.equal(replaySameVersionRes.matchedCount, 0);
+
+    const afterOutOfOrder = await Article.findById(articleJ1._id);
+    assert.equal(
+      afterOutOfOrder.verificationSummary.reportReviewVersion,
+      workerBVersion
+    );
+    assert.equal(
+      afterOutOfOrder.verificationSummary.overallStatus,
+      "partially_verified"
+    );
+    assert.equal(afterOutOfOrder.verificationSummary.claimCounts.verified, 2);
+    assert.equal(afterOutOfOrder.verificationSummary.claimCounts.contradicted, 0);
+
+    // Reset VerificationReport.reviewVersion to match Article so sign-off proceeds cleanly
+    await VerificationReport.updateOne(
+      { _id: report._id },
+      { $set: { reviewVersion: workerBVersion } }
+    );
+
+    // Sign off report -> advances reportReviewVersion and persists sign-off metadata
+    const signRes = await adminAClient.request(
+      "POST",
+      `/api/verification/reports/${report._id}/sign-off`,
+      {
+        acknowledgeLimitations: true,
+        acknowledgeUnresolvedRisks: true,
+        notes: "Monotonic sign-off test",
+      }
+    );
+    assert.equal(signRes.status, 200);
+    const signedVersion = signRes.body.data.report.reviewVersion;
+    assert.equal(signedVersion, workerBVersion + 1);
+
+    const signedArticle = await Article.findById(articleJ1._id);
+    assert.equal(
+      String(signedArticle.verificationSummary.humanSignOffBy),
+      String(adminA._id)
+    );
+    assert.equal(
+      signedArticle.verificationSummary.reportReviewVersion,
+      signedVersion
+    );
+
+    // Delayed pre-signoff worker write cannot downgrade reportReviewVersion or overwrite summary
+    const preSignOffDelayed = await applyArticleSummaryUpdateFromReport({
+      organizationId: orgA._id,
+      articleId: articleJ1._id,
+      report: {
+        _id: report._id,
+        reviewVersion: workerBVersion,
+        overallStatus: "unverified",
+        claimCounts: { total: 2, verified: 0, contradicted: 0, unverified: 2 },
+      },
+    });
+    assert.equal(preSignOffDelayed.matchedCount, 0);
+
+    const stillSignedArticle = await Article.findById(articleJ1._id);
+    assert.equal(
+      String(stillSignedArticle.verificationSummary.humanSignOffBy),
+      String(adminA._id)
+    );
+    assert.equal(
+      stillSignedArticle.verificationSummary.reportReviewVersion,
+      signedVersion
+    );
+
+    // Valid post-signoff claim edit invalidates sign-off and advances reportReviewVersion beyond signedVersion
+    const editRes = await editorAClient.request(
+      "PATCH",
+      `/api/verification/reports/${report._id}/claims/${claim2._id}/review`,
+      {
+        decision: CLAIM_HUMAN_STATUSES.DISPUTED,
+        reason: "Post-signoff correction invalidates active sign-off",
+        expectedVersion: 1,
+      }
+    );
+    assert.equal(editRes.status, 200);
+
+    const invalidatedArticle = await Article.findById(articleJ1._id);
+    assert.equal(invalidatedArticle.verificationSummary.humanSignOffBy, null);
+    assert.equal(invalidatedArticle.verificationSummary.humanSignOffAt, null);
+    assert.ok(
+      invalidatedArticle.verificationSummary.reportReviewVersion > signedVersion
+    );
+  } finally {
+    env.verification.rateLimitMax = prevRateLimitMax;
+  }
+});
+
+test("11. Multi-process cross-report promotion total order & legacy document compatibility", async () => {
+  await VerificationReport.deleteMany({});
+  const prevRateLimitMax = env.verification.rateLimitMax;
+  env.verification.rateLimitMax = 200;
+
+  try {
+    // Create older report1 (t - 60s) with high reviewVersion = 8
+    const olderCreatedAt = new Date(Date.now() - 60_000);
+    const newerCreatedAt = new Date();
+
+    const report1 = await VerificationReport.create({
+      organization: orgA._id,
+      article: articleJ1._id,
+      triggeredBy: editorA._id,
+      triggerMode: "sync",
+      jobStatus: VERIFICATION_JOB_STATUSES.COMPLETED,
+      aiStatus: VERIFICATION_AI_STATUSES.COMPLETED,
+      overallStatus: "partially_verified",
+      reviewVersion: 8,
+      claimCounts: { total: 1, verified: 1, contradicted: 0, unverified: 0 },
+      articleSnapshotHash: computeArticleSnapshotHash(articleJ1),
+      createdAt: olderCreatedAt,
+      updatedAt: olderCreatedAt,
+    });
+
+    // Simulate legacy Article missing reportReviewVersion and latestReportCreatedAt fields
+    await Article.updateOne(
+      { _id: articleJ1._id },
+      {
+        $set: {
+          "verificationSummary.latestReport": report1._id,
+          "verificationSummary.overallStatus": "unverified",
+          "verificationSummary.claimCounts": {
+            total: 1,
+            verified: 0,
+            contradicted: 0,
+            unverified: 1,
+          },
+          "verificationSummary.humanSignOffBy": null,
+          "verificationSummary.humanSignOffAt": null,
+        },
+        $unset: {
+          "verificationSummary.latestReportCreatedAt": "",
+          "verificationSummary.reportReviewVersion": "",
+        },
+      }
+    );
+
+    // Backward-compatible update succeeds when Article lacks version/timestamp metadata
+    const legacyRes = await applyArticleSummaryUpdateFromReport({
+      organizationId: orgA._id,
+      articleId: articleJ1._id,
+      report: {
+        _id: report1._id,
+        reviewVersion: 8,
+        overallStatus: "verified_by_human",
+        claimCounts: { total: 1, verified: 1, contradicted: 0, unverified: 0 },
+      },
+    });
+    assert.equal(legacyRes.matchedCount, 1);
+
+    const afterLegacy = await Article.findById(articleJ1._id);
+    assert.equal(afterLegacy.verificationSummary.reportReviewVersion, 8);
+
+    // Create newer report2 (t = now) starting at lower reviewVersion = 0
+    const report2 = await VerificationReport.create({
+      organization: orgA._id,
+      article: articleJ1._id,
+      triggeredBy: editorA._id,
+      triggerMode: "sync",
+      jobStatus: VERIFICATION_JOB_STATUSES.COMPLETED,
+      aiStatus: VERIFICATION_AI_STATUSES.COMPLETED,
+      articleSnapshotHash: computeArticleSnapshotHash(articleJ1),
+      createdAt: newerCreatedAt,
+      updatedAt: newerCreatedAt,
+    });
+
+    const claimR2 = await ArticleClaim.create({
+      organization: orgA._id,
+      report: report2._id,
+      article: articleJ1._id,
+      claimIndex: 0,
+      claimText: "Municipal council approved a $24 million transit bond.",
+      claimCategory: "statistic",
+      sourceSentence: "Municipal council approved a $24 million transit bond.",
+    });
+
+    // Review & sign off report2 (its reviewVersion will be ~2, still < report1's 8!)
+    const revR2 = await editorAClient.request(
+      "POST",
+      `/api/verification/reports/${report2._id}/claims/${claimR2._id}/review`,
+      { decision: CLAIM_HUMAN_STATUSES.VERIFIED }
+    );
+    assert.equal(revR2.status, 200);
+
+    const signR2 = await adminAClient.request(
+      "POST",
+      `/api/verification/reports/${report2._id}/sign-off`,
+      { acknowledgeLimitations: true, notes: "Newer report supersedes older report" }
+    );
+    assert.equal(signR2.status, 200);
+
+    const promotedArticle = await Article.findById(articleJ1._id);
+    assert.equal(
+      String(promotedArticle.verificationSummary.latestReport),
+      String(report2._id)
+    );
+    assert.equal(
+      promotedArticle.verificationSummary.latestReportCreatedAt.getTime(),
+      report2.createdAt.getTime()
+    );
+    assert.equal(
+      promotedArticle.verificationSummary.reportReviewVersion,
+      signR2.body.data.report.reviewVersion
+    );
+
+    // Delayed worker on OLDER report1 (even claiming reviewVersion = 99) cannot overwrite or hijack latestReport
+    const staleOlderReportWrite = await applyArticleSummaryUpdateFromReport({
+      organizationId: orgA._id,
+      articleId: articleJ1._id,
+      report: {
+        _id: report1._id,
+        reviewVersion: 99,
+        overallStatus: "flagged_contradictions",
+        claimCounts: { total: 1, verified: 0, contradicted: 1, unverified: 0 },
+      },
+    });
+    assert.equal(staleOlderReportWrite.matchedCount, 0);
+
+    const finalArticle = await Article.findById(articleJ1._id);
+    assert.equal(
+      String(finalArticle.verificationSummary.latestReport),
+      String(report2._id)
+    );
+    assert.equal(
+      String(finalArticle.verificationSummary.humanSignOffBy),
+      String(adminA._id)
+    );
+  } finally {
+    env.verification.rateLimitMax = prevRateLimitMax;
+  }
 });
