@@ -6,6 +6,12 @@ import EditorialActivity from "../../models/EditorialActivity.js";
 import ApiError from "../../utils/ApiError.js";
 import { USER_ROLES } from "../../models/User.js";
 import { PERMISSIONS, roleHasPermission } from "../../config/permissions.js";
+import {
+  postAiArticleUpdateSync,
+  syncAiArticleEditWorkflowCheck,
+} from "../articleWorkflowService.js";
+import { notifyOrganizationEditors } from "../notificationService.js";
+import { NOTIFICATION_TYPES } from "../../models/Notification.js";
 
 export const recordAiGeneration = async ({
   organizationId,
@@ -227,6 +233,8 @@ const formatSavedAiArticle = (article) => ({
   summary: article.summary,
   content: article.content,
   status: article.status,
+  workflowVersion: article.workflowVersion ?? 0,
+  revisionNumber: article.revisionNumber ?? 1,
   newspaper: article.newspaper ? article.newspaper.toString() : null,
   category: article.category ? article.category.toString() : null,
   sourceInfo: article.sourceInfo || {},
@@ -304,6 +312,8 @@ export const saveAiArticleToOrganization = async ({
       }))
     : [];
 
+  const now = new Date();
+  const isSubmitting = targetStatus === ARTICLE_STATUSES.SUBMITTED;
   const article = await Article.create({
     organization: organization._id,
     author: user._id,
@@ -315,6 +325,11 @@ export const saveAiArticleToOrganization = async ({
     summary: (payload.summary || "").trim(),
     content: payload.content || "",
     status: targetStatus,
+    workflowVersion: 0,
+    revisionNumber: 1,
+    submittedBy: isSubmitting ? user._id : null,
+    submittedAt: isSubmitting ? now : null,
+    submissionCount: isSubmitting ? 1 : 0,
     sourceInfo: {
       url: payload.sourceInfo?.url || "",
       attribution: payload.sourceInfo?.attribution || "",
@@ -406,114 +421,134 @@ export const updateAiArticleInOrganization = async ({
   articleId,
   updates,
 }) => {
-  const article = await Article.findOne({
-    _id: articleId,
-    organization: organizationId,
+  const { existing, targetVersion } = await syncAiArticleEditWorkflowCheck({
+    organizationId,
+    membershipRole,
+    user,
+    articleId,
+    updates,
   });
 
-  if (!article) {
-    throw new ApiError(404, "Article not found in this organization.");
-  }
+  const setFields = {};
+  const incFields = { workflowVersion: 1 };
+  let resolvedNewspaperId = existing.newspaper;
 
-  const isPrivilegedEditor = [USER_ROLES.ADMIN, USER_ROLES.EDITOR].includes(
-    membershipRole
-  );
-  if (!isPrivilegedEditor && !article.author.equals(user._id)) {
-    throw new ApiError(
-      403,
-      "You can only edit your own AI-assisted draft articles."
-    );
-  }
-
-  if (
-    !isPrivilegedEditor &&
-    ![ARTICLE_STATUSES.DRAFT, ARTICLE_STATUSES.REJECTED].includes(article.status)
-  ) {
-    throw new ApiError(
-      403,
-      "Articles already under review or approved can only be edited by Editors or Admins."
-    );
-  }
-
-  if (updates.status !== undefined) {
-    if (![ARTICLE_STATUSES.DRAFT, ARTICLE_STATUSES.SUBMITTED].includes(updates.status)) {
-      throw new ApiError(
-        403,
-        "Cannot approve or publish directly from AI editor; submit for editorial review first."
-      );
+  if (updates.status !== undefined && updates.status !== existing.status) {
+    if (updates.status === ARTICLE_STATUSES.SUBMITTED) {
+      const nextTitle =
+        updates.title !== undefined ? updates.title.trim() : existing.title;
+      const nextSummary =
+        updates.summary !== undefined
+          ? updates.summary.trim()
+          : existing.summary;
+      const nextContent =
+        updates.content !== undefined ? updates.content : existing.content;
+      if (!nextTitle || nextTitle.length < 3) {
+        throw new ApiError(400, "Article title must be at least 3 characters.");
+      }
+      if (
+        (!nextContent || nextContent.trim().length < 10) &&
+        (!nextSummary || nextSummary.trim().length < 10)
+      ) {
+        throw new ApiError(
+          400,
+          "Article must include substantive content or summary before submission."
+        );
+      }
+      setFields.status = ARTICLE_STATUSES.SUBMITTED;
+      setFields.submittedBy = user._id;
+      setFields.submittedAt = new Date();
+      incFields.submissionCount = 1;
+      if (existing.status === ARTICLE_STATUSES.CHANGES_REQUESTED) {
+        incFields.revisionNumber = 1;
+      }
+    } else {
+      setFields.status = updates.status;
     }
-    article.status = updates.status;
   }
 
-  if (updates.title !== undefined) article.title = updates.title.trim();
-  if (updates.summary !== undefined) article.summary = updates.summary.trim();
-  if (updates.content !== undefined) article.content = updates.content;
-  if (updates.language !== undefined) article.language = updates.language.trim();
-  if (updates.section !== undefined) article.section = updates.section.trim();
+  if (updates.title !== undefined) setFields.title = updates.title.trim();
+  if (updates.summary !== undefined) setFields.summary = updates.summary.trim();
+  if (updates.content !== undefined) setFields.content = updates.content;
+  if (updates.language !== undefined) {
+    setFields.language = updates.language.trim();
+  }
+  if (updates.section !== undefined) setFields.section = updates.section.trim();
 
   if (updates.newspaperId !== undefined) {
     if (!updates.newspaperId) {
-      article.newspaper = null;
+      resolvedNewspaperId = null;
+      setFields.newspaper = null;
     } else {
       const np = await Newspaper.findOne({
         _id: updates.newspaperId,
         organization: organizationId,
       });
       if (!np) {
-        throw new ApiError(404, "Selected newspaper not found in this organization.");
+        throw new ApiError(
+          404,
+          "Selected newspaper not found in this organization."
+        );
       }
-      article.newspaper = np._id;
+      resolvedNewspaperId = np._id;
+      setFields.newspaper = np._id;
     }
   }
 
   if (updates.categoryId !== undefined) {
     if (!updates.categoryId) {
-      article.category = null;
+      setFields.category = null;
     } else {
       const cat = await NewspaperCategory.findOne({
         _id: updates.categoryId,
         organization: organizationId,
       });
       if (!cat) {
-        throw new ApiError(404, "Selected category not found in this organization.");
+        throw new ApiError(
+          404,
+          "Selected category not found in this organization."
+        );
       }
       if (
-        article.newspaper &&
-        cat.newspaper.toString() !== article.newspaper.toString()
+        resolvedNewspaperId &&
+        cat.newspaper.toString() !== resolvedNewspaperId.toString()
       ) {
         throw new ApiError(
           400,
           "Selected category does not belong to the chosen newspaper."
         );
       }
-      article.newspaper = article.newspaper || cat.newspaper;
-      article.category = cat._id;
-      article.section = cat.name;
+      setFields.newspaper = resolvedNewspaperId || cat.newspaper;
+      setFields.category = cat._id;
+      setFields.section = cat.name;
     }
   }
 
   if (updates.seoMetadata) {
-    article.seoMetadata = {
-      ...article.seoMetadata,
+    setFields.seoMetadata = {
+      ...(existing.seoMetadata?.toObject?.() || existing.seoMetadata || {}),
       ...updates.seoMetadata,
     };
   }
   if (updates.sourceInfo) {
-    article.sourceInfo = {
-      ...article.sourceInfo,
+    setFields.sourceInfo = {
+      ...(existing.sourceInfo?.toObject?.() || existing.sourceInfo || {}),
       ...updates.sourceInfo,
     };
   }
   if (updates.featuredImage) {
-    article.featuredImage = {
-      ...article.featuredImage,
+    setFields.featuredImage = {
+      ...(existing.featuredImage?.toObject?.() || existing.featuredImage || {}),
       ...updates.featuredImage,
     };
   }
 
   if (updates.translation) {
     const tr = updates.translation;
-    const existingIdx = (article.translations || []).findIndex(
+    const nextTranslations = Array.isArray(existing.translations)
+      ? existing.translations.map((t) => (t?.toObject ? t.toObject() : { ...t }))
+      : [];
+    const existingIdx = nextTranslations.findIndex(
       (item) => item.language.toLowerCase() === tr.language.toLowerCase()
     );
     const nextEntry = {
@@ -530,21 +565,66 @@ export const updateAiArticleInOrganization = async ({
       updatedAt: new Date(),
     };
     if (existingIdx !== -1) {
-      article.translations[existingIdx] = nextEntry;
+      nextTranslations[existingIdx] = nextEntry;
     } else {
-      article.translations.push(nextEntry);
+      nextTranslations.push(nextEntry);
     }
+    setFields.translations = nextTranslations;
   }
 
-  await article.save();
+  const updated = await Article.findOneAndUpdate(
+    {
+      _id: existing._id,
+      organization: organizationId,
+      status: existing.status,
+      workflowVersion: targetVersion,
+    },
+    {
+      $set: setFields,
+      $inc: incFields,
+    },
+    { new: true }
+  );
+
+  if (!updated) {
+    throw new ApiError(
+      409,
+      "Article was updated concurrently. Refresh and try again."
+    );
+  }
+
+  await postAiArticleUpdateSync({
+    beforeArticle: existing,
+    afterArticle: updated,
+    organizationId,
+    actorId: user._id,
+  });
 
   await EditorialActivity.create({
     organization: organizationId,
     actor: user._id,
-    article: article._id,
+    article: updated._id,
     action: "ai_article_updated",
-    summary: `Updated AI-assisted article "${article.title}"`,
+    fromStatus: existing.status,
+    toStatus: updated.status,
+    revisionNumber: updated.revisionNumber,
+    summary: `Updated AI-assisted article "${updated.title}"`,
   });
 
-  return formatSavedAiArticle(article);
+  if (
+    existing.status !== ARTICLE_STATUSES.SUBMITTED &&
+    updated.status === ARTICLE_STATUSES.SUBMITTED
+  ) {
+    await notifyOrganizationEditors({
+      organizationId,
+      actorId: user._id,
+      articleId: updated._id,
+      type: NOTIFICATION_TYPES.ARTICLE_SUBMITTED,
+      title: "AI-Assisted Article Submitted",
+      message: `${user.fullName} submitted "${updated.title}" for editorial review.`,
+      actionUrl: `/dashboard/articles/${updated._id.toString()}`,
+    });
+  }
+
+  return formatSavedAiArticle(updated);
 };

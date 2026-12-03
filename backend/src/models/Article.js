@@ -4,6 +4,7 @@ export const ARTICLE_STATUSES = Object.freeze({
   DRAFT: "Draft",
   SUBMITTED: "Submitted",
   UNDER_REVIEW: "Under Review",
+  CHANGES_REQUESTED: "Changes Requested",
   APPROVED: "Approved",
   REJECTED: "Rejected",
   PUBLISHED: "Published",
@@ -70,7 +71,77 @@ const articleSchema = new mongoose.Schema(
       default: ARTICLE_STATUSES.DRAFT,
       index: true,
     },
+    workflowVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    revisionNumber: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+    assignedReviewer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+    assignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    assignedAt: {
+      type: Date,
+      default: null,
+    },
+    submittedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    submittedAt: {
+      type: Date,
+      default: null,
+    },
+    submissionCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    reviewStartedAt: {
+      type: Date,
+      default: null,
+    },
     reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    reviewedAt: {
+      type: Date,
+      default: null,
+    },
+    approvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    approvedAt: {
+      type: Date,
+      default: null,
+    },
+    rejectedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    rejectedAt: {
+      type: Date,
+      default: null,
+    },
+    publishedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
@@ -78,6 +149,36 @@ const articleSchema = new mongoose.Schema(
     publishedAt: {
       type: Date,
       default: null,
+    },
+    latestEditorialFeedback: {
+      decision: {
+        type: String,
+        enum: [
+          "",
+          "under_review",
+          "changes_requested",
+          "approved",
+          "rejected",
+          "reopened",
+          "published",
+        ],
+        default: "",
+      },
+      comment: {
+        type: String,
+        default: "",
+        trim: true,
+        maxlength: 2000,
+      },
+      actor: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+      },
+      createdAt: {
+        type: Date,
+        default: null,
+      },
     },
     sourceInfo: {
       url: { type: String, default: "", trim: true, maxlength: 500 },
@@ -212,6 +313,8 @@ const articleSchema = new mongoose.Schema(
 );
 
 articleSchema.index({ organization: 1, status: 1, updatedAt: -1 });
+articleSchema.index({ organization: 1, author: 1, status: 1, updatedAt: -1 });
+articleSchema.index({ organization: 1, assignedReviewer: 1, status: 1, updatedAt: -1 });
 articleSchema.index({
   organization: 1,
   "verificationSummary.overallStatus": 1,

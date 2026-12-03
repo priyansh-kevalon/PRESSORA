@@ -7,9 +7,13 @@ import {
   getRecentArticles,
   updateDashboardArticleStatus,
 } from "../controllers/dashboardController.js";
+import { PERMISSIONS } from "../config/permissions.js";
 import { protect } from "../middlewares/authMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
-import { requireOrganization } from "../middlewares/organizationMiddleware.js";
+import {
+  authorizeOrganizationPermissions,
+  requireOrganization,
+} from "../middlewares/organizationMiddleware.js";
 import {
   validateArticleStatusUpdate,
   validateCreateArticle,
@@ -44,6 +48,7 @@ router.post(
   "/articles",
   verifyCsrf,
   requireOrganization(),
+  authorizeOrganizationPermissions(PERMISSIONS.ARTICLES_CREATE),
   validateCreateArticle,
   createDashboardArticle
 );

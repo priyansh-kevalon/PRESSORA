@@ -45,6 +45,10 @@ export const validateUpdateOrganization = [
     .optional()
     .isIn(Object.values(ORGANIZATION_STATUSES))
     .withMessage("Invalid organization status"),
+  body("editorialPolicy.requireVerificationSignOffForApproval")
+    .optional()
+    .isBoolean()
+    .withMessage("requireVerificationSignOffForApproval must be boolean"),
   handleValidationErrors,
 ];
 
@@ -217,5 +221,11 @@ export const validateArticleStatusUpdate = [
   body("status")
     .isIn(Object.values(ARTICLE_STATUSES))
     .withMessage(`Status must be one of: ${Object.values(ARTICLE_STATUSES).join(", ")}`),
+  body("comment").optional().trim().isLength({ max: 2000 }),
+  body("reason").optional().trim().isLength({ max: 2000 }),
+  body("expectedVersion")
+    .optional({ values: "undefined" })
+    .isInt({ min: 0 })
+    .withMessage("expectedVersion must be a non-negative integer"),
   handleValidationErrors,
 ];

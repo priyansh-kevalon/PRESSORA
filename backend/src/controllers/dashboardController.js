@@ -105,6 +105,9 @@ export const updateDashboardArticleStatus = asyncHandler(async (req, res) => {
     user: req.user,
     articleId: req.params.articleId,
     nextStatus: req.body.status,
+    comment: req.body.comment || "",
+    reason: req.body.reason || "",
+    expectedVersion: req.body.expectedVersion,
   });
 
   res

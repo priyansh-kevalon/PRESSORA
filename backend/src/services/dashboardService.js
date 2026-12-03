@@ -1,19 +1,21 @@
-import ApiError from "../utils/ApiError.js";
 import Article, { ARTICLE_STATUSES } from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import Newspaper, { NEWSPAPER_STATUSES } from "../models/Newspaper.js";
-import NewspaperCategory from "../models/NewspaperCategory.js";
 import Edition, { EDITION_STATUSES } from "../models/Edition.js";
 import OrganizationMembership, {
   MEMBERSHIP_STATUSES,
 } from "../models/OrganizationMembership.js";
 import { USER_ROLES } from "../models/User.js";
-import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
+import {
+  createWorkflowArticle,
+  dispatchCanonicalStatusTransition,
+} from "./articleWorkflowService.js";
 
 const WORKFLOW_ORDER = [
   ARTICLE_STATUSES.DRAFT,
   ARTICLE_STATUSES.SUBMITTED,
   ARTICLE_STATUSES.UNDER_REVIEW,
+  ARTICLE_STATUSES.CHANGES_REQUESTED,
   ARTICLE_STATUSES.APPROVED,
   ARTICLE_STATUSES.REJECTED,
   ARTICLE_STATUSES.PUBLISHED,
@@ -116,6 +118,8 @@ export const fetchDashboardOverview = async ({
   const draftArticles = orgMap[ARTICLE_STATUSES.DRAFT] || 0;
   const submitted = orgMap[ARTICLE_STATUSES.SUBMITTED] || 0;
   const underReview = orgMap[ARTICLE_STATUSES.UNDER_REVIEW] || 0;
+  const changesRequestedArticles =
+    orgMap[ARTICLE_STATUSES.CHANGES_REQUESTED] || 0;
   const approvedArticles = orgMap[ARTICLE_STATUSES.APPROVED] || 0;
   const rejectedArticles = orgMap[ARTICLE_STATUSES.REJECTED] || 0;
   const publishedArticles = orgMap[ARTICLE_STATUSES.PUBLISHED] || 0;
@@ -124,6 +128,7 @@ export const fetchDashboardOverview = async ({
     draftArticles +
     submitted +
     underReview +
+    changesRequestedArticles +
     approvedArticles +
     rejectedArticles +
     publishedArticles;
@@ -132,6 +137,7 @@ export const fetchDashboardOverview = async ({
   const mySubmitted =
     (myMap[ARTICLE_STATUSES.SUBMITTED] || 0) +
     (myMap[ARTICLE_STATUSES.UNDER_REVIEW] || 0);
+  const myChangesRequested = myMap[ARTICLE_STATUSES.CHANGES_REQUESTED] || 0;
   const myPublished = myMap[ARTICLE_STATUSES.PUBLISHED] || 0;
   const myArticles = Object.values(myMap).reduce((sum, n) => sum + n, 0);
 
@@ -146,6 +152,7 @@ export const fetchDashboardOverview = async ({
       totalArticles,
       draftArticles,
       pendingReview: submitted + underReview,
+      changesRequestedArticles,
       approvedArticles,
       rejectedArticles,
       publishedArticles,
@@ -154,6 +161,7 @@ export const fetchDashboardOverview = async ({
       myArticles,
       myDrafts,
       mySubmitted,
+      myChangesRequested,
       myPublished,
     },
     newspaperStats: {
@@ -223,6 +231,7 @@ export const fetchRecentArticles = async ({
   const articles = await Article.find(query)
     .populate("author", "fullName email")
     .populate("reviewedBy", "fullName")
+    .populate("assignedReviewer", "fullName email")
     .populate("newspaper", "name slug")
     .populate("category", "name slug")
     .sort({ updatedAt: -1 })
@@ -237,6 +246,8 @@ export const fetchRecentArticles = async ({
       language: doc.language || "English",
       summary: doc.summary,
       status: doc.status,
+      workflowVersion: doc.workflowVersion ?? 0,
+      revisionNumber: doc.revisionNumber ?? 1,
       newspaper: doc.newspaper
         ? { id: doc.newspaper._id.toString(), name: doc.newspaper.name, slug: doc.newspaper.slug }
         : null,
@@ -250,12 +261,27 @@ export const fetchRecentArticles = async ({
             email: doc.author.email,
           }
         : null,
+      assignedReviewer: doc.assignedReviewer
+        ? {
+            id: doc.assignedReviewer._id.toString(),
+            fullName: doc.assignedReviewer.fullName,
+            email: doc.assignedReviewer.email,
+          }
+        : null,
       reviewedBy: doc.reviewedBy
         ? {
             id: doc.reviewedBy._id.toString(),
             fullName: doc.reviewedBy.fullName,
           }
         : null,
+      latestEditorialFeedback: doc.latestEditorialFeedback?.decision
+        ? {
+            decision: doc.latestEditorialFeedback.decision,
+            comment: doc.latestEditorialFeedback.comment || "",
+            createdAt: doc.latestEditorialFeedback.createdAt || null,
+          }
+        : null,
+      verificationSummary: doc.verificationSummary || null,
       aiMetadata: doc.aiMetadata || null,
       seoMetadata: doc.seoMetadata || null,
       translationsCount: Array.isArray(doc.translations)
@@ -280,7 +306,15 @@ export const fetchDashboardActivity = async ({
 
   const query = { organization: organization._id };
   if (membership.role === USER_ROLES.JOURNALIST) {
-    query.actor = user._id;
+    const myArticleIds = await Article.find({
+      organization: organization._id,
+      author: user._id,
+    }).distinct("_id");
+    query.$or = [
+      { actor: user._id },
+      { targetUser: user._id },
+      ...(myArticleIds.length > 0 ? [{ article: { $in: myArticleIds } }] : []),
+    ];
   }
 
   const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 12, 1), 40);
@@ -412,95 +446,8 @@ export const fetchDashboardWorkflow = async ({
   };
 };
 
-export const createArticleInOrganization = async ({
-  organization,
-  user,
-  title,
-  section = "General",
-  summary = "",
-  content = "",
-  status = ARTICLE_STATUSES.DRAFT,
-  newspaperId = null,
-  categoryId = null,
-  language = "English",
-}) => {
-  let resolvedNewspaperId = null;
-  let resolvedCategoryId = null;
-  let resolvedSection = section.trim() || "General";
-
-  if (newspaperId) {
-    const newspaper = await Newspaper.findOne({
-      _id: newspaperId,
-      organization: organization._id,
-    });
-    if (!newspaper) {
-      throw new ApiError(404, "Selected newspaper not found in this organization.");
-    }
-    resolvedNewspaperId = newspaper._id;
-  }
-
-  if (categoryId) {
-    const category = await NewspaperCategory.findOne({
-      _id: categoryId,
-      organization: organization._id,
-    });
-    if (!category) {
-      throw new ApiError(404, "Selected category not found in this organization.");
-    }
-    if (
-      resolvedNewspaperId &&
-      category.newspaper.toString() !== resolvedNewspaperId.toString()
-    ) {
-      throw new ApiError(
-        400,
-        "Selected category does not belong to the selected newspaper."
-      );
-    }
-    resolvedNewspaperId = resolvedNewspaperId || category.newspaper;
-    resolvedCategoryId = category._id;
-    resolvedSection = category.name;
-  }
-
-  const article = await Article.create({
-    organization: organization._id,
-    author: user._id,
-    title: title.trim(),
-    section: resolvedSection,
-    newspaper: resolvedNewspaperId,
-    category: resolvedCategoryId,
-    language: (language || "English").trim() || "English",
-    summary: summary.trim(),
-    content,
-    status,
-  });
-
-  await EditorialActivity.create({
-    organization: organization._id,
-    actor: user._id,
-    article: article._id,
-    action:
-      status === ARTICLE_STATUSES.SUBMITTED
-        ? "article_submitted"
-        : "article_created",
-    summary:
-      status === ARTICLE_STATUSES.SUBMITTED
-        ? `Submitted "${article.title}" for editorial review`
-        : `Created draft "${article.title}"`,
-  });
-
-  return {
-    id: article._id.toString(),
-    title: article.title,
-    section: article.section,
-    language: article.language,
-    newspaper: resolvedNewspaperId ? resolvedNewspaperId.toString() : null,
-    category: resolvedCategoryId ? resolvedCategoryId.toString() : null,
-    summary: article.summary,
-    status: article.status,
-    createdAt: article.createdAt,
-    updatedAt: article.updatedAt,
-  };
-};
+export const createArticleInOrganization = async (params) =>
+  createWorkflowArticle(params);
 
 export const transitionArticleStatus = async ({
   organization,
@@ -508,80 +455,17 @@ export const transitionArticleStatus = async ({
   user,
   articleId,
   nextStatus,
-}) => {
-  const article = await Article.findOne({
-    _id: articleId,
-    organization: organization._id,
+  comment = "",
+  reason = "",
+  expectedVersion,
+}) =>
+  dispatchCanonicalStatusTransition({
+    organization,
+    membership,
+    user,
+    articleId,
+    nextStatus,
+    comment,
+    reason,
+    expectedVersion,
   });
-
-  if (!article) {
-    throw new ApiError(404, "Article not found in this organization.");
-  }
-
-  const canReview = roleHasPermission(membership.role, PERMISSIONS.ARTICLES_APPROVE);
-
-  if (!canReview) {
-    if (!article.author.equals(user._id)) {
-      throw new ApiError(
-        403,
-        "You can only submit your own articles for editorial review."
-      );
-    }
-
-    if (
-      ![ARTICLE_STATUSES.DRAFT, ARTICLE_STATUSES.SUBMITTED].includes(nextStatus)
-    ) {
-      throw new ApiError(
-        403,
-        "Only Editors or Admins can review, approve, reject, or publish articles."
-      );
-    }
-  }
-
-  article.status = nextStatus;
-
-  if (
-    [
-      ARTICLE_STATUSES.UNDER_REVIEW,
-      ARTICLE_STATUSES.APPROVED,
-      ARTICLE_STATUSES.REJECTED,
-      ARTICLE_STATUSES.PUBLISHED,
-    ].includes(nextStatus)
-  ) {
-    article.reviewedBy = user._id;
-  }
-
-  if (
-    [ARTICLE_STATUSES.APPROVED, ARTICLE_STATUSES.PUBLISHED].includes(
-      nextStatus
-    ) &&
-    article.aiMetadata?.isAiGenerated &&
-    !article.aiMetadata.humanVerifiedAt
-  ) {
-    article.aiMetadata.humanVerifiedBy = user._id;
-    article.aiMetadata.humanVerifiedAt = new Date();
-  }
-
-  if (nextStatus === ARTICLE_STATUSES.PUBLISHED && !article.publishedAt) {
-    article.publishedAt = new Date();
-  }
-
-  await article.save();
-
-  await EditorialActivity.create({
-    organization: organization._id,
-    actor: user._id,
-    article: article._id,
-    action: `article_${nextStatus.toLowerCase().replace(/\s+/g, "_")}`,
-    summary: `Moved "${article.title}" to ${nextStatus}`,
-  });
-
-  return {
-    id: article._id.toString(),
-    title: article.title,
-    section: article.section,
-    status: article.status,
-    publishedAt: article.publishedAt,
-    updatedAt: article.updatedAt,
-  };
-};

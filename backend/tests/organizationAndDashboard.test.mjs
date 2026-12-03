@@ -245,6 +245,7 @@ test("Multi-tenant Organizations & Newsroom Dashboard APIs", async (t) => {
       {
         title: "Port Logistics Investigation",
         section: "Markets",
+        content: "Detailed port logistics supply chain reporting for Meridian Press.",
         status: ARTICLE_STATUSES.DRAFT,
       },
       { headers: { "X-Organization-Id": orgAId } }
@@ -288,8 +289,17 @@ test("Multi-tenant Organizations & Newsroom Dashboard APIs", async (t) => {
     assert.equal(promoteRes.status, 200);
     assert.equal(promoteRes.body.data.member.role, USER_ROLES.EDITOR);
 
-    // Now as Editor in Org A, Bob CAN approve & publish the article
-    const approveRes = await clientB.request(
+    // Phase 11 security hardening: even after promotion to Editor, Bob CANNOT self-approve his own article (403).
+    const selfApproveBlocked = await clientB.request(
+      "PATCH",
+      `/api/dashboard/articles/${bobArticleId}/status`,
+      { status: ARTICLE_STATUSES.APPROVED },
+      { headers: { "X-Organization-Id": orgAId } }
+    );
+    assert.equal(selfApproveBlocked.status, 403);
+
+    // Independent reviewer Alice (Org A Admin) approves & publishes Bob's submitted article cleanly
+    const approveRes = await clientA.request(
       "PATCH",
       `/api/dashboard/articles/${bobArticleId}/status`,
       { status: ARTICLE_STATUSES.APPROVED },
@@ -297,7 +307,7 @@ test("Multi-tenant Organizations & Newsroom Dashboard APIs", async (t) => {
     );
     assert.equal(approveRes.status, 200);
 
-    const publishRes = await clientB.request(
+    const publishRes = await clientA.request(
       "PATCH",
       `/api/dashboard/articles/${bobArticleId}/status`,
       { status: ARTICLE_STATUSES.PUBLISHED },
@@ -335,7 +345,8 @@ test("Multi-tenant Organizations & Newsroom Dashboard APIs", async (t) => {
       { headers: { "X-Organization-Id": orgAId } }
     );
     assert.equal(wfA.status, 200);
-    assert.equal(wfA.body.data.stages.length, 6);
+    // Phase 11 adds "Changes Requested" to the canonical editorial workflow stages (7 total).
+    assert.equal(wfA.body.data.stages.length, 7);
     assert.equal(wfA.body.data.chartSeries.length, 7);
 
     const actA = await clientA.request(

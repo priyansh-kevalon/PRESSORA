@@ -43,6 +43,12 @@ const organizationSchema = new mongoose.Schema(
       enum: Object.values(ORGANIZATION_STATUSES),
       default: ORGANIZATION_STATUSES.ACTIVE,
     },
+    editorialPolicy: {
+      requireVerificationSignOffForApproval: {
+        type: Boolean,
+        default: false,
+      },
+    },
   },
   {
     timestamps: true,
@@ -63,6 +69,11 @@ organizationSchema.methods.toSafeObject = function toSafeObject() {
     logo: this.logo,
     owner: this.owner?._id ? this.owner._id.toString() : this.owner?.toString(),
     status: this.status,
+    editorialPolicy: {
+      requireVerificationSignOffForApproval: Boolean(
+        this.editorialPolicy?.requireVerificationSignOffForApproval
+      ),
+    },
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

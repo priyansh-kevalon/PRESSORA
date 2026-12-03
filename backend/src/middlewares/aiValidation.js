@@ -222,5 +222,10 @@ export const validateUpdateAiArticle = [
   body("language").optional().trim().isLength({ min: 2, max: 60 }),
   body("newspaperId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   body("categoryId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
+  body("status").optional().isIn(Object.values(ARTICLE_STATUSES)),
+  body("expectedVersion")
+    .optional({ values: "undefined" })
+    .isInt({ min: 0 })
+    .withMessage("expectedVersion must be a non-negative integer"),
   handleValidationErrors,
 ];

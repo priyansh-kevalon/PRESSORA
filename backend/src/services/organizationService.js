@@ -175,6 +175,20 @@ export const updateOrganizationDetails = async (organization, updates, actorId) 
   if (updates.status !== undefined) {
     organization.status = updates.status;
   }
+  if (
+    updates.editorialPolicy &&
+    typeof updates.editorialPolicy === "object" &&
+    updates.editorialPolicy.requireVerificationSignOffForApproval !== undefined
+  ) {
+    organization.editorialPolicy = {
+      ...(organization.editorialPolicy?.toObject?.() ||
+        organization.editorialPolicy ||
+        {}),
+      requireVerificationSignOffForApproval: Boolean(
+        updates.editorialPolicy.requireVerificationSignOffForApproval
+      ),
+    };
+  }
 
   await organization.save();
 

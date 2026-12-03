@@ -692,7 +692,7 @@ test("Phase 8 AI Newsroom, Mocked Provider Services, Security & Workflow Integra
     assert.equal(org2DupRes.status, 200);
     assert.equal(org2DupRes.body.data.report.hasPotentialDuplicates, false);
 
-    // Editor approves the AI-generated article -> humanVerifiedAt stamped
+    // Editor approves the AI-generated article -> editorial status transitions without fabricating Phase 10 verification sign-off
     const approveRes = await org1Editor.client.request(
       "PATCH",
       `/api/dashboard/articles/${savedAiArticleId}/status`,
@@ -703,8 +703,8 @@ test("Phase 8 AI Newsroom, Mocked Provider Services, Security & Workflow Integra
 
     const dbArt = await Article.findById(savedAiArticleId);
     assert.equal(dbArt.status, ARTICLE_STATUSES.APPROVED);
-    assert.ok(dbArt.aiMetadata.humanVerifiedAt);
-    assert.equal(dbArt.aiMetadata.humanVerifiedBy.toString(), org1Editor.user.id);
+    assert.equal(dbArt.aiMetadata.humanVerifiedAt, null);
+    assert.equal(dbArt.aiMetadata.humanVerifiedBy, null);
 
     // Article hydration endpoint enforces tenant isolation
     const loadSameOrg = await org1Editor.client.request(
