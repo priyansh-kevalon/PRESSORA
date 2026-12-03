@@ -11,7 +11,9 @@ import { protect } from "../middlewares/authMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
 import {
   validateCollectedNewsIdParam,
+  validateListCollectedNewsQuery,
   validateReviewCollectedNews,
+  validateSendToAiNewsroom,
 } from "../middlewares/newsSourceValidation.js";
 import {
   authorizeOrganizationPermissions,
@@ -31,6 +33,7 @@ router.get(
 router.get(
   "/",
   authorizeOrganizationPermissions(PERMISSIONS.COLLECTED_NEWS_VIEW),
+  validateListCollectedNewsQuery,
   getCollectedNewsList
 );
 
@@ -56,7 +59,7 @@ router.post(
     PERMISSIONS.COLLECTED_NEWS_VIEW,
     PERMISSIONS.ARTICLES_CREATE
   ),
-  validateCollectedNewsIdParam,
+  validateSendToAiNewsroom,
   sendToAiNewsroom
 );
 

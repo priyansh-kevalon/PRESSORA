@@ -594,4 +594,158 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
     const aDel = await adminClient.delete(`/api/news-sources/${flakySourceId}`);
     assert.equal(aDel.status, 200);
   });
+
+  await t.test("6. Priority 1: Regex escaping, query validation, Draft reuse, override validation & org isolation", async () => {
+    // 1. Regex metacharacter search ("C++ (2026)") on both sources and collected news
+    const cppSourceRes = await adminClient.post("/api/news-sources", {
+      name: "C++ (2026) Tech Gazette",
+      sourceType: "manual_entry",
+      category: "Technology",
+      language: "English",
+    });
+    assert.equal(cppSourceRes.status, 201);
+
+    const cppItemRes = await journalistClient.post("/api/news-import/manual", {
+      headline: "C++ (2026) Compiler Standard Released for News Engines",
+      excerpt: "Modern C++ (2026) features improve backend reliability.",
+      category: "Technology",
+      language: "English",
+    });
+    assert.equal(cppItemRes.status, 201);
+    const cppItemId = cppItemRes.body.data.item._id;
+
+    const srcSearchRes = await journalistClient.get(
+      `/api/news-sources?search=${encodeURIComponent("C++ (2026)")}`
+    );
+    assert.equal(srcSearchRes.status, 200);
+    assert.equal(srcSearchRes.body.data.sources.length, 1);
+
+    const colSearchRes = await journalistClient.get(
+      `/api/collected-news?search=${encodeURIComponent("C++ (2026)")}&category=${encodeURIComponent("Tech")}`
+    );
+    assert.equal(colSearchRes.status, 200);
+    assert.equal(colSearchRes.body.data.items.length, 1);
+
+    // 2. Invalid sourceId -> 400
+    const badSourceIdRes = await journalistClient.get(
+      "/api/collected-news?sourceId=not-a-valid-objectid"
+    );
+    assert.equal(badSourceIdRes.status, 400);
+
+    // 3. Invalid dateFrom / dateTo & filter enums -> 400
+    const badDateFrom = await journalistClient.get(
+      "/api/collected-news?dateFrom=not-a-date"
+    );
+    assert.equal(badDateFrom.status, 400);
+
+    const badDateTo = await journalistClient.get(
+      "/api/collected-news?dateTo=2026-99-99"
+    );
+    assert.equal(badDateTo.status, 400);
+
+    const badEnumFilter = await journalistClient.get(
+      "/api/collected-news?verificationStatus=bogus_status"
+    );
+    assert.equal(badEnumFilter.status, 400);
+
+    const validFiltered = await journalistClient.get(
+      "/api/collected-news?dateFrom=2026-01-01&dateTo=2027-12-31&verificationStatus=pending"
+    );
+    assert.equal(validFiltered.status, 200);
+
+    // 4. Invalid history status -> 400; valid status -> 200
+    const badHistStatus = await journalistClient.get(
+      `/api/news-sources/${rssSourceId}/history?status=invalid_state`
+    );
+    assert.equal(badHistStatus.status, 400);
+
+    const validHistStatus = await journalistClient.get(
+      `/api/news-sources/${rssSourceId}/history?status=success`
+    );
+    assert.equal(validHistStatus.status, 200);
+
+    // 5 & 6. Existing linked Draft reuse & duplicate Draft prevention
+    const countBefore = await Article.countDocuments({ organization: orgA._id });
+    const firstSend = await journalistClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      {}
+    );
+    assert.equal(firstSend.status, 201);
+    assert.equal(firstSend.body.data.reusedExistingDraft, false);
+    const firstDraftId = firstSend.body.data.article._id;
+
+    const secondSend = await journalistClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      {}
+    );
+    assert.equal(secondSend.status, 200);
+    assert.equal(secondSend.body.data.reusedExistingDraft, true);
+    assert.equal(secondSend.body.data.article._id, firstDraftId);
+
+    const countAfterReuse = await Article.countDocuments({ organization: orgA._id });
+    assert.equal(countAfterReuse, countBefore + 1);
+
+    // 8. Invalid override fields -> 400
+    const badTitleOverride = await journalistClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      { title: "ab" }
+    );
+    assert.equal(badTitleOverride.status, 400);
+
+    const badForceFlag = await journalistClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      { forceNewDraft: "yes" }
+    );
+    assert.equal(badForceFlag.status, 400);
+
+    const badSectionOverride = await journalistClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      { section: "A" }
+    );
+    assert.equal(badSectionOverride.status, 400);
+
+    // 7. Valid overrides + explicit forceNewDraft: true
+    const forcedDraft = await journalistClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      {
+        title: "C++ 2026 Editorial Brief",
+        section: "Engineering",
+        language: "English",
+        forceNewDraft: true,
+      }
+    );
+    assert.equal(forcedDraft.status, 201);
+    assert.equal(forcedDraft.body.data.reusedExistingDraft, false);
+    assert.notEqual(forcedDraft.body.data.article._id, firstDraftId);
+    assert.equal(forcedDraft.body.data.article.title, "C++ 2026 Editorial Brief");
+    assert.equal(forcedDraft.body.data.article.section, "Engineering");
+    assert.equal(forcedDraft.body.data.article.status, ARTICLE_STATUSES.DRAFT);
+
+    // 9. Organization isolation during Draft reuse
+    const orgBCrossSend = await orgBClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      {}
+    );
+    assert.equal(orgBCrossSend.status, 404);
+
+    // Even if linkedArticle referenced an Org B article, Org A never reuses across tenant boundary
+    const orgBArticle = await Article.create({
+      organization: orgB._id,
+      author: orgBAdminUser._id,
+      title: "Org B Secret Story",
+      status: ARTICLE_STATUSES.DRAFT,
+    });
+    await CollectedNews.updateOne(
+      { _id: cppItemId },
+      { $set: { linkedArticle: orgBArticle._id } }
+    );
+
+    const isolatedSend = await journalistClient.post(
+      `/api/collected-news/${cppItemId}/send-to-newsroom`,
+      {}
+    );
+    assert.equal(isolatedSend.status, 201);
+    assert.notEqual(isolatedSend.body.data.article._id, orgBArticle._id.toString());
+    assert.equal(isolatedSend.body.data.article.status, ARTICLE_STATUSES.DRAFT);
+  });
 });

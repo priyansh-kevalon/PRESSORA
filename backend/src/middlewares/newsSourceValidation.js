@@ -1,9 +1,10 @@
-import { body, param } from "express-validator";
+import { body, param, query } from "express-validator";
 import {
   COLLECTED_DUPLICATE_STATUSES,
   COLLECTED_IMPORT_STATUSES,
   COLLECTED_VERIFICATION_STATUSES,
 } from "../models/CollectedNews.js";
+import { FETCH_HISTORY_STATUSES } from "../models/NewsFetchHistory.js";
 import {
   NEWS_SOURCE_TYPES,
   SOURCE_RELIABILITY_RATINGS,
@@ -15,6 +16,7 @@ const RELIABILITY_VALUES = Object.values(SOURCE_RELIABILITY_RATINGS);
 const VERIFICATION_VALUES = Object.values(COLLECTED_VERIFICATION_STATUSES);
 const DUPLICATE_VALUES = Object.values(COLLECTED_DUPLICATE_STATUSES);
 const IMPORT_STATUS_VALUES = Object.values(COLLECTED_IMPORT_STATUSES);
+const HISTORY_STATUS_VALUES = Object.values(FETCH_HISTORY_STATUSES);
 
 export const validateSourceIdParam = [
   param("id").isMongoId().withMessage("Invalid news source ID"),
@@ -161,5 +163,111 @@ export const validateImportManual = [
   body("category").optional().trim().isLength({ max: 60 }),
   body("language").optional().trim().isLength({ max: 60 }),
   body("author").optional().trim().isLength({ max: 160 }),
+  handleValidationErrors,
+];
+
+export const validateListCollectedNewsQuery = [
+  query("sourceId")
+    .optional({ checkFalsy: true })
+    .isMongoId()
+    .withMessage("Invalid source ID filter"),
+  query("dateFrom")
+    .optional({ checkFalsy: true })
+    .isISO8601({ strict: true })
+    .withMessage("dateFrom must be a valid ISO 8601 date"),
+  query("dateTo")
+    .optional({ checkFalsy: true })
+    .isISO8601({ strict: true })
+    .withMessage("dateTo must be a valid ISO 8601 date"),
+  query("verificationStatus")
+    .optional({ checkFalsy: true })
+    .isIn(VERIFICATION_VALUES)
+    .withMessage(
+      `verificationStatus must be one of: ${VERIFICATION_VALUES.join(", ")}`
+    ),
+  query("importStatus")
+    .optional({ checkFalsy: true })
+    .isIn(IMPORT_STATUS_VALUES)
+    .withMessage(
+      `importStatus must be one of: ${IMPORT_STATUS_VALUES.join(", ")}`
+    ),
+  query("duplicateStatus")
+    .optional({ checkFalsy: true })
+    .isIn(DUPLICATE_VALUES)
+    .withMessage(
+      `duplicateStatus must be one of: ${DUPLICATE_VALUES.join(", ")}`
+    ),
+  query("sortBy")
+    .optional({ checkFalsy: true })
+    .isIn(["createdAt", "publishedAt", "headline", "category"])
+    .withMessage(
+      "sortBy must be one of: createdAt, publishedAt, headline, category"
+    ),
+  query("sortOrder")
+    .optional({ checkFalsy: true })
+    .isIn(["asc", "desc"])
+    .withMessage("sortOrder must be asc or desc"),
+  query("search")
+    .optional()
+    .isString()
+    .isLength({ max: 120 })
+    .withMessage("Search query cannot exceed 120 characters"),
+  query("category")
+    .optional()
+    .isString()
+    .isLength({ max: 60 })
+    .withMessage("Category filter cannot exceed 60 characters"),
+  query("language")
+    .optional()
+    .isString()
+    .isLength({ max: 60 })
+    .withMessage("Language filter cannot exceed 60 characters"),
+  query("location")
+    .optional()
+    .isString()
+    .isLength({ max: 140 })
+    .withMessage("Location filter cannot exceed 140 characters"),
+  query("page").optional({ checkFalsy: true }).isInt({ min: 1, max: 10000 }),
+  query("limit").optional({ checkFalsy: true }).isInt({ min: 1, max: 100 }),
+  handleValidationErrors,
+];
+
+export const validateSourceHistoryQuery = [
+  param("id").isMongoId().withMessage("Invalid news source ID"),
+  query("status")
+    .optional({ checkFalsy: true })
+    .isIn(HISTORY_STATUS_VALUES)
+    .withMessage(
+      `History status must be one of: ${HISTORY_STATUS_VALUES.join(", ")}`
+    ),
+  query("page").optional({ checkFalsy: true }).isInt({ min: 1, max: 10000 }),
+  query("limit").optional({ checkFalsy: true }).isInt({ min: 1, max: 100 }),
+  handleValidationErrors,
+];
+
+export const validateSendToAiNewsroom = [
+  param("id").isMongoId().withMessage("Invalid collected news ID"),
+  body("title")
+    .optional({ nullable: true, checkFalsy: true })
+    .isString()
+    .trim()
+    .isLength({ min: 3, max: 200 })
+    .withMessage("Title override must be between 3 and 200 characters"),
+  body("section")
+    .optional({ nullable: true, checkFalsy: true })
+    .isString()
+    .trim()
+    .isLength({ min: 2, max: 60 })
+    .withMessage("Section override must be between 2 and 60 characters"),
+  body("language")
+    .optional({ nullable: true, checkFalsy: true })
+    .isString()
+    .trim()
+    .isLength({ min: 2, max: 60 })
+    .withMessage("Language override must be between 2 and 60 characters"),
+  body("forceNewDraft")
+    .optional()
+    .isBoolean({ strict: true })
+    .withMessage("forceNewDraft must be a boolean"),
   handleValidationErrors,
 ];

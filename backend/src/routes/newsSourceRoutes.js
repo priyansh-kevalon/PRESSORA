@@ -16,6 +16,7 @@ import { protect } from "../middlewares/authMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
 import {
   validateCreateNewsSource,
+  validateSourceHistoryQuery,
   validateSourceIdParam,
   validateUpdateNewsSource,
   validateVerifySourceReliability,
@@ -102,7 +103,7 @@ router.patch(
 router.get(
   "/:id/history",
   authorizeOrganizationPermissions(PERMISSIONS.SOURCES_VIEW),
-  validateSourceIdParam,
+  validateSourceHistoryQuery,
   getSourceFetchHistory
 );
 

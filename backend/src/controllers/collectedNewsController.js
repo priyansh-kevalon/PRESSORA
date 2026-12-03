@@ -53,11 +53,10 @@ export const sendToAiNewsroom = asyncHandler(async (req, res) => {
     actorId: req.user._id,
     overrides: req.body || {},
   });
-  res.status(201).json(
-    new ApiResponse(
-      201,
-      result,
-      "Draft article created in AI Newsroom with source attribution"
-    )
-  );
+  const statusCode = result.reusedExistingDraft ? 200 : 201;
+  const message = result.reusedExistingDraft
+    ? "Existing linked draft returned from AI Newsroom"
+    : "Draft article created in AI Newsroom with source attribution";
+
+  res.status(statusCode).json(new ApiResponse(statusCode, result, message));
 });

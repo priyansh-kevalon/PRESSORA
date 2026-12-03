@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   CopyCheck,
   Download,
   ExternalLink,
   Eye,
+  Filter,
   Newspaper,
+  RotateCcw,
   Rss,
   Search,
   Sparkles,
@@ -38,9 +40,40 @@ const DUP_BADGES = {
   reviewed_distinct: "bg-emerald-100 text-emerald-700",
 };
 
+const CATEGORY_OPTIONS = [
+  "General",
+  "Politics",
+  "Business",
+  "Technology",
+  "Health",
+  "Environment",
+  "Sports",
+  "Education",
+  "Local",
+  "World",
+  "Culture",
+];
+
+const LANGUAGE_OPTIONS = ["English", "Gujarati", "Hindi", "Marathi", "Other"];
+
+const buildDefaultFilters = (initialSourceId = "") => ({
+  search: "",
+  sourceId: initialSourceId,
+  category: "",
+  language: "",
+  location: "",
+  dateFrom: "",
+  dateTo: "",
+  verificationStatus: "",
+  importStatus: "",
+  duplicateStatus: "",
+  sortBy: "createdAt",
+  sortOrder: "desc",
+});
+
 const CollectedNewsPage = () => {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const initialSourceParam = searchParams.get("sourceId") || "";
   const { activeOrganization, activeRole } = useOrganization();
   const orgId = activeOrganization?.id || "";
 
@@ -48,10 +81,9 @@ const CollectedNewsPage = () => {
     activeRole,
     PERMISSIONS.COLLECTED_NEWS_MANAGE
   );
-  const canSendToNewsroom = hasRolePermission(
-    activeRole,
-    PERMISSIONS.ARTICLES_CREATE
-  );
+  const canSendToNewsroom =
+    hasRolePermission(activeRole, PERMISSIONS.COLLECTED_NEWS_VIEW) &&
+    hasRolePermission(activeRole, PERMISSIONS.ARTICLES_CREATE);
 
   const [items, setItems] = useState([]);
   const [sources, setSources] = useState([]);
@@ -59,20 +91,20 @@ const CollectedNewsPage = () => {
   const [showDuplicatesPanel, setShowDuplicatesPanel] = useState(false);
   const [pagination, setPagination] = useState({ page: 1, pages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState({ type: "", message: "" });
-
-  const [filters, setFilters] = useState({
-    search: "",
-    sourceId: searchParams.get("sourceId") || "",
-    category: "",
-    language: "",
-    location: "",
-    verificationStatus: "",
-    importStatus: "",
-    dateFrom: "",
-    dateTo: "",
-    page: 1,
+  const [feedback, setFeedback] = useState({
+    type: "",
+    message: "",
+    actionUrl: "",
+    actionLabel: "",
   });
+
+  const [draftFilters, setDraftFilters] = useState(() =>
+    buildDefaultFilters(initialSourceParam)
+  );
+  const [appliedFilters, setAppliedFilters] = useState(() => ({
+    ...buildDefaultFilters(initialSourceParam),
+    page: 1,
+  }));
 
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [detailGroupMembers, setDetailGroupMembers] = useState([]);
@@ -82,7 +114,9 @@ const CollectedNewsPage = () => {
     verificationNotes: "",
     category: "",
   });
-  const [busyAction, setBusyAction] = useState(false);
+  const [modalError, setModalError] = useState("");
+  const [savingReview, setSavingReview] = useState(false);
+  const [sendingItemId, setSendingItemId] = useState("");
 
   const loadData = useCallback(async () => {
     if (!orgId) {
@@ -91,8 +125,14 @@ const CollectedNewsPage = () => {
     }
     setLoading(true);
     try {
+      const cleanParams = Object.fromEntries(
+        Object.entries({ ...appliedFilters, limit: 12 }).filter(
+          ([, val]) => val !== "" && val !== null && val !== undefined
+        )
+      );
+
       const [listRes, sourcesRes, dupRes] = await Promise.all([
-        fetchCollectedNews({ ...filters, limit: 12 }),
+        fetchCollectedNews(cleanParams),
         fetchNewsSources({ limit: 50 }),
         fetchCollectedDuplicateGroups(),
       ]);
@@ -105,19 +145,64 @@ const CollectedNewsPage = () => {
     } catch (err) {
       setFeedback({
         type: "error",
-        message:
-          err?.message || "Failed to load collected news.",
+        message: err?.message || "Failed to load collected news.",
+        actionUrl: "",
+        actionLabel: "",
       });
     } finally {
       setLoading(false);
     }
-  }, [orgId, filters]);
+  }, [orgId, appliedFilters]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  const handleApplyFilters = (e) => {
+    e?.preventDefault();
+    if (
+      draftFilters.dateFrom &&
+      draftFilters.dateTo &&
+      draftFilters.dateFrom > draftFilters.dateTo
+    ) {
+      setFeedback({
+        type: "error",
+        message: "Date From cannot be later than Date To.",
+        actionUrl: "",
+        actionLabel: "",
+      });
+      return;
+    }
+
+    setFeedback({ type: "", message: "", actionUrl: "", actionLabel: "" });
+    setAppliedFilters({
+      ...draftFilters,
+      page: 1,
+    });
+  };
+
+  const handleClearFilters = () => {
+    const reset = buildDefaultFilters("");
+    setDraftFilters(reset);
+    setAppliedFilters({
+      ...reset,
+      page: 1,
+    });
+    setFeedback({ type: "", message: "", actionUrl: "", actionLabel: "" });
+  };
+
+  const handleSortChange = (field, order) => {
+    setDraftFilters((prev) => ({ ...prev, sortBy: field, sortOrder: order }));
+    setAppliedFilters((prev) => ({
+      ...prev,
+      sortBy: field,
+      sortOrder: order,
+      page: 1,
+    }));
+  };
+
   const openDetailModal = async (item) => {
+    setModalError("");
     try {
       const res = await fetchCollectedNewsById(item._id);
       const loaded = res?.data?.item || item;
@@ -129,53 +214,85 @@ const CollectedNewsPage = () => {
         verificationNotes: loaded.verificationNotes || "",
         category: loaded.category || "General",
       });
-    } catch {
+    } catch (err) {
       setSelectedDetail(item);
       setDetailGroupMembers([]);
+      setModalError(err?.message || "Unable to refresh latest item details.");
     }
   };
 
   const handleSaveReview = async (e) => {
     e.preventDefault();
-    if (!selectedDetail) return;
-    setBusyAction(true);
+    if (!selectedDetail || savingReview) return;
+    setSavingReview(true);
+    setModalError("");
     try {
       await reviewCollectedNews(selectedDetail._id, reviewForm);
       setFeedback({
         type: "success",
         message: "Updated verification and duplicate review status.",
+        actionUrl: "",
+        actionLabel: "",
       });
       setSelectedDetail(null);
       await loadData();
     } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err?.message || "Failed to save review.",
-      });
+      setModalError(err?.message || "Failed to save review.");
     } finally {
-      setBusyAction(false);
+      setSavingReview(false);
     }
   };
 
   const handleSendToNewsroom = async (item) => {
-    setBusyAction(true);
+    if (!item?._id || sendingItemId) return;
+    setSendingItemId(item._id);
+    setModalError("");
+    setFeedback({ type: "", message: "", actionUrl: "", actionLabel: "" });
+
     try {
       const res = await sendCollectedNewsToAiNewsroom(item._id);
-      const targetUrl = res?.data?.newsroomUrl;
-      if (targetUrl) {
-        navigate(targetUrl);
-      } else {
-        await loadData();
+      const payload = res?.data || {};
+      const targetUrl =
+        payload.newsroomUrl ||
+        (payload.article?._id
+          ? `/dashboard/ai-newsroom?articleId=${payload.article._id}`
+          : "");
+      const reused = Boolean(payload.reusedExistingDraft);
+
+      if (selectedDetail?._id === item._id && payload.article) {
+        setSelectedDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                importStatus:
+                  payload.collectedNews?.importStatus || "draft_created",
+                linkedArticle: payload.article,
+              }
+            : prev
+        );
       }
+
+      await loadData();
+
+      setFeedback({
+        type: "success",
+        message: reused
+          ? `Reused existing linked Draft for "${item.headline.slice(0, 70)}".`
+          : `Created Draft in AI Newsroom for "${item.headline.slice(0, 70)}".`,
+        actionUrl: targetUrl,
+        actionLabel: reused ? "Open Existing Draft" : "Open Draft in Newsroom",
+      });
     } catch (err) {
+      const errMsg = err?.message || "Unable to send item to AI Newsroom.";
+      setModalError(errMsg);
       setFeedback({
         type: "error",
-        message:
-          err?.message ||
-          "Unable to send item to AI Newsroom.",
+        message: errMsg,
+        actionUrl: "",
+        actionLabel: "",
       });
     } finally {
-      setBusyAction(false);
+      setSendingItemId("");
     }
   };
 
@@ -189,6 +306,7 @@ const CollectedNewsPage = () => {
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs lg:flex-row lg:items-center">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-blue-700">
@@ -234,20 +352,39 @@ const CollectedNewsPage = () => {
 
       {feedback.message && (
         <div
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium ${
+          role="status"
+          className={`flex flex-col justify-between gap-2 rounded-xl border px-4 py-3 text-xs font-medium sm:flex-row sm:items-center ${
             feedback.type === "error"
               ? "border-red-200 bg-red-50 text-red-700"
               : "border-emerald-200 bg-emerald-50 text-emerald-700"
           }`}
         >
           <span>{feedback.message}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback({ type: "", message: "" })}
-            className="underline"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-3">
+            {feedback.actionUrl && (
+              <Link
+                to={feedback.actionUrl}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0B132B] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#132043]"
+              >
+                <Sparkles className="h-3 w-3 text-blue-400" />
+                {feedback.actionLabel || "Open Draft"}
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                setFeedback({
+                  type: "",
+                  message: "",
+                  actionUrl: "",
+                  actionLabel: "",
+                })
+              }
+              className="underline"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -303,77 +440,286 @@ const CollectedNewsPage = () => {
         </section>
       )}
 
-      {/* Filter Bar */}
-      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-6">
-        <div className="relative lg:col-span-2">
-          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={filters.search}
-            onChange={(e) =>
-              setFilters((p) => ({ ...p, search: e.target.value, page: 1 }))
-            }
-            placeholder="Search headlines, excerpts, authors..."
-            className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs focus:border-blue-600 focus:outline-none"
-          />
+      {/* Comprehensive Filter Bar */}
+      <form
+        onSubmit={handleApplyFilters}
+        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="collected-search"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Search Headlines, Excerpts &amp; Authors
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+              <input
+                id="collected-search"
+                type="text"
+                maxLength={120}
+                value={draftFilters.search}
+                onChange={(e) =>
+                  setDraftFilters((p) => ({ ...p, search: e.target.value }))
+                }
+                placeholder="Search keywords, headlines, authors..."
+                className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-source"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              News Source
+            </label>
+            <select
+              id="collected-source"
+              value={draftFilters.sourceId}
+              onChange={(e) =>
+                setDraftFilters((p) => ({ ...p, sourceId: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Sources</option>
+              {sources.map((src) => (
+                <option key={src._id} value={src._id}>
+                  {src.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-category"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Category
+            </label>
+            <select
+              id="collected-category"
+              value={draftFilters.category}
+              onChange={(e) =>
+                setDraftFilters((p) => ({ ...p, category: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Categories</option>
+              {CATEGORY_OPTIONS.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-language"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Language
+            </label>
+            <select
+              id="collected-language"
+              value={draftFilters.language}
+              onChange={(e) =>
+                setDraftFilters((p) => ({ ...p, language: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Languages</option>
+              {LANGUAGE_OPTIONS.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-location"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Location
+            </label>
+            <input
+              id="collected-location"
+              type="text"
+              maxLength={140}
+              value={draftFilters.location}
+              onChange={(e) =>
+                setDraftFilters((p) => ({ ...p, location: e.target.value }))
+              }
+              placeholder="City, state, or country..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-date-from"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Date From
+            </label>
+            <input
+              id="collected-date-from"
+              type="date"
+              value={draftFilters.dateFrom}
+              onChange={(e) =>
+                setDraftFilters((p) => ({ ...p, dateFrom: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-date-to"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Date To
+            </label>
+            <input
+              id="collected-date-to"
+              type="date"
+              value={draftFilters.dateTo}
+              onChange={(e) =>
+                setDraftFilters((p) => ({ ...p, dateTo: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-verification"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Verification Status
+            </label>
+            <select
+              id="collected-verification"
+              value={draftFilters.verificationStatus}
+              onChange={(e) =>
+                setDraftFilters((p) => ({
+                  ...p,
+                  verificationStatus: e.target.value,
+                }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Verification</option>
+              <option value="pending">Pending</option>
+              <option value="verified">Verified</option>
+              <option value="needs_review">Needs Review</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-import-status"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Import Status
+            </label>
+            <select
+              id="collected-import-status"
+              value={draftFilters.importStatus}
+              onChange={(e) =>
+                setDraftFilters((p) => ({ ...p, importStatus: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Import States</option>
+              <option value="collected">Collected</option>
+              <option value="draft_created">Draft Created</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-duplicate-status"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Duplicate Status
+            </label>
+            <select
+              id="collected-duplicate-status"
+              value={draftFilters.duplicateStatus}
+              onChange={(e) =>
+                setDraftFilters((p) => ({
+                  ...p,
+                  duplicateStatus: e.target.value,
+                }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Duplicate States</option>
+              <option value="unique">Unique</option>
+              <option value="possible_duplicate">Possible Duplicate</option>
+              <option value="confirmed_duplicate">Confirmed Duplicate</option>
+              <option value="reviewed_distinct">Reviewed Distinct</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="collected-sort"
+              className="mb-1 block text-[11px] font-semibold text-slate-600"
+            >
+              Sort Results
+            </label>
+            <select
+              id="collected-sort"
+              value={`${draftFilters.sortBy}:${draftFilters.sortOrder}`}
+              onChange={(e) => {
+                const [field, order] = e.target.value.split(":");
+                handleSortChange(field, order);
+              }}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="createdAt:desc">Collected Date (Newest)</option>
+              <option value="createdAt:asc">Collected Date (Oldest)</option>
+              <option value="publishedAt:desc">Published Date (Newest)</option>
+              <option value="headline:asc">Headline (A → Z)</option>
+              <option value="category:asc">Category (A → Z)</option>
+            </select>
+          </div>
         </div>
 
-        <select
-          value={filters.sourceId}
-          onChange={(e) =>
-            setFilters((p) => ({ ...p, sourceId: e.target.value, page: 1 }))
-          }
-          className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-        >
-          <option value="">All Sources</option>
-          {sources.map((src) => (
-            <option key={src._id} value={src._id}>
-              {src.name}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+          <span className="text-[11px] text-slate-500">
+            Showing {items.length} of {pagination.total} collected stories
+          </span>
 
-        <input
-          type="text"
-          value={filters.category}
-          onChange={(e) =>
-            setFilters((p) => ({ ...p, category: e.target.value, page: 1 }))
-          }
-          placeholder="Category (Politics...)"
-          className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-        />
-
-        <select
-          value={filters.verificationStatus}
-          onChange={(e) =>
-            setFilters((p) => ({
-              ...p,
-              verificationStatus: e.target.value,
-              page: 1,
-            }))
-          }
-          className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-        >
-          <option value="">All Verification</option>
-          <option value="pending">Pending</option>
-          <option value="verified">Verified</option>
-          <option value="needs_review">Needs Review</option>
-          <option value="rejected">Rejected</option>
-        </select>
-
-        <select
-          value={filters.importStatus}
-          onChange={(e) =>
-            setFilters((p) => ({ ...p, importStatus: e.target.value, page: 1 }))
-          }
-          className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-        >
-          <option value="">All Import States</option>
-          <option value="collected">Collected</option>
-          <option value="draft_created">Draft Created</option>
-          <option value="archived">Archived</option>
-        </select>
-      </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Clear Filters
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B132B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#132043]"
+            >
+              <Filter className="h-3.5 w-3.5" />
+              Apply Filters
+            </button>
+          </div>
+        </div>
+      </form>
 
       {/* Items List */}
       {loading ? (
@@ -387,113 +733,126 @@ const CollectedNewsPage = () => {
             No collected news items found
           </h3>
           <p className="mt-1 text-xs text-slate-500">
-            Fetch from a configured RSS source or import a story via URL or
-            manual desk entry.
+            Try clearing filters, fetching from a configured RSS source, or
+            importing a story manually.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {items.map((item) => (
-            <article
-              key={item._id}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition hover:border-blue-200"
-            >
-              <div>
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="font-semibold text-blue-700">
-                    {item.source?.name || item.sourceNameSnapshot || "Desk Import"}
-                  </span>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                    {item.category}
-                  </span>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
-                    {item.language}
-                  </span>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 font-semibold capitalize ${
-                      VERIFY_BADGES[item.verificationStatus] ||
-                      VERIFY_BADGES.pending
-                    }`}
-                  >
-                    {item.verificationStatus.replace("_", " ")}
-                  </span>
-                  {item.duplicateStatus !== "unique" && (
+          {items.map((item) => {
+            const isSendingThis = sendingItemId === item._id;
+            return (
+              <article
+                key={item._id}
+                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition hover:border-blue-200"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="font-semibold text-blue-700">
+                      {item.source?.name ||
+                        item.sourceNameSnapshot ||
+                        "Desk Import"}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                      {item.category}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
+                      {item.language}
+                    </span>
+                    {item.location?.label && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
+                        {item.location.label}
+                      </span>
+                    )}
                     <span
-                      className={`rounded-full px-2 py-0.5 font-semibold capitalize ${
-                        DUP_BADGES[item.duplicateStatus] || DUP_BADGES.unique
+                      className={`rounded-full border px-2 py-0.5 font-semibold capitalize ${
+                        VERIFY_BADGES[item.verificationStatus] ||
+                        VERIFY_BADGES.pending
                       }`}
                     >
-                      {item.duplicateStatus.replace("_", " ")}
+                      {item.verificationStatus.replace("_", " ")}
                     </span>
-                  )}
-                </div>
-
-                <h2 className="mt-2.5 font-serif text-base font-bold text-[#0B132B]">
-                  {item.headline}
-                </h2>
-
-                <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-600">
-                  {item.shortSummary || item.excerpt || "No excerpt available."}
-                </p>
-
-                {item.suggestedKeywords?.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {item.suggestedKeywords.slice(0, 4).map((kw) => (
+                    {item.duplicateStatus !== "unique" && (
                       <span
-                        key={kw}
-                        className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600"
+                        className={`rounded-full px-2 py-0.5 font-semibold capitalize ${
+                          DUP_BADGES[item.duplicateStatus] || DUP_BADGES.unique
+                        }`}
                       >
-                        #{kw}
+                        {item.duplicateStatus.replace("_", " ")}
                       </span>
-                    ))}
+                    )}
                   </div>
-                )}
-              </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                <span className="text-[11px] text-slate-400">
-                  {item.publishedAt
-                    ? new Date(item.publishedAt).toLocaleDateString()
-                    : new Date(item.createdAt).toLocaleDateString()}
-                  {item.importStatus === "draft_created" && " · Draft in Newsroom"}
-                </span>
+                  <h2 className="mt-2.5 font-serif text-base font-bold text-[#0B132B]">
+                    {item.headline}
+                  </h2>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openDetailModal(item)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    Inspect
-                  </button>
+                  <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-600">
+                    {item.shortSummary ||
+                      item.excerpt ||
+                      "No excerpt available."}
+                  </p>
 
-                  {item.linkedArticle?._id ? (
-                    <Link
-                      to={`/dashboard/ai-newsroom?articleId=${item.linkedArticle._id}`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Open Draft
-                    </Link>
-                  ) : (
-                    canSendToNewsroom &&
-                    item.verificationStatus !== "rejected" && (
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => handleSendToNewsroom(item)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0B132B] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#132043] disabled:opacity-50"
-                      >
-                        <Sparkles className="h-3.5 w-3.5 text-blue-400" />
-                        Send to AI Newsroom
-                      </button>
-                    )
+                  {item.suggestedKeywords?.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {item.suggestedKeywords.slice(0, 4).map((kw) => (
+                        <span
+                          key={kw}
+                          className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600"
+                        >
+                          #{kw}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </div>
-              </div>
-            </article>
-          ))}
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                  <span className="text-[11px] text-slate-400">
+                    {item.publishedAt
+                      ? new Date(item.publishedAt).toLocaleDateString()
+                      : new Date(item.createdAt).toLocaleDateString()}
+                    {item.importStatus === "draft_created" &&
+                      " · Draft in Newsroom"}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openDetailModal(item)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Inspect
+                    </button>
+
+                    {item.linkedArticle?._id ? (
+                      <Link
+                        to={`/dashboard/ai-newsroom?articleId=${item.linkedArticle._id}`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Open Draft
+                      </Link>
+                    ) : (
+                      canSendToNewsroom &&
+                      item.verificationStatus !== "rejected" && (
+                        <button
+                          type="button"
+                          disabled={Boolean(sendingItemId)}
+                          onClick={() => handleSendToNewsroom(item)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0B132B] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#132043] disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+                          {isSendingThis ? "Sending..." : "Send to AI Newsroom"}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -509,7 +868,10 @@ const CollectedNewsPage = () => {
               type="button"
               disabled={pagination.page <= 1}
               onClick={() =>
-                setFilters((p) => ({ ...p, page: Math.max(1, p.page - 1) }))
+                setAppliedFilters((p) => ({
+                  ...p,
+                  page: Math.max(1, p.page - 1),
+                }))
               }
               className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
             >
@@ -518,7 +880,9 @@ const CollectedNewsPage = () => {
             <button
               type="button"
               disabled={pagination.page >= pagination.pages}
-              onClick={() => setFilters((p) => ({ ...p, page: p.page + 1 }))}
+              onClick={() =>
+                setAppliedFilters((p) => ({ ...p, page: p.page + 1 }))
+              }
               className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
             >
               Next
@@ -545,6 +909,7 @@ const CollectedNewsPage = () => {
               </div>
               <button
                 type="button"
+                aria-label="Close detail modal"
                 onClick={() => setSelectedDetail(null)}
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
               >
@@ -553,6 +918,12 @@ const CollectedNewsPage = () => {
             </div>
 
             <div className="space-y-4 p-6 text-xs">
+              {modalError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+                  {modalError}
+                </div>
+              )}
+
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="font-semibold text-[#0B132B]">
                   Permitted Source Excerpt / Content
@@ -586,6 +957,11 @@ const CollectedNewsPage = () => {
                   </strong>{" "}
                   · {selectedDetail.aiMetadata?.note}
                 </p>
+                {selectedDetail.location?.label && (
+                  <p className="mt-1 text-slate-600">
+                    Location: <strong>{selectedDetail.location.label}</strong>
+                  </p>
+                )}
               </div>
 
               {(selectedDetail.duplicateMatches?.length > 0 ||
@@ -604,6 +980,47 @@ const CollectedNewsPage = () => {
                 </div>
               )}
 
+              {/* Separate Send to AI Newsroom action block (Role-decoupled from Review Management) */}
+              {canSendToNewsroom &&
+                selectedDetail.verificationStatus !== "rejected" && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 p-4">
+                    <div>
+                      <p className="font-semibold text-[#0B132B]">
+                        Editorial Drafting Workspace
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        {selectedDetail.linkedArticle?._id
+                          ? "A linked Draft already exists in AI Newsroom."
+                          : "Create a Draft article in AI Newsroom with preserved source attribution."}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedDetail.linkedArticle?._id ? (
+                        <Link
+                          to={`/dashboard/ai-newsroom?articleId=${selectedDetail.linkedArticle._id}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Open Linked Draft
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(sendingItemId)}
+                          onClick={() => handleSendToNewsroom(selectedDetail)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {sendingItemId === selectedDetail._id
+                            ? "Sending to Newsroom..."
+                            : "Send to AI Newsroom"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
               {canManageReview && (
                 <form
                   onSubmit={handleSaveReview}
@@ -614,10 +1031,14 @@ const CollectedNewsPage = () => {
                   </h3>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1 block font-medium text-slate-600">
+                      <label
+                        htmlFor="review-verification-status"
+                        className="mb-1 block font-medium text-slate-600"
+                      >
                         Verification
                       </label>
                       <select
+                        id="review-verification-status"
                         value={reviewForm.verificationStatus}
                         onChange={(e) =>
                           setReviewForm((p) => ({
@@ -635,10 +1056,14 @@ const CollectedNewsPage = () => {
                     </div>
 
                     <div>
-                      <label className="mb-1 block font-medium text-slate-600">
+                      <label
+                        htmlFor="review-duplicate-status"
+                        className="mb-1 block font-medium text-slate-600"
+                      >
                         Duplicate Status
                       </label>
                       <select
+                        id="review-duplicate-status"
                         value={reviewForm.duplicateStatus}
                         onChange={(e) =>
                           setReviewForm((p) => ({
@@ -662,10 +1087,14 @@ const CollectedNewsPage = () => {
                     </div>
 
                     <div>
-                      <label className="mb-1 block font-medium text-slate-600">
+                      <label
+                        htmlFor="review-category"
+                        className="mb-1 block font-medium text-slate-600"
+                      >
                         Category
                       </label>
                       <input
+                        id="review-category"
                         type="text"
                         value={reviewForm.category}
                         onChange={(e) =>
@@ -680,10 +1109,14 @@ const CollectedNewsPage = () => {
                   </div>
 
                   <div>
-                    <label className="mb-1 block font-medium text-slate-600">
+                    <label
+                      htmlFor="review-notes"
+                      className="mb-1 block font-medium text-slate-600"
+                    >
                       Editorial Notes
                     </label>
                     <input
+                      id="review-notes"
                       type="text"
                       value={reviewForm.verificationNotes}
                       onChange={(e) =>
@@ -697,27 +1130,14 @@ const CollectedNewsPage = () => {
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                  <div className="flex justify-end pt-2">
                     <button
                       type="submit"
-                      disabled={busyAction}
+                      disabled={savingReview}
                       className="rounded-xl bg-[#0B132B] px-4 py-2 font-semibold text-white hover:bg-[#132043] disabled:opacity-50"
                     >
-                      Save Review
+                      {savingReview ? "Saving..." : "Save Review"}
                     </button>
-
-                    {canSendToNewsroom &&
-                      selectedDetail.verificationStatus !== "rejected" && (
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => handleSendToNewsroom(selectedDetail)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          Send to AI Newsroom
-                        </button>
-                      )}
                   </div>
                 </form>
               )}

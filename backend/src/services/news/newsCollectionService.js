@@ -17,6 +17,7 @@ import NewsSource, {
   SOURCE_FETCH_STATUSES,
 } from "../../models/NewsSource.js";
 import ApiError from "../../utils/ApiError.js";
+import { buildSafeRegexFilter } from "../../utils/regexHelper.js";
 import { computeTextSimilarity } from "../ai/aiDuplicateService.js";
 import { fetchSafeExternalText } from "../ai/urlFetcher.js";
 import { enrichCollectedNewsMetadata } from "./newsCategorizationHelper.js";
@@ -637,31 +638,42 @@ export const listCollectedNews = async (organizationId, query = {}) => {
   const filter = { organization: organizationId };
 
   if (sourceId) filter.source = sourceId;
-  if (category) filter.category = { $regex: category, $options: "i" };
-  if (language) filter.language = { $regex: language, $options: "i" };
-  if (location) filter["location.label"] = { $regex: location, $options: "i" };
+  const safeCategoryRegex = buildSafeRegexFilter(category, 60);
+  if (safeCategoryRegex) filter.category = safeCategoryRegex;
+  const safeLanguageRegex = buildSafeRegexFilter(language, 60);
+  if (safeLanguageRegex) filter.language = safeLanguageRegex;
+  const safeLocationRegex = buildSafeRegexFilter(location, 140);
+  if (safeLocationRegex) filter["location.label"] = safeLocationRegex;
   if (verificationStatus) filter.verificationStatus = verificationStatus;
   if (importStatus) filter.importStatus = importStatus;
   if (duplicateStatus) filter.duplicateStatus = duplicateStatus;
 
   if (dateFrom || dateTo) {
     filter.createdAt = {};
-    if (dateFrom) filter.createdAt.$gte = new Date(dateFrom);
+    if (dateFrom) {
+      const start = new Date(dateFrom);
+      if (!Number.isNaN(start.getTime())) filter.createdAt.$gte = start;
+    }
     if (dateTo) {
       const end = new Date(dateTo);
-      end.setHours(23, 59, 59, 999);
-      filter.createdAt.$lte = end;
+      if (!Number.isNaN(end.getTime())) {
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
+    }
+    if (Object.keys(filter.createdAt).length === 0) {
+      delete filter.createdAt;
     }
   }
 
-  if (search && String(search).trim()) {
-    const regex = { $regex: String(search).trim(), $options: "i" };
+  const safeSearchRegex = buildSafeRegexFilter(search, 120);
+  if (safeSearchRegex) {
     filter.$or = [
-      { headline: regex },
-      { excerpt: regex },
-      { shortSummary: regex },
-      { sourceNameSnapshot: regex },
-      { author: regex },
+      { headline: safeSearchRegex },
+      { excerpt: safeSearchRegex },
+      { shortSummary: safeSearchRegex },
+      { sourceNameSnapshot: safeSearchRegex },
+      { author: safeSearchRegex },
     ];
   }
 
@@ -827,6 +839,23 @@ export const sendCollectedNewsToAiNewsroom = async ({
     );
   }
 
+  const forceNewDraft = overrides?.forceNewDraft === true;
+  if (item.linkedArticle && !forceNewDraft) {
+    const existingArticle = await Article.findOne({
+      _id: item.linkedArticle,
+      organization: organizationId,
+    });
+
+    if (existingArticle) {
+      return {
+        article: existingArticle,
+        collectedNews: item,
+        reusedExistingDraft: true,
+        newsroomUrl: `/dashboard/ai-newsroom?articleId=${existingArticle._id}&collectedNewsId=${item._id}`,
+      };
+    }
+  }
+
   const draftContent =
     (item.content && item.content.trim()) ||
     item.excerpt ||
@@ -874,6 +903,7 @@ export const sendCollectedNewsToAiNewsroom = async ({
   return {
     article: draftArticle,
     collectedNews: item,
+    reusedExistingDraft: false,
     newsroomUrl: `/dashboard/ai-newsroom?articleId=${draftArticle._id}&collectedNewsId=${item._id}`,
   };
 };

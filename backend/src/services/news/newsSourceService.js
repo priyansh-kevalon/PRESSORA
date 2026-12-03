@@ -10,6 +10,7 @@ import NewsSource, {
   SOURCE_RELIABILITY_RATINGS,
 } from "../../models/NewsSource.js";
 import ApiError from "../../utils/ApiError.js";
+import { buildSafeRegexFilter } from "../../utils/regexHelper.js";
 import { assertSafeExternalUrl } from "../ai/urlFetcher.js";
 import { canonicalizeUrlForDedup, normalizeHttpUrl } from "./rssParserService.js";
 
@@ -92,15 +93,15 @@ export const listNewsSources = async (organizationId, query = {}) => {
   if (isActive === "true" || isActive === true) filter.isActive = true;
   if (isActive === "false" || isActive === false) filter.isActive = false;
 
-  if (search && String(search).trim()) {
-    const regex = { $regex: String(search).trim(), $options: "i" };
+  const safeSearchRegex = buildSafeRegexFilter(search, 120);
+  if (safeSearchRegex) {
     filter.$or = [
-      { name: regex },
-      { category: regex },
-      { language: regex },
-      { websiteUrl: regex },
-      { feedUrl: regex },
-      { "location.label": regex },
+      { name: safeSearchRegex },
+      { category: safeSearchRegex },
+      { language: safeSearchRegex },
+      { websiteUrl: safeSearchRegex },
+      { feedUrl: safeSearchRegex },
+      { "location.label": safeSearchRegex },
     ];
   }
 
