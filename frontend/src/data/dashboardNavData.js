@@ -6,6 +6,7 @@ export const DASHBOARD_NAV_GROUPS = [
       { id: "newsroom", label: "Newsroom", to: "/dashboard/newsroom", icon: "Building2" },
       { id: "articles", label: "Articles", to: "/dashboard/articles", icon: "FileText" },
       { id: "review", label: "Editorial Review", to: "/dashboard/review", icon: "ClipboardCheck" },
+      { id: "verification", label: "Verification", to: "/dashboard/verification", icon: "ShieldCheck" },
     ],
   },
   {

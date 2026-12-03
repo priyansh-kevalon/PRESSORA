@@ -38,6 +38,8 @@ import NewsSourceHistoryPage from "../pages/NewsSourceHistoryPage.jsx";
 import CollectedNewsPage from "../pages/CollectedNewsPage.jsx";
 import NewsImportPage from "../pages/NewsImportPage.jsx";
 import DashboardModulePage from "../pages/DashboardModulePage.jsx";
+import VerificationWorkbenchPage from "../pages/VerificationWorkbenchPage.jsx";
+import VerificationReportWorkspacePage from "../pages/VerificationReportWorkspacePage.jsx";
 import SystemStatusPage from "../pages/SystemStatusPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
 
@@ -103,6 +105,42 @@ const AppRouter = () => (
       <Route path="newsroom" element={<DashboardNewsroomPage />} />
       <Route path="articles" element={<DashboardArticlesPage />} />
       <Route path="review" element={<DashboardReviewPage />} />
+      <Route
+        path="verification"
+        element={<VerificationWorkbenchPage initialTab="overview" />}
+      />
+      <Route
+        path="verification/reports"
+        element={<VerificationWorkbenchPage initialTab="reports" />}
+      />
+      <Route
+        path="verification/reports/:reportId"
+        element={<VerificationReportWorkspacePage section="overview" />}
+      />
+      <Route
+        path="verification/reports/:reportId/claims"
+        element={<VerificationReportWorkspacePage section="claims" />}
+      />
+      <Route
+        path="verification/reports/:reportId/evidence"
+        element={<VerificationReportWorkspacePage section="evidence" />}
+      />
+      <Route
+        path="verification/reports/:reportId/disagreements"
+        element={<VerificationReportWorkspacePage section="disagreements" />}
+      />
+      <Route
+        path="verification/reports/:reportId/requests"
+        element={<VerificationReportWorkspacePage section="requests" />}
+      />
+      <Route
+        path="verification/reports/:reportId/editorial-review"
+        element={<VerificationReportWorkspacePage section="editorial-review" />}
+      />
+      <Route
+        path="verification/reports/:reportId/history"
+        element={<VerificationReportWorkspacePage section="history" />}
+      />
       <Route path="analytics" element={<DashboardAnalyticsPage />} />
       <Route
         path="users"
