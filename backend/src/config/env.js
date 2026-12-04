@@ -15,11 +15,14 @@ export const normalizeNodeEnv = (value) =>
 export const normalizeDbRequired = (value, { isProductionEnv = false } = {}) =>
   String(value || "").trim().toLowerCase() === "true" || isProductionEnv;
 
+const LOCAL_MONGODB_FALLBACK = "mongodb://127.0.0.1:27017/pressora";
+
 const nodeEnv = normalizeNodeEnv(process.env.NODE_ENV);
 const isProduction = nodeEnv === "production";
 const dbRequired = normalizeDbRequired(process.env.DB_REQUIRED, {
   isProductionEnv: isProduction,
 });
+const rawMongoUri = process.env.MONGODB_URI ?? "";
 
 export const inspectMongoUri = (rawValue) => {
   const raw = rawValue ?? "";
@@ -49,7 +52,7 @@ export const resolveMongoUri = (
         "MONGODB_URI is required when the database is required. It must start with mongodb:// or mongodb+srv://."
       );
     }
-    return "mongodb://127.0.0.1:27017/pressora";
+    return LOCAL_MONGODB_FALLBACK;
   }
 
   if (!info.validScheme) {
@@ -61,7 +64,7 @@ export const resolveMongoUri = (
     console.warn(
       "[ENV] MONGODB_URI is invalid (must start with mongodb:// or mongodb+srv://). Falling back to local default for non-production when database is optional."
     );
-    return "mongodb://127.0.0.1:27017/pressora";
+    return LOCAL_MONGODB_FALLBACK;
   }
 
   return info.trimmed;
@@ -106,6 +109,25 @@ const cookieSecure =
   configuredCookieSameSite === "none" ? true : isProduction;
 const cookieSameSite = configuredCookieSameSite;
 
+const mongodbUri = resolveMongoUri(rawMongoUri, {
+  requireDb: dbRequired,
+});
+
+const mongoUriDiagnostics = inspectMongoUri(rawMongoUri);
+const startupConfigDiagnostics = {
+  nodeEnv,
+  isProduction,
+  dbRequired,
+  rawMongoUriPresent: mongoUriDiagnostics.present,
+  rawMongoUriStartsWithMongo: mongoUriDiagnostics.startsWithMongo,
+  rawMongoUriStartsWithMongoSrv: mongoUriDiagnostics.startsWithMongoSrv,
+  rawMongoUriHasLeadingOrTrailingWhitespace:
+    mongoUriDiagnostics.hasLeadingOrTrailingWhitespace,
+  resolvedMongoUriUsesLocalFallback: mongodbUri === LOCAL_MONGODB_FALLBACK,
+};
+
+console.error("[ENV] Startup config diagnostics (safe):", startupConfigDiagnostics);
+
 const env = {
   nodeEnv,
   isProduction,
@@ -114,9 +136,7 @@ const env = {
   port: Number.parseInt(process.env.PORT || "5000", 10),
   apiPrefix: process.env.API_PREFIX || "/api/v1",
   dbRequired,
-  mongodbUri: resolveMongoUri(process.env.MONGODB_URI, {
-    requireDb: dbRequired,
-  }),
+  mongodbUri,
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
   backendUrl: process.env.BACKEND_URL || "http://localhost:5000",
   clientOrigin:
