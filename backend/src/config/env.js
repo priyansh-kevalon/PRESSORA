@@ -10,6 +10,47 @@ dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 const nodeEnv = process.env.NODE_ENV || "development";
 const isProduction = nodeEnv === "production";
 
+export const inspectMongoUri = (rawValue) => {
+  const raw = rawValue ?? "";
+  const trimmed = String(raw).trim();
+  return {
+    present: trimmed.length > 0,
+    length: trimmed.length,
+    hasLeadingOrTrailingWhitespace: String(raw) !== trimmed,
+    startsWithMongo: trimmed.startsWith("mongodb://"),
+    startsWithMongoSrv: trimmed.startsWith("mongodb+srv://"),
+    validScheme:
+      trimmed.startsWith("mongodb://") || trimmed.startsWith("mongodb+srv://"),
+    trimmed,
+  };
+};
+
+export const resolveMongoUri = (rawValue, { isProductionEnv = false } = {}) => {
+  const info = inspectMongoUri(rawValue);
+  if (!info.present) {
+    if (isProductionEnv) {
+      throw new Error(
+        "MONGODB_URI is required in production and must start with mongodb:// or mongodb+srv://."
+      );
+    }
+    return "mongodb://127.0.0.1:27017/pressora";
+  }
+
+  if (!info.validScheme) {
+    if (isProductionEnv) {
+      throw new Error(
+        "MONGODB_URI is invalid. It must start with mongodb:// or mongodb+srv://."
+      );
+    }
+    console.warn(
+      "[ENV] MONGODB_URI is invalid (must start with mongodb:// or mongodb+srv://). Falling back to local default for non-production."
+    );
+    return "mongodb://127.0.0.1:27017/pressora";
+  }
+
+  return info.trimmed;
+};
+
 const jwtSecret = process.env.JWT_SECRET || "";
 if (isProduction && jwtSecret.length < 32) {
   throw new Error(
@@ -56,7 +97,9 @@ const env = {
   isTest: nodeEnv === "test",
   port: Number.parseInt(process.env.PORT || "5000", 10),
   apiPrefix: process.env.API_PREFIX || "/api/v1",
-  mongodbUri: process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/pressora",
+  mongodbUri: resolveMongoUri(process.env.MONGODB_URI, {
+    isProductionEnv: isProduction,
+  }),
   dbRequired: process.env.DB_REQUIRED === "true" || isProduction,
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
   backendUrl: process.env.BACKEND_URL || "http://localhost:5000",
