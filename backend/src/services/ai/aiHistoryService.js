@@ -10,8 +10,7 @@ import {
   postAiArticleUpdateSync,
   syncAiArticleEditWorkflowCheck,
 } from "../articleWorkflowService.js";
-import { notifyOrganizationEditors } from "../notificationService.js";
-import { NOTIFICATION_TYPES } from "../../models/Notification.js";
+
 
 export const recordAiGeneration = async ({
   organizationId,
@@ -433,40 +432,6 @@ export const updateAiArticleInOrganization = async ({
   const incFields = { workflowVersion: 1 };
   let resolvedNewspaperId = existing.newspaper;
 
-  if (updates.status !== undefined && updates.status !== existing.status) {
-    if (updates.status === ARTICLE_STATUSES.SUBMITTED) {
-      const nextTitle =
-        updates.title !== undefined ? updates.title.trim() : existing.title;
-      const nextSummary =
-        updates.summary !== undefined
-          ? updates.summary.trim()
-          : existing.summary;
-      const nextContent =
-        updates.content !== undefined ? updates.content : existing.content;
-      if (!nextTitle || nextTitle.length < 3) {
-        throw new ApiError(400, "Article title must be at least 3 characters.");
-      }
-      if (
-        (!nextContent || nextContent.trim().length < 10) &&
-        (!nextSummary || nextSummary.trim().length < 10)
-      ) {
-        throw new ApiError(
-          400,
-          "Article must include substantive content or summary before submission."
-        );
-      }
-      setFields.status = ARTICLE_STATUSES.SUBMITTED;
-      setFields.submittedBy = user._id;
-      setFields.submittedAt = new Date();
-      incFields.submissionCount = 1;
-      if (existing.status === ARTICLE_STATUSES.CHANGES_REQUESTED) {
-        incFields.revisionNumber = 1;
-      }
-    } else {
-      setFields.status = updates.status;
-    }
-  }
-
   if (updates.title !== undefined) setFields.title = updates.title.trim();
   if (updates.summary !== undefined) setFields.summary = updates.summary.trim();
   if (updates.content !== undefined) setFields.content = updates.content;
@@ -610,21 +575,6 @@ export const updateAiArticleInOrganization = async ({
     revisionNumber: updated.revisionNumber,
     summary: `Updated AI-assisted article "${updated.title}"`,
   });
-
-  if (
-    existing.status !== ARTICLE_STATUSES.SUBMITTED &&
-    updated.status === ARTICLE_STATUSES.SUBMITTED
-  ) {
-    await notifyOrganizationEditors({
-      organizationId,
-      actorId: user._id,
-      articleId: updated._id,
-      type: NOTIFICATION_TYPES.ARTICLE_SUBMITTED,
-      title: "AI-Assisted Article Submitted",
-      message: `${user.fullName} submitted "${updated.title}" for editorial review.`,
-      actionUrl: `/dashboard/articles/${updated._id.toString()}`,
-    });
-  }
 
   return formatSavedAiArticle(updated);
 };

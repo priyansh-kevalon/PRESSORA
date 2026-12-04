@@ -333,8 +333,9 @@ const assertPhase10SignOffIfRequired = async ({ organization, article }) => {
     return;
   }
 
-  const latestReportId = article.verificationSummary?.latestReport;
-  if (!latestReportId || !article.verificationSummary?.humanSignOffBy) {
+  const summary = article.verificationSummary || {};
+  const latestReportId = summary.latestReport;
+  if (!latestReportId || !summary.humanSignOffBy || !summary.humanSignOffAt) {
     throw new ApiError(
       409,
       "Organization policy requires a completed and signed-off Phase 10 verification report before editorial approval."
@@ -346,10 +347,103 @@ const assertPhase10SignOffIfRequired = async ({ organization, article }) => {
     organization: organization._id,
   });
 
-  if (!report || report.reviewStatus !== REPORT_REVIEW_STATUSES.SIGNED_OFF) {
+  if (!report) {
     throw new ApiError(
       409,
       "Active verification report sign-off is required before this article can be approved."
+    );
+  }
+
+  if (String(report.article) !== String(article._id)) {
+    throw new ApiError(
+      409,
+      "Verification report does not belong to this article. Approval is blocked."
+    );
+  }
+
+  if (report.reviewStatus !== REPORT_REVIEW_STATUSES.SIGNED_OFF) {
+    throw new ApiError(
+      409,
+      "Active verification report sign-off is required before this article can be approved."
+    );
+  }
+
+  if (!report.humanReviewedBy || !report.humanReviewedAt || !report.signOffSnapshotHash) {
+    throw new ApiError(
+      409,
+      "Verification report sign-off metadata is incomplete. Re-sign verification before approval."
+    );
+  }
+
+  if (String(summary.humanSignOffBy) !== String(report.humanReviewedBy)) {
+    throw new ApiError(
+      409,
+      "Article verification summary does not match the signed-off report reviewer. Refresh and re-sign verification."
+    );
+  }
+
+  const summarySignedAt = summary.humanSignOffAt ? new Date(summary.humanSignOffAt).getTime() : NaN;
+  const reportSignedAt = report.humanReviewedAt ? new Date(report.humanReviewedAt).getTime() : NaN;
+  if (!Number.isFinite(summarySignedAt) || !Number.isFinite(reportSignedAt) || summarySignedAt !== reportSignedAt) {
+    throw new ApiError(
+      409,
+      "Article verification summary does not match the signed-off report timestamp. Refresh and re-sign verification."
+    );
+  }
+
+  if (Number(summary.reportReviewVersion ?? -1) !== Number(report.reviewVersion ?? -2)) {
+    throw new ApiError(
+      409,
+      "Article verification summary is stale for the active signed-off report. Refresh and re-sign verification."
+    );
+  }
+
+  if (summary.latestReportCreatedAt) {
+    const summaryReportCreatedAt = new Date(summary.latestReportCreatedAt).getTime();
+    const reportCreatedAt = report.createdAt ? new Date(report.createdAt).getTime() : NaN;
+    if (
+      !Number.isFinite(summaryReportCreatedAt) ||
+      !Number.isFinite(reportCreatedAt) ||
+      summaryReportCreatedAt !== reportCreatedAt
+    ) {
+      throw new ApiError(
+        409,
+        "Article verification summary points to a mismatched verification report. Refresh and re-sign verification."
+      );
+    }
+  }
+
+  const summaryCounts = summary.claimCounts || {};
+  const reportCounts = report.claimCounts || {};
+  const countKeys = ["total", "verified", "contradicted", "unverified"];
+  const countsMatch = countKeys.every(
+    (key) => Number(summaryCounts[key] ?? 0) === Number(reportCounts[key] ?? 0)
+  );
+  if (!countsMatch || String(summary.overallStatus || "") !== String(report.overallStatus || "")) {
+    throw new ApiError(
+      409,
+      "Article verification summary does not match the active signed-off report. Refresh and re-sign verification."
+    );
+  }
+
+  const newerSignedOffReport = await VerificationReport.findOne({
+    organization: organization._id,
+    article: article._id,
+    _id: { $ne: report._id },
+    reviewStatus: REPORT_REVIEW_STATUSES.SIGNED_OFF,
+    $or: [
+      { createdAt: { $gt: report.createdAt } },
+      {
+        createdAt: report.createdAt,
+        reviewVersion: { $gt: report.reviewVersion || 0 },
+      },
+    ],
+  }).select("_id");
+
+  if (newerSignedOffReport) {
+    throw new ApiError(
+      409,
+      "A newer signed-off verification report exists for this article. Refresh and use the active report before approval."
     );
   }
 
@@ -2093,26 +2187,44 @@ export const syncAiArticleEditWorkflowCheck = async ({
     );
   }
 
-  if (updates.status !== undefined && updates.status !== existing.status) {
-    if (
-      updates.status === ARTICLE_STATUSES.SUBMITTED &&
-      [ARTICLE_STATUSES.DRAFT, ARTICLE_STATUSES.CHANGES_REQUESTED].includes(
-        existing.status
-      )
-    ) {
-      // Valid direct draft -> submitted during save
-    } else if (
-      updates.status === ARTICLE_STATUSES.DRAFT &&
-      existing.status === ARTICLE_STATUSES.SUBMITTED &&
-      isAuthor
-    ) {
-      // Valid withdraw
-    } else {
-      throw new ApiError(
-        400,
-        `Invalid status transition from "${existing.status}" to "${updates.status}".`
-      );
-    }
+  if (updates.status !== undefined) {
+    throw new ApiError(
+      400,
+      "Workflow status cannot be changed via AI article edit. Use canonical workflow actions."
+    );
+  }
+
+  const protectedFields = [
+    "workflowVersion",
+    "verificationSummary",
+    "author",
+    "organization",
+    "submittedBy",
+    "submittedAt",
+    "reviewedBy",
+    "reviewStartedAt",
+    "reviewedAt",
+    "approvedBy",
+    "approvedAt",
+    "rejectedBy",
+    "rejectedAt",
+    "publishedBy",
+    "publishedAt",
+    "assignedReviewer",
+    "assignedBy",
+    "assignedAt",
+    "submissionCount",
+    "revisionNumber",
+    "latestEditorialFeedback",
+  ];
+  const attemptedProtected = protectedFields.filter((field) =>
+    Object.prototype.hasOwnProperty.call(updates, field)
+  );
+  if (attemptedProtected.length > 0) {
+    throw new ApiError(
+      400,
+      `Protected workflow fields cannot be modified via AI article edit: ${attemptedProtected.join(", ")}`
+    );
   }
 
   return { existing, targetVersion, isPrivilegedEditor, isAuthor };

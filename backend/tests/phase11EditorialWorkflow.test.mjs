@@ -998,6 +998,8 @@ test("8. Phase 10 integration: no synthetic verification, optional org sign-off 
     assert.equal(blockedApprove.status, 409);
 
     // Seed signed-off Phase 10 VerificationReport for current article content
+    const signedAt = new Date();
+    const initialHash = computeArticleSnapshotHash(articleDoc);
     const signedReport = await VerificationReport.create({
       organization: orgA._id,
       article: articleDoc._id,
@@ -1005,10 +1007,13 @@ test("8. Phase 10 integration: no synthetic verification, optional org sign-off 
       triggerMode: "sync",
       jobStatus: VERIFICATION_JOB_STATUSES.COMPLETED,
       aiStatus: VERIFICATION_AI_STATUSES.COMPLETED,
+      overallStatus: "pending_review",
+      claimCounts: { total: 0, verified: 0, contradicted: 0, unverified: 0 },
       reviewStatus: REPORT_REVIEW_STATUSES.SIGNED_OFF,
-      articleSnapshotHash: computeArticleSnapshotHash(articleDoc),
+      articleSnapshotHash: initialHash,
+      signOffSnapshotHash: initialHash,
       humanReviewedBy: editorA1._id,
-      humanReviewedAt: new Date(),
+      humanReviewedAt: signedAt,
       reviewVersion: 1,
     });
     await Article.updateOne(
@@ -1018,8 +1023,10 @@ test("8. Phase 10 integration: no synthetic verification, optional org sign-off 
           "verificationSummary.latestReport": signedReport._id,
           "verificationSummary.latestReportCreatedAt": signedReport.createdAt,
           "verificationSummary.reportReviewVersion": 1,
+          "verificationSummary.overallStatus": signedReport.overallStatus,
+          "verificationSummary.claimCounts": signedReport.claimCounts,
           "verificationSummary.humanSignOffBy": editorA1._id,
-          "verificationSummary.humanSignOffAt": new Date(),
+          "verificationSummary.humanSignOffAt": signedAt,
         },
       }
     );
@@ -1051,24 +1058,33 @@ test("8. Phase 10 integration: no synthetic verification, optional org sign-off 
     assert.equal(blockedAfterEdit.status, 409);
 
     // Fresh sign-off with updated snapshot hash unblocks editorial approval
+    const refreshedSignOffAt = new Date();
+    const refreshedHash = computeArticleSnapshotHash(articleAfterEdit);
     await VerificationReport.updateOne(
       { _id: signedReport._id },
       {
         $set: {
           reviewStatus: REPORT_REVIEW_STATUSES.SIGNED_OFF,
-          articleSnapshotHash: computeArticleSnapshotHash(articleAfterEdit),
-          humanSignOffBy: editorA1._id,
+          articleSnapshotHash: refreshedHash,
+          signOffSnapshotHash: refreshedHash,
+          humanReviewedBy: editorA1._id,
+          humanReviewedAt: refreshedSignOffAt,
         },
         $inc: { reviewVersion: 1 },
       }
     );
+    const refreshedReport = await VerificationReport.findById(signedReport._id).lean();
     await Article.updateOne(
       { _id: articleId },
       {
         $set: {
+          "verificationSummary.latestReport": refreshedReport._id,
+          "verificationSummary.latestReportCreatedAt": refreshedReport.createdAt,
+          "verificationSummary.reportReviewVersion": refreshedReport.reviewVersion,
+          "verificationSummary.overallStatus": refreshedReport.overallStatus,
+          "verificationSummary.claimCounts": refreshedReport.claimCounts,
           "verificationSummary.humanSignOffBy": editorA1._id,
-          "verificationSummary.humanSignOffAt": new Date(),
-          "verificationSummary.reportReviewVersion": 2,
+          "verificationSummary.humanSignOffAt": refreshedSignOffAt,
         },
       }
     );

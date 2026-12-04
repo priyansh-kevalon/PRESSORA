@@ -222,10 +222,31 @@ export const validateUpdateAiArticle = [
   body("language").optional().trim().isLength({ min: 2, max: 60 }),
   body("newspaperId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   body("categoryId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
-  body("status").optional().isIn(Object.values(ARTICLE_STATUSES)),
   body("expectedVersion")
     .optional({ values: "undefined" })
     .isInt({ min: 0 })
     .withMessage("expectedVersion must be a non-negative integer"),
+  body("status")
+    .not()
+    .exists()
+    .withMessage(
+      "Workflow status cannot be changed via AI article edit. Use canonical workflow actions."
+    ),
+  body("workflowVersion")
+    .not()
+    .exists()
+    .withMessage("workflowVersion cannot be modified directly."),
+  body("verificationSummary")
+    .not()
+    .exists()
+    .withMessage("verificationSummary cannot be modified directly."),
+  body("author")
+    .not()
+    .exists()
+    .withMessage("Article ownership fields cannot be modified."),
+  body("organization")
+    .not()
+    .exists()
+    .withMessage("Article organization cannot be modified."),
   handleValidationErrors,
 ];
