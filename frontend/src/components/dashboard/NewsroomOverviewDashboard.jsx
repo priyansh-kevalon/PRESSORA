@@ -18,17 +18,21 @@ import ArticleActivityChart from "./ArticleActivityChart.jsx";
 import RecentArticlesTable from "./RecentArticlesTable.jsx";
 import ActivityTimeline from "./ActivityTimeline.jsx";
 import CreateArticleModal from "./CreateArticleModal.jsx";
+import EditorialActionModal from "./EditorialActionModal.jsx";
+import WorkflowAlertBanner from "./WorkflowAlertBanner.jsx";
 import LoadingSpinner from "../common/LoadingSpinner.jsx";
 import { useAuth } from "../../hooks/useAuth.js";
 import { useOrganization } from "../../hooks/useOrganization.js";
+import { useEditorialWorkflowActions } from "../../hooks/useEditorialWorkflowActions.js";
 import { resendVerificationEmail } from "../../services/authService.js";
 import {
   fetchDashboardActivity,
   fetchDashboardOverview,
   fetchDashboardWorkflow,
   fetchRecentArticles,
-  updateDashboardArticleStatus,
 } from "../../services/dashboardService.js";
+import { fetchOrganizationMembers } from "../../services/organizationService.js";
+import { EDITORIAL_REVIEWER_ROLES } from "../../utils/articleWorkflowHelpers.js";
 
 const NewsroomOverviewDashboard = ({ dashboardRole }) => {
   const { user } = useAuth();
@@ -45,7 +49,7 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
   const [workflow, setWorkflow] = useState({ stages: [], chartSeries: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [actionMessage, setActionMessage] = useState("");
+  const [members, setMembers] = useState([]);
   const [createArticleOpen, setCreateArticleOpen] = useState(false);
 
   const [resending, setResending] = useState(false);
@@ -77,16 +81,35 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
     loadDashboardData();
   }, [loadDashboardData]);
 
-  const handleStatusChange = async (articleId, nextStatus) => {
-    setActionMessage("");
-    try {
-      const res = await updateDashboardArticleStatus(articleId, nextStatus);
-      setActionMessage(res?.message || `Article moved to ${nextStatus}.`);
-      await loadDashboardData();
-    } catch (err) {
-      setActionMessage(err.message || "Unable to update article status.");
+  useEffect(() => {
+    if (!orgId || !EDITORIAL_REVIEWER_ROLES.has(effectiveRole)) {
+      setMembers([]);
+      return;
     }
-  };
+    let active = true;
+    fetchOrganizationMembers(orgId)
+      .then((res) => {
+        if (active) setMembers(res?.data?.members || []);
+      })
+      .catch(() => {
+        if (active) setMembers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [effectiveRole, orgId]);
+
+  const {
+    submittingArticleId,
+    feedbackBanner,
+    setFeedbackBanner,
+    clearFeedbackBanner,
+    triggerWorkflowAction,
+    modalProps,
+  } = useEditorialWorkflowActions({
+    onRefresh: loadDashboardData,
+    members,
+  });
 
   const handleResendVerification = async () => {
     if (!user?.email) return;
@@ -233,11 +256,10 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
         </div>
       )}
 
-      {actionMessage && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900">
-          {actionMessage}
-        </div>
-      )}
+      <WorkflowAlertBanner
+        banner={feedbackBanner}
+        onDismiss={clearFeedbackBanner}
+      />
 
       {error && (
         <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
@@ -371,8 +393,10 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
           <RecentArticlesTable
             articles={articles}
             role={effectiveRole}
+            currentUserId={user?.id || ""}
             hasOrganization={hasOrganization}
-            onStatusChange={handleStatusChange}
+            onWorkflowAction={triggerWorkflowAction}
+            busyArticleId={submittingArticleId}
             onCreateClick={() => setCreateArticleOpen(true)}
           />
         </>
@@ -382,10 +406,15 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
         open={createArticleOpen}
         onClose={() => setCreateArticleOpen(false)}
         onCreated={() => {
-          setActionMessage("Article saved to MongoDB.");
+          setFeedbackBanner({
+            tone: "success",
+            text: "Article saved to MongoDB.",
+          });
           loadDashboardData();
         }}
       />
+
+      <EditorialActionModal {...modalProps} />
     </div>
   );
 };

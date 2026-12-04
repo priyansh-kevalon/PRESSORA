@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  Bell,
   Building2,
   ChevronDown,
   HelpCircle,
@@ -14,7 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth.js";
 import { useOrganization } from "../../hooks/useOrganization.js";
-import { fetchDashboardActivity } from "../../services/dashboardService.js";
+import NotificationBellMenu from "./NotificationBellMenu.jsx";
 
 const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
   const { user, logout } = useAuth();
@@ -31,7 +30,6 @@ const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
 
   const topbarRef = useRef(null);
 
@@ -47,24 +45,6 @@ const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
-
-  useEffect(() => {
-    if (!activeOrganization?.id) {
-      setNotifications([]);
-      return;
-    }
-    let active = true;
-    fetchDashboardActivity({ organizationId: activeOrganization.id, limit: 5 })
-      .then((res) => {
-        if (active) setNotifications(res?.data?.activities || []);
-      })
-      .catch(() => {
-        if (active) setNotifications([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeOrganization?.id]);
 
   const handleSearchSubmit = (event) => {
     event.preventDefault();
@@ -201,49 +181,18 @@ const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
         {/* Right Utility Controls */}
         <div className="order-2 flex items-center gap-2 md:order-3">
           {/* Notifications */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setNotifOpen((p) => !p);
+          <NotificationBellMenu
+            organizationId={activeOrganization?.id || ""}
+            forceOpen={notifOpen}
+            onMenuOpenChange={(next) => {
+              setNotifOpen(next);
+              if (next) {
                 setOrgMenuOpen(false);
                 setHelpOpen(false);
                 setProfileOpen(false);
-              }}
-              aria-label="Notifications"
-              className="relative rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50 hover:text-[#0B132B]"
-            >
-              <Bell className="h-4 w-4" />
-              {notifications.length > 0 && (
-                <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-blue-600" />
-              )}
-            </button>
-
-            {notifOpen && (
-              <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
-                <p className="border-b border-slate-100 pb-2 text-xs font-semibold text-[#0B132B]">
-                  Recent Newsroom Activity
-                </p>
-                {notifications.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-slate-500">
-                    No activity recorded for this organization yet.
-                  </p>
-                ) : (
-                  <ul className="mt-2 max-h-60 divide-y divide-slate-100 overflow-y-auto">
-                    {notifications.map((item) => (
-                      <li key={item.id} className="py-2 text-xs">
-                        <p className="font-medium text-[#0B132B]">{item.summary}</p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          {item.actor?.fullName || "System"} &bull;{" "}
-                          {new Date(item.createdAt).toLocaleString()}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
+              }
+            }}
+          />
 
           {/* Help */}
           <div className="relative">

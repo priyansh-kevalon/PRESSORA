@@ -3,70 +3,101 @@ import { useSearchParams } from "react-router-dom";
 import { FilePlus2, Search } from "lucide-react";
 import RecentArticlesTable from "../components/dashboard/RecentArticlesTable.jsx";
 import CreateArticleModal from "../components/dashboard/CreateArticleModal.jsx";
+import EditorialActionModal from "../components/dashboard/EditorialActionModal.jsx";
+import WorkflowAlertBanner from "../components/dashboard/WorkflowAlertBanner.jsx";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
+import { useAuth } from "../hooks/useAuth.js";
 import { useOrganization } from "../hooks/useOrganization.js";
+import { useEditorialWorkflowActions } from "../hooks/useEditorialWorkflowActions.js";
+import { fetchWorkflowArticles } from "../services/articleWorkflowService.js";
+import { fetchOrganizationMembers } from "../services/organizationService.js";
 import {
-  fetchRecentArticles,
-  updateDashboardArticleStatus,
-} from "../services/dashboardService.js";
-
-const STATUS_FILTERS = [
-  "",
-  "Draft",
-  "Submitted",
-  "Under Review",
-  "Approved",
-  "Rejected",
-  "Published",
-];
+  ARTICLE_STATUS_FILTERS,
+  EDITORIAL_REVIEWER_ROLES,
+} from "../utils/articleWorkflowHelpers.js";
 
 const DashboardArticlesPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSearch = searchParams.get("search") || "";
+  const { user } = useAuth();
   const { activeOrganization, activeRole } = useOrganization();
 
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState("");
+  const [mineOnly, setMineOnly] = useState(false);
   const [articles, setArticles] = useState([]);
+  const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     setSearch(searchParams.get("search") || "");
   }, [searchParams]);
 
   const loadArticles = useCallback(async () => {
+    if (!activeOrganization?.id) {
+      setArticles([]);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+    setLoadError("");
     try {
-      const res = await fetchRecentArticles({
-        organizationId: activeOrganization?.id || "",
-        search,
-        status: statusFilter,
+      const res = await fetchWorkflowArticles({
+        ...(search && { search }),
+        ...(statusFilter && { status: statusFilter }),
+        ...(mineOnly && { mine: true }),
         limit: 50,
       });
       setArticles(res?.data?.articles || []);
     } catch (err) {
-      setMessage(err.message || "Failed to load articles.");
+      setLoadError(err.message || "Failed to load articles.");
     } finally {
       setLoading(false);
     }
-  }, [activeOrganization?.id, search, statusFilter]);
+  }, [activeOrganization?.id, mineOnly, search, statusFilter]);
 
   useEffect(() => {
     loadArticles();
   }, [loadArticles]);
 
-  const handleStatusChange = async (articleId, nextStatus) => {
-    setMessage("");
-    try {
-      await updateDashboardArticleStatus(articleId, nextStatus);
-      setMessage(`Updated article status to ${nextStatus}.`);
-      await loadArticles();
-    } catch (err) {
-      setMessage(err.message || "Unable to update status.");
+  useEffect(() => {
+    if (
+      !activeOrganization?.id ||
+      !EDITORIAL_REVIEWER_ROLES.has(activeRole)
+    ) {
+      setMembers([]);
+      return;
     }
-  };
+
+    let active = true;
+    fetchOrganizationMembers(activeOrganization.id)
+      .then((res) => {
+        if (active) setMembers(res?.data?.members || []);
+      })
+      .catch(() => {
+        if (active) setMembers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeOrganization?.id, activeRole]);
+
+  const {
+    submittingArticleId,
+    feedbackBanner,
+    setFeedbackBanner,
+    clearFeedbackBanner,
+    triggerWorkflowAction,
+    modalProps,
+  } = useEditorialWorkflowActions({
+    onRefresh: loadArticles,
+    members,
+  });
+
+  const isPrivileged = EDITORIAL_REVIEWER_ROLES.has(activeRole);
 
   return (
     <div className="space-y-6">
@@ -77,7 +108,7 @@ const DashboardArticlesPage = () => {
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {activeOrganization
-              ? `Managing articles inside ${activeOrganization.name}`
+              ? `Managing editorial submissions inside ${activeOrganization.name}`
               : "Create or select an organization to manage articles."}
           </p>
         </div>
@@ -93,24 +124,38 @@ const DashboardArticlesPage = () => {
         </button>
       </div>
 
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 sm:max-w-sm">
-          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              const val = e.target.value;
-              setSearch(val);
-              setSearchParams(val ? { search: val } : {});
-            }}
-            placeholder="Filter by headline or section..."
-            className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-xs text-[#0B132B] focus:border-blue-700 focus:outline-none"
-          />
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1 sm:max-w-sm">
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSearch(val);
+                setSearchParams(val ? { search: val } : {});
+              }}
+              placeholder="Filter by headline or section..."
+              className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-xs text-[#0B132B] focus:border-blue-700 focus:outline-none"
+            />
+          </div>
+
+          {isPrivileged && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={mineOnly}
+                onChange={(e) => setMineOnly(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700"
+              />
+              <span>My authored articles only</span>
+            </label>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {STATUS_FILTERS.map((st) => (
+          {ARTICLE_STATUS_FILTERS.map((st) => (
             <button
               key={st || "all"}
               type="button"
@@ -127,11 +172,17 @@ const DashboardArticlesPage = () => {
         </div>
       </div>
 
-      {message && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900">
-          {message}
-        </div>
+      {loadError && (
+        <WorkflowAlertBanner
+          banner={{ tone: "error", text: loadError }}
+          onDismiss={() => setLoadError("")}
+        />
       )}
+
+      <WorkflowAlertBanner
+        banner={feedbackBanner}
+        onDismiss={clearFeedbackBanner}
+      />
 
       {loading ? (
         <div className="flex min-h-[220px] items-center justify-center rounded-2xl border border-slate-200 bg-white">
@@ -141,8 +192,10 @@ const DashboardArticlesPage = () => {
         <RecentArticlesTable
           articles={articles}
           role={activeRole}
+          currentUserId={user?.id || ""}
           hasOrganization={Boolean(activeOrganization)}
-          onStatusChange={handleStatusChange}
+          onWorkflowAction={triggerWorkflowAction}
+          busyArticleId={submittingArticleId}
           onCreateClick={() => setCreateOpen(true)}
         />
       )}
@@ -151,10 +204,15 @@ const DashboardArticlesPage = () => {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={() => {
-          setMessage("New article created.");
+          setFeedbackBanner({
+            tone: "success",
+            text: "New article created.",
+          });
           loadArticles();
         }}
       />
+
+      <EditorialActionModal {...modalProps} />
     </div>
   );
 };

@@ -4,6 +4,7 @@ const STAGE_ACCENTS = {
   Draft: "border-slate-200 bg-slate-50 text-slate-800",
   Submitted: "border-blue-200 bg-blue-50/60 text-blue-900",
   "Under Review": "border-amber-200 bg-amber-50/70 text-amber-900",
+  "Changes Requested": "border-orange-200 bg-orange-50/70 text-orange-900",
   Approved: "border-indigo-200 bg-indigo-50/70 text-indigo-900",
   Rejected: "border-rose-200 bg-rose-50/70 text-rose-900",
   Published: "border-emerald-200 bg-emerald-50/70 text-emerald-900",
@@ -17,16 +18,16 @@ const EditorialWorkflowPanel = ({ stages = [] }) => (
           Editorial Workflow Pipeline
         </h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          Live article distribution across all six editorial stages
+          Live article distribution across all seven editorial stages
         </p>
       </div>
     </div>
 
-    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
       {stages.map((item, idx) => (
-        <div key={item.stage} className="relative flex items-center gap-2">
+        <div key={item.stage} className="relative flex items-center gap-1.5">
           <div
-            className={`w-full rounded-xl border p-4 ${
+            className={`w-full rounded-xl border p-3.5 ${
               STAGE_ACCENTS[item.stage] || STAGE_ACCENTS.Draft
             }`}
           >
@@ -37,7 +38,7 @@ const EditorialWorkflowPanel = ({ stages = [] }) => (
           </div>
           {idx < stages.length - 1 && (
             <ArrowRight
-              className="hidden h-4 w-4 shrink-0 text-slate-300 lg:block"
+              className="hidden h-3.5 w-3.5 shrink-0 text-slate-300 lg:block"
               aria-hidden="true"
             />
           )}
