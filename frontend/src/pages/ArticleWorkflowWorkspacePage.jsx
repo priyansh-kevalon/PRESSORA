@@ -42,7 +42,6 @@ import {
   computeAvailableWorkflowActions,
   formatConflictRecoveryMessage,
   isWorkflowConflictError,
-  isWorkspaceArticleCurrent,
 } from "../utils/articleWorkflowHelpers.js";
 
 const COMMENT_TYPE_LABELS = {

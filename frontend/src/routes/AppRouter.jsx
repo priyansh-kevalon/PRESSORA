@@ -52,6 +52,9 @@ const VerificationWorkbenchPage = lazy(() => import("../pages/VerificationWorkbe
 const VerificationReportWorkspacePage = lazy(() =>
   import("../pages/VerificationReportWorkspacePage.jsx")
 );
+const DashboardNotFoundPage = lazy(() =>
+  import("../pages/DashboardNotFoundPage.jsx")
+);
 
 const RouteFallback = () => (
   <div className="flex min-h-[260px] items-center justify-center p-8">
@@ -220,6 +223,7 @@ const AppRouter = () => (
             />
           }
         />
+        <Route path="*" element={<DashboardNotFoundPage />} />
       </Route>
     </Routes>
   </Suspense>

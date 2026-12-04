@@ -47,10 +47,17 @@ PRESSORA/
 
 ## Environment Setup
 
-1. Backend environment:
-   Copy `backend/.env.example` to `backend/.env` and configure `MONGODB_URI`, `PORT`, and `CLIENT_ORIGIN`.
-2. Frontend environment:
-   Copy `frontend/.env.example` to `frontend/.env` and configure `VITE_API_BASE_URL` and `VITE_API_PROXY_TARGET`.
+Copy the example files and fill in environment-specific values. Do **not** commit real secrets.
+
+1. **Backend**: copy `backend/.env.example` to `backend/.env`.
+   - Core: `NODE_ENV`, `PORT`, `MONGODB_URI`, `DB_REQUIRED`, `API_PREFIX`
+   - URLs/CORS: `FRONTEND_URL`, `BACKEND_URL`, `CLIENT_ORIGIN`
+   - Auth: `JWT_SECRET`, `JWT_EXPIRES_IN`, `JWT_REMEMBER_EXPIRES_IN`, rate-limit vars
+   - Optional integrations: SMTP, AI provider, RSS, verification scheduler/settings
+2. **Frontend**: copy `frontend/.env.example` to `frontend/.env`.
+   - `VITE_APP_NAME` - UI display name
+   - `VITE_API_BASE_URL` - base URL for the shared `apiClient` (`/api/v1` by default)
+   - `VITE_API_PROXY_TARGET` - Vite dev proxy target for `/api`
 
 ## Running Independently
 
@@ -68,8 +75,29 @@ npm install
 npm run dev
 ```
 
-## Linting & Production Build
+## Linting, Tests & Production Build
 
 - Backend lint: `cd backend && npm run lint`
+- Backend tests: `cd backend && npm test`
 - Frontend lint: `cd frontend && npm run lint`
+- Frontend tests: `cd frontend && npm test`
 - Frontend production build: `cd frontend && npm run build`
+
+## API Routing (Current)
+
+The backend currently uses a mixed routing layout:
+
+- Most feature APIs are mounted under `/api/*` (for example `/api/auth`, `/api/articles`, `/api/verification`).
+- `backend/src/routes/index.js` mounts health routes at `env.apiPrefix` (default `/api/v1`), so health is served at `/api/v1/health`.
+- Frontend `authApiClient` uses base `/api` for most authenticated feature calls.
+- Frontend `apiClient` uses `VITE_API_BASE_URL` (default `/api/v1`) for shared/versioned calls such as health.
+
+This is the documented current state for compatibility. Any API path migration should be done only after verifying all frontend/backend consumers and adding compatibility handling.
+
+## Continuous Integration
+
+GitHub Actions workflow: `.github/workflows/ci.yml`.
+
+- Backend job: `npm ci`, lint, tests (`NODE_ENV=test`)
+- Frontend job: `npm ci`, lint, tests, production build
+- Uses Node 20.x and 22.x matrix and requires no production secrets.
