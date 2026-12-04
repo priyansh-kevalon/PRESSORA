@@ -7,8 +7,19 @@ const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
-const nodeEnv = process.env.NODE_ENV || "development";
+export const normalizeNodeEnv = (value) =>
+  String(value || "development")
+    .trim()
+    .toLowerCase();
+
+export const normalizeDbRequired = (value, { isProductionEnv = false } = {}) =>
+  String(value || "").trim().toLowerCase() === "true" || isProductionEnv;
+
+const nodeEnv = normalizeNodeEnv(process.env.NODE_ENV);
 const isProduction = nodeEnv === "production";
+const dbRequired = normalizeDbRequired(process.env.DB_REQUIRED, {
+  isProductionEnv: isProduction,
+});
 
 export const inspectMongoUri = (rawValue) => {
   const raw = rawValue ?? "";
@@ -25,25 +36,30 @@ export const inspectMongoUri = (rawValue) => {
   };
 };
 
-export const resolveMongoUri = (rawValue, { isProductionEnv = false } = {}) => {
+export const resolveMongoUri = (
+  rawValue,
+  { requireDb = false, isProductionEnv = false } = {}
+) => {
+  const mustRequireDb = requireDb || isProductionEnv;
   const info = inspectMongoUri(rawValue);
+
   if (!info.present) {
-    if (isProductionEnv) {
+    if (mustRequireDb) {
       throw new Error(
-        "MONGODB_URI is required in production and must start with mongodb:// or mongodb+srv://."
+        "MONGODB_URI is required when the database is required. It must start with mongodb:// or mongodb+srv://."
       );
     }
     return "mongodb://127.0.0.1:27017/pressora";
   }
 
   if (!info.validScheme) {
-    if (isProductionEnv) {
+    if (mustRequireDb) {
       throw new Error(
         "MONGODB_URI is invalid. It must start with mongodb:// or mongodb+srv://."
       );
     }
     console.warn(
-      "[ENV] MONGODB_URI is invalid (must start with mongodb:// or mongodb+srv://). Falling back to local default for non-production."
+      "[ENV] MONGODB_URI is invalid (must start with mongodb:// or mongodb+srv://). Falling back to local default for non-production when database is optional."
     );
     return "mongodb://127.0.0.1:27017/pressora";
   }
@@ -97,10 +113,10 @@ const env = {
   isTest: nodeEnv === "test",
   port: Number.parseInt(process.env.PORT || "5000", 10),
   apiPrefix: process.env.API_PREFIX || "/api/v1",
+  dbRequired,
   mongodbUri: resolveMongoUri(process.env.MONGODB_URI, {
-    isProductionEnv: isProduction,
+    requireDb: dbRequired,
   }),
-  dbRequired: process.env.DB_REQUIRED === "true" || isProduction,
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
   backendUrl: process.env.BACKEND_URL || "http://localhost:5000",
   clientOrigin:

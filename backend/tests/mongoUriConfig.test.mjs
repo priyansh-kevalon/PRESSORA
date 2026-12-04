@@ -1,7 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inspectMongoUri, resolveMongoUri } from "../src/config/env.js";
+import {
+  inspectMongoUri,
+  normalizeDbRequired,
+  normalizeNodeEnv,
+  resolveMongoUri,
+} from "../src/config/env.js";
 import { getMongoUriDiagnostics } from "../src/config/db.js";
+
+test("normalizeNodeEnv detects production and trims/case-normalizes", () => {
+  assert.equal(normalizeNodeEnv("production"), "production");
+  assert.equal(normalizeNodeEnv(" Production "), "production");
+  assert.equal(normalizeNodeEnv(undefined), "development");
+});
+
+test("normalizeDbRequired treats trimmed true as enabled and requires DB in production", () => {
+  assert.equal(normalizeDbRequired(" true ", { isProductionEnv: false }), true);
+  assert.equal(normalizeDbRequired("false", { isProductionEnv: false }), false);
+  assert.equal(normalizeDbRequired("", { isProductionEnv: false }), false);
+  assert.equal(normalizeDbRequired("false", { isProductionEnv: true }), true);
+});
 
 test("inspectMongoUri accepts valid mongodb:// URI", () => {
   const info = inspectMongoUri("mongodb://127.0.0.1:27017/pressora");
@@ -30,41 +48,38 @@ test("inspectMongoUri detects leading/trailing whitespace without exposing value
 
 test("resolveMongoUri trims whitespace and preserves valid value", () => {
   const resolved = resolveMongoUri("  mongodb://127.0.0.1:27017/pressora  ", {
-    isProductionEnv: true,
+    requireDb: true,
   });
   assert.equal(resolved, "mongodb://127.0.0.1:27017/pressora");
 });
 
-test("resolveMongoUri fails clearly for missing URI in production", () => {
+test("resolveMongoUri fails clearly for missing URI when DB is required", () => {
   assert.throws(
-    () => resolveMongoUri("", { isProductionEnv: true }),
-    /MONGODB_URI is required in production/
+    () => resolveMongoUri("", { requireDb: true }),
+    /MONGODB_URI is required when the database is required/
   );
   assert.throws(
-    () => resolveMongoUri(undefined, { isProductionEnv: true }),
-    /MONGODB_URI is required in production/
+    () => resolveMongoUri(undefined, { requireDb: true }),
+    /MONGODB_URI is required when the database is required/
   );
 });
 
-test("resolveMongoUri fails clearly for invalid URI scheme in production", () => {
+test("resolveMongoUri fails clearly for invalid URI scheme when DB is required", () => {
   assert.throws(
-    () => resolveMongoUri("postgres://db.example.com/app", { isProductionEnv: true }),
+    () => resolveMongoUri("postgres://db.example.com/app", { requireDb: true }),
     /must start with mongodb:\/\//
   );
   assert.throws(
-    () => resolveMongoUri("mongodb+srv//missing-colon", { isProductionEnv: true }),
+    () => resolveMongoUri("mongodb+srv//missing-colon", { requireDb: true }),
     /must start with mongodb:\/\//
   );
 });
 
-test("resolveMongoUri falls back safely for invalid URI in non-production", () => {
-  const resolved = resolveMongoUri("not-a-mongo-uri", { isProductionEnv: false });
-  assert.equal(resolved, "mongodb://127.0.0.1:27017/pressora");
-});
-
-test("resolveMongoUri preserves local development fallback when missing", () => {
-  const resolved = resolveMongoUri("", { isProductionEnv: false });
-  assert.equal(resolved, "mongodb://127.0.0.1:27017/pressora");
+test("resolveMongoUri preserves local development fallback when database is optional", () => {
+  const resolvedMissing = resolveMongoUri("", { requireDb: false });
+  const resolvedInvalid = resolveMongoUri("not-a-mongo-uri", { requireDb: false });
+  assert.equal(resolvedMissing, "mongodb://127.0.0.1:27017/pressora");
+  assert.equal(resolvedInvalid, "mongodb://127.0.0.1:27017/pressora");
 });
 
 test("diagnostics never expose URI secrets or credentials", () => {
