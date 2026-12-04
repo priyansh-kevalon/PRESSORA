@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -42,6 +42,7 @@ import {
   computeAvailableWorkflowActions,
   formatConflictRecoveryMessage,
   isWorkflowConflictError,
+  isWorkspaceArticleCurrent,
 } from "../utils/articleWorkflowHelpers.js";
 
 const COMMENT_TYPE_LABELS = {
@@ -78,9 +79,15 @@ const ArticleWorkflowWorkspacePage = () => {
   const [commentText, setCommentText] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const [commentError, setCommentError] = useState("");
+  const loadSeqRef = useRef(0);
 
   const loadWorkspace = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     if (!articleId || !activeOrganization?.id) {
+      setArticle(null);
+      setBackendActions(null);
+      setComments([]);
+      setHistory([]);
       setLoading(false);
       return;
     }
@@ -93,6 +100,7 @@ const ArticleWorkflowWorkspacePage = () => {
         fetchArticleComments(articleId),
         fetchArticleHistory(articleId),
       ]);
+      if (seq !== loadSeqRef.current) return;
 
       const nextArticle = detailRes?.data?.article || null;
       setArticle(nextArticle);
@@ -107,17 +115,26 @@ const ArticleWorkflowWorkspacePage = () => {
         setEditContent(nextArticle.content || "");
       }
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setArticle(null);
       setBackendActions(null);
+      setComments([]);
+      setHistory([]);
       setLoadError(
         err.message || "Unable to load article editorial workspace."
       );
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [activeOrganization?.id, articleId]);
 
   useEffect(() => {
+    setEditing(false);
+    setEditError("");
+    setCommentText("");
+    setCommentError("");
     loadWorkspace();
   }, [loadWorkspace]);
 

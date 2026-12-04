@@ -116,7 +116,6 @@ export const computeAvailableWorkflowActions = ({
     canPublish:
       canPublishPerm &&
       !isAuthor &&
-      !assignedToOtherEditor &&
       status === "Approved",
   };
 
@@ -266,4 +265,10 @@ export const resolveNotificationTargetUrl = (notification) => {
     return `/dashboard/articles/${articleId}`;
   }
   return "/dashboard/articles";
+};
+
+export const isWorkspaceArticleCurrent = (article, routeArticleId) => {
+  const loadedId = getWorkflowEntityId(article);
+  const targetId = routeArticleId ? String(routeArticleId) : "";
+  return Boolean(loadedId && targetId && loadedId === targetId);
 };

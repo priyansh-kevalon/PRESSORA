@@ -45,7 +45,7 @@ const NotificationBellMenu = ({
     [forceOpen, onMenuOpenChange]
   );
 
-  const loadNotifications = useCallback(async () => {
+  const loadNotifications = useCallback(async ({ silent = false } = {}) => {
     const seq = ++fetchSeqRef.current;
     if (!organizationId) {
       setNotifications([]);
@@ -55,7 +55,9 @@ const NotificationBellMenu = ({
       return;
     }
 
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+    }
     setError("");
     try {
       const res = await fetchNotifications({ limit: 15 });
@@ -69,9 +71,11 @@ const NotificationBellMenu = ({
       setUnreadCount(count);
     } catch (err) {
       if (seq !== fetchSeqRef.current) return;
-      setError(err.message || "Unable to load notifications.");
+      if (!silent) {
+        setError(err.message || "Unable to load notifications.");
+      }
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (seq === fetchSeqRef.current && !silent) {
         setLoading(false);
       }
     }
@@ -84,7 +88,9 @@ const NotificationBellMenu = ({
   useEffect(() => {
     if (!organizationId) return undefined;
     const interval = setInterval(() => {
-      loadNotifications();
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadNotifications({ silent: true });
+      }
     }, 30000);
     return () => clearInterval(interval);
   }, [loadNotifications, organizationId]);
