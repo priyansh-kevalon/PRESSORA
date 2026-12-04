@@ -49,6 +49,13 @@ const readCookie = (name) => {
   return "";
 };
 
+const normalizeBaseUrl = (value = "") => String(value).replace(/\/+$/, "");
+
+export const resolveApiBaseUrl = () => normalizeBaseUrl(env.apiBaseUrl || "/api/v1");
+export const resolveAuthApiBaseUrl = () => normalizeBaseUrl(env.authApiBaseUrl || "/api");
+export const resolveCsrfBootstrapUrl = () =>
+  `${resolveAuthApiBaseUrl()}/auth/csrf-token`;
+
 const ensureCsrfToken = async () => {
   const fromCookie = readCookie("pressora_csrf");
   if (fromCookie) {
@@ -59,7 +66,7 @@ const ensureCsrfToken = async () => {
     return cachedCsrfToken;
   }
 
-  const response = await axios.get("/api/auth/csrf-token", {
+  const response = await axios.get(resolveCsrfBootstrapUrl(), {
     withCredentials: true,
   });
   const token = response?.data?.data?.csrfToken || "";
@@ -94,46 +101,46 @@ const attachResponseInterceptor = (instance) => {
   );
 };
 
-const apiClient = axios.create({
-  baseURL: env.apiBaseUrl,
-  timeout: 10000,
-  withCredentials: true,
-  headers: {
-    "Content-Type": "application/json",
-  },
-});
+const createApiClient = (baseURL) =>
+  axios.create({
+    baseURL,
+    timeout: 10000,
+    withCredentials: true,
+    headers: {
+      "Content-Type": "application/json",
+    },
+  });
 
-export const authApiClient = axios.create({
-  baseURL: "/api",
-  timeout: 10000,
-  withCredentials: true,
-  headers: {
-    "Content-Type": "application/json",
-  },
-});
+const apiClient = createApiClient(resolveApiBaseUrl());
+
+export const authApiClient = createApiClient(resolveAuthApiBaseUrl());
 
 const MUTATING_METHODS = new Set(["post", "put", "patch", "delete"]);
 
-authApiClient.interceptors.request.use(async (config) => {
-  const method = (config.method || "get").toLowerCase();
-  if (MUTATING_METHODS.has(method)) {
-    const csrfToken = await ensureCsrfToken();
-    if (csrfToken) {
-      config.headers["X-CSRF-Token"] = csrfToken;
+const attachRequestInterceptor = (instance) => {
+  instance.interceptors.request.use(async (config) => {
+    const method = (config.method || "get").toLowerCase();
+    if (MUTATING_METHODS.has(method)) {
+      const csrfToken = await ensureCsrfToken();
+      if (csrfToken) {
+        config.headers["X-CSRF-Token"] = csrfToken;
+      }
     }
-  }
 
-  if (cachedOrganizationId && !config.headers["X-Organization-Id"]) {
-    config.headers["X-Organization-Id"] = cachedOrganizationId;
-  }
+    if (cachedOrganizationId && !config.headers["X-Organization-Id"]) {
+      config.headers["X-Organization-Id"] = cachedOrganizationId;
+    }
 
-  if (typeof FormData !== "undefined" && config.data instanceof FormData) {
-    delete config.headers["Content-Type"];
-  }
+    if (typeof FormData !== "undefined" && config.data instanceof FormData) {
+      delete config.headers["Content-Type"];
+    }
 
-  return config;
-});
+    return config;
+  });
+};
 
+attachRequestInterceptor(apiClient);
+attachRequestInterceptor(authApiClient);
 attachResponseInterceptor(apiClient);
 attachResponseInterceptor(authApiClient);
 

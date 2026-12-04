@@ -40,28 +40,43 @@ export const verifyAuthJwt = (token) =>
     audience: "pressora-client",
   });
 
-export const getAuthCookieOptions = (rememberMe = false) => ({
-  httpOnly: true,
-  secure: env.isProduction,
-  sameSite: "lax",
-  maxAge: rememberMe ? SEVEN_DAYS_MS : ONE_DAY_MS,
-  path: "/",
-});
+const resolveCookieSecurity = () => {
+  const sameSite = env.cookie?.sameSite || "lax";
+  const secure = sameSite === "none" ? true : Boolean(env.cookie?.secure);
+  return { sameSite, secure };
+};
 
-export const getClearCookieOptions = () => ({
-  httpOnly: true,
-  secure: env.isProduction,
-  sameSite: "lax",
-  path: "/",
-});
+export const getAuthCookieOptions = (rememberMe = false) => {
+  const { sameSite, secure } = resolveCookieSecurity();
+  return {
+    httpOnly: true,
+    secure,
+    sameSite,
+    maxAge: rememberMe ? SEVEN_DAYS_MS : ONE_DAY_MS,
+    path: "/",
+  };
+};
 
-export const getCsrfCookieOptions = () => ({
-  httpOnly: false,
-  secure: env.isProduction,
-  sameSite: "lax",
-  maxAge: SEVEN_DAYS_MS,
-  path: "/",
-});
+export const getClearCookieOptions = () => {
+  const { sameSite, secure } = resolveCookieSecurity();
+  return {
+    httpOnly: true,
+    secure,
+    sameSite,
+    path: "/",
+  };
+};
+
+export const getCsrfCookieOptions = () => {
+  const { sameSite, secure } = resolveCookieSecurity();
+  return {
+    httpOnly: false,
+    secure,
+    sameSite,
+    maxAge: SEVEN_DAYS_MS,
+    path: "/",
+  };
+};
 
 export const issueAuthCookie = (res, user, rememberMe = false) => {
   const token = signAuthJwt(user, rememberMe);

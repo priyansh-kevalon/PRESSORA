@@ -26,12 +26,17 @@ import errorHandler from "./middlewares/errorHandler.js";
 const createApp = () => {
   const app = express();
 
+  if (env.trustProxy !== false) {
+    app.set("trust proxy", env.trustProxy);
+  }
+
+  const normalizeOrigin = (value = "") => String(value).trim().replace(/\/+$/, "");
   const allowedOrigins = Array.from(
     new Set(
       [env.clientOrigin, env.frontendUrl]
         .join(",")
         .split(",")
-        .map((origin) => origin.trim())
+        .map((origin) => normalizeOrigin(origin))
         .filter(Boolean)
     )
   );
@@ -40,9 +45,15 @@ const createApp = () => {
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes(origin)) {
+        if (!origin) {
           return callback(null, true);
         }
+
+        const normalizedOrigin = normalizeOrigin(origin);
+        if (allowedOrigins.includes(normalizedOrigin)) {
+          return callback(null, true);
+        }
+
         return callback(new Error(`Origin ${origin} is not allowed by CORS`));
       },
       credentials: true,

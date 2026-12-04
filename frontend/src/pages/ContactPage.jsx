@@ -98,17 +98,17 @@ const ContactPage = () => {
       if (err.statusCode === 404) {
         setStatusNotice({
           type: "info",
-          title: "Backend Contact Route Not Yet Mounted",
+          title: "Contact Service Unavailable",
           detail:
-            "Client-side validation passed and the request was sent to POST /api/v1/contact. That endpoint is scheduled for a later backend phase, so no message was stored.",
+            "The contact request could not be completed because the contact service endpoint was unavailable. Please try again later.",
         });
       } else {
         setStatusNotice({
           type: "error",
-          title: "Unable to Reach Contact Service",
+          title: "Unable to Submit Enquiry",
           detail:
             err.message ||
-            "Could not connect to the backend contact API. Check /system-status for live API availability.",
+            "Could not submit your enquiry right now. Please try again or check /system-status for service availability.",
         });
       }
     } finally {

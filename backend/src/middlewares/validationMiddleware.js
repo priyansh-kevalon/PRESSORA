@@ -114,3 +114,58 @@ export const validateRoleUpdate = [
     .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
   handleValidationErrors,
 ];
+
+export const validateContactEnquiry = [
+  body("enquiryType")
+    .isIn(["general", "business"])
+    .withMessage("Enquiry type must be general or business"),
+  body("fullName")
+    .trim()
+    .notEmpty()
+    .withMessage("Full name is required")
+    .isLength({ min: 2, max: 100 })
+    .withMessage("Full name must be between 2 and 100 characters"),
+  body("email")
+    .trim()
+    .notEmpty()
+    .withMessage("Email address is required")
+    .isEmail()
+    .withMessage("Please provide a valid email address")
+    .normalizeEmail(),
+  body("organization")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ max: 160 })
+    .withMessage("Organization name cannot exceed 160 characters"),
+  body("subject")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ max: 160 })
+    .withMessage("Subject cannot exceed 160 characters"),
+  body("teamSize")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ max: 60 })
+    .withMessage("Team size cannot exceed 60 characters"),
+  body("languagesCount")
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ max: 60 })
+    .withMessage("Languages count cannot exceed 60 characters"),
+  body("message")
+    .trim()
+    .notEmpty()
+    .withMessage("Message is required")
+    .isLength({ min: 15, max: 5000 })
+    .withMessage("Message must be between 15 and 5000 characters"),
+  body().custom((_, { req }) => {
+    if (req.body.enquiryType === "business" && !String(req.body.organization || "").trim()) {
+      throw new Error("Organization name is required for business enquiries");
+    }
+    if (req.body.enquiryType === "general" && !String(req.body.subject || "").trim()) {
+      throw new Error("Subject is required for general enquiries");
+    }
+    return true;
+  }),
+  handleValidationErrors,
+];

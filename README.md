@@ -52,12 +52,16 @@ Copy the example files and fill in environment-specific values. Do **not** commi
 1. **Backend**: copy `backend/.env.example` to `backend/.env`.
    - Core: `NODE_ENV`, `PORT`, `MONGODB_URI`, `DB_REQUIRED`, `API_PREFIX`
    - URLs/CORS: `FRONTEND_URL`, `BACKEND_URL`, `CLIENT_ORIGIN`
+   - Proxy/cookies (Render): `TRUST_PROXY`, `COOKIE_SAME_SITE` (`none` for cross-origin HTTPS, `lax` for same-origin/local)
    - Auth: `JWT_SECRET`, `JWT_EXPIRES_IN`, `JWT_REMEMBER_EXPIRES_IN`, rate-limit vars
+   - Contact/public: `CONTACT_RATE_LIMIT_MAX`
    - Optional integrations: SMTP, AI provider, RSS, verification scheduler/settings
 2. **Frontend**: copy `frontend/.env.example` to `frontend/.env`.
    - `VITE_APP_NAME` - UI display name
-   - `VITE_API_BASE_URL` - base URL for the shared `apiClient` (`/api/v1` by default)
-   - `VITE_API_PROXY_TARGET` - Vite dev proxy target for `/api`
+   - `VITE_BACKEND_ORIGIN` - backend origin for split-origin deployment (e.g. `https://<backend>.onrender.com`); leave empty for same-origin/local proxy
+   - `VITE_API_BASE_URL` - shared `/api/v1` client base (default `/api/v1`; can be absolute)
+   - `VITE_AUTH_API_BASE_URL` - optional `/api` auth/module base override (defaults to derived backend origin + `/api`)
+   - `VITE_API_PROXY_TARGET` - Vite dev proxy target for `/api` (local dev only)
 
 ## Running Independently
 
@@ -88,11 +92,17 @@ npm run dev
 The backend currently uses a mixed routing layout:
 
 - Most feature APIs are mounted under `/api/*` (for example `/api/auth`, `/api/articles`, `/api/verification`).
-- `backend/src/routes/index.js` mounts health routes at `env.apiPrefix` (default `/api/v1`), so health is served at `/api/v1/health`.
+- `backend/src/routes/index.js` mounts health and contact routes at `env.apiPrefix` (default `/api/v1`), so health is served at `/api/v1/health` and contact at `/api/v1/contact`.
 - Frontend `authApiClient` uses base `/api` for most authenticated feature calls.
-- Frontend `apiClient` uses `VITE_API_BASE_URL` (default `/api/v1`) for shared/versioned calls such as health.
+- Frontend `apiClient` uses `VITE_API_BASE_URL` (default `/api/v1`) for shared/versioned calls such as health/contact.
 
 This is the documented current state for compatibility. Any API path migration should be done only after verifying all frontend/backend consumers and adding compatibility handling.
+
+## Render Production Configuration (No Deploy)
+
+- **Frontend (Render Static Site):** root `frontend`, build `npm install && npm run build`, publish `dist`, add SPA rewrite `/* -> /index.html`. Set `VITE_BACKEND_ORIGIN=https://<backend>.onrender.com`.
+- **Backend (Render Web Service):** root `backend`, build `npm install`, start `npm start`, health check `/api/v1/health`. Set `NODE_ENV=production`, `TRUST_PROXY=1`, `COOKIE_SAME_SITE=none`, `CLIENT_ORIGIN`/`FRONTEND_URL=https://<frontend>.onrender.com`, `BACKEND_URL=https://<backend>.onrender.com`, strong `JWT_SECRET`, and Atlas `MONGODB_URI`.
+- **Secrets:** do not put SMTP/AI/JWT/Mongo secrets in `VITE_*` frontend vars. Use Render secret env vars.
 
 ## Continuous Integration
 

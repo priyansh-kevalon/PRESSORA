@@ -17,6 +17,38 @@ if (isProduction && jwtSecret.length < 32) {
   );
 }
 
+const parseTrustProxy = (value) => {
+  if (value === undefined || value === null || value === "") {
+    return isProduction ? 1 : false;
+  }
+
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === "false" || normalized === "0") return false;
+  if (normalized === "true") return 1;
+
+  const numeric = Number.parseInt(normalized, 10);
+  if (Number.isInteger(numeric) && numeric >= 0) {
+    return numeric;
+  }
+
+  return isProduction ? 1 : false;
+};
+
+const normalizeSameSite = (value) => {
+  const normalized = String(value || "lax").trim().toLowerCase();
+  if (["lax", "strict", "none"].includes(normalized)) {
+    return normalized;
+  }
+  return "lax";
+};
+
+const configuredCookieSameSite = normalizeSameSite(
+  process.env.COOKIE_SAME_SITE || "lax"
+);
+const cookieSecure =
+  configuredCookieSameSite === "none" ? true : isProduction;
+const cookieSameSite = configuredCookieSameSite;
+
 const env = {
   nodeEnv,
   isProduction,
@@ -32,6 +64,11 @@ const env = {
     process.env.CLIENT_ORIGIN ||
     process.env.FRONTEND_URL ||
     "http://localhost:5173",
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+  cookie: {
+    sameSite: cookieSameSite,
+    secure: cookieSecure,
+  },
   jwt: {
     secret:
       jwtSecret || "pressora_dev_fallback_secret_never_use_in_production_key",

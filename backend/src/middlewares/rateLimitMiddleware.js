@@ -77,3 +77,16 @@ export const verificationRateLimiter = rateLimit({
     "Verification rate limit reached. Please wait a few minutes before running another verification check."
   ),
 });
+
+/**
+ * Public contact form rate limiter (IP-based).
+ */
+export const contactRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number.parseInt(process.env.CONTACT_RATE_LIMIT_MAX || "10", 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: createLimiterHandler(
+    "Too many contact requests from this IP. Please try again later."
+  ),
+});
