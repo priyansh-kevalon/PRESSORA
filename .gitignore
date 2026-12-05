@@ -16,6 +16,7 @@ build/
 coverage/
 uploads/
 backend/uploads/
+backups/
 
 # Logs
 logs/
