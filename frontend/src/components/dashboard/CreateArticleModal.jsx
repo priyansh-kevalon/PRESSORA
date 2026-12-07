@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { FilePlus2, Loader2, X } from "lucide-react";
+import { FilePlus2, ImagePlus, Loader2, X } from "lucide-react";
+import MediaAssetPicker from "./MediaAssetPicker.jsx";
+import env from "../../config/env.js";
 import { createDashboardArticle } from "../../services/dashboardService.js";
 import {
   fetchNewspaperCategories,
@@ -19,6 +21,12 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
   const [categoryId, setCategoryId] = useState("");
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
+  const [featuredImage, setFeaturedImage] = useState({
+    url: "",
+    caption: "",
+    altText: "",
+  });
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [status, setStatus] = useState("Draft");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -90,11 +98,14 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
         ...(categoryId && { categoryId }),
         summary: summary.trim(),
         content: content.trim(),
+        featuredImage,
         status,
       });
       setTitle("");
       setSummary("");
       setContent("");
+      setFeaturedImage({ url: "", caption: "", altText: "" });
+      setMediaPickerOpen(false);
       setStatus("Draft");
       setNewspaperId("");
       setCategoryId("");
@@ -301,6 +312,96 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
             />
           </div>
 
+          <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-800">
+                  Featured Image
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Optional article thumbnail and lead image.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMediaPickerOpen(true)}
+                className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-100"
+              >
+                <ImagePlus size={15} />
+                Choose Image
+              </button>
+            </div>
+
+            {featuredImage.url && (
+              <div className="space-y-2">
+                <img
+                  src={
+                    /^https?:\/\//i.test(featuredImage.url)
+                      ? featuredImage.url
+                      : `${env.backendOrigin || ""}${featuredImage.url.startsWith("/") ? featuredImage.url : `/${featuredImage.url}`}`
+                  }
+                  alt={featuredImage.altText || "Article featured image"}
+                  className="max-h-48 w-full rounded-lg border border-slate-200 object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFeaturedImage({ url: "", caption: "", altText: "" })
+                  }
+                  className="text-xs font-medium text-rose-600 hover:text-rose-700"
+                >
+                  Remove image
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="article-image-caption"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Image Caption
+              </label>
+              <input
+                id="article-image-caption"
+                type="text"
+                maxLength={300}
+                value={featuredImage.caption}
+                onChange={(event) =>
+                  setFeaturedImage((current) => ({
+                    ...current,
+                    caption: event.target.value,
+                  }))
+                }
+                placeholder="Write an image caption..."
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="article-image-alt"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Image Alt Text
+              </label>
+              <input
+                id="article-image-alt"
+                type="text"
+                maxLength={240}
+                value={featuredImage.altText}
+                onChange={(event) =>
+                  setFeaturedImage((current) => ({
+                    ...current,
+                    altText: event.target.value,
+                  }))
+                }
+                placeholder="Describe the image for accessibility..."
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
           <div>
             <label
               htmlFor="article-content"
@@ -337,6 +438,13 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
           </div>
         </form>
       </div>
+
+      {mediaPickerOpen && (
+        <MediaAssetPicker
+          onSelect={setFeaturedImage}
+          onClose={() => setMediaPickerOpen(false)}
+        />
+      )}
     </div>
   );
 };

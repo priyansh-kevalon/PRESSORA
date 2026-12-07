@@ -1,4 +1,4 @@
-﻿import mongoose from "mongoose";
+import mongoose from "mongoose";
 import MediaAsset from "../models/MediaAsset.js";
 import ApiError from "../utils/ApiError.js";
 import { buildSafeRegexFilter } from "../utils/regexHelper.js";
@@ -21,10 +21,14 @@ export const listMediaAssets = async (organizationId, query = {}) => {
   const filter = { organization: organizationId };
 
   if (mimeType) {
-    if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-      throw new ApiError(400, "Invalid media type filter.");
+    if (mimeType === "image") {
+      filter.mimeType = { $in: [...ALLOWED_MIME_TYPES] };
+    } else {
+      if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+        throw new ApiError(400, "Invalid media type filter.");
+      }
+      filter.mimeType = mimeType;
     }
-    filter.mimeType = mimeType;
   }
 
   const safeSearchRegex = buildSafeRegexFilter(search, 120);

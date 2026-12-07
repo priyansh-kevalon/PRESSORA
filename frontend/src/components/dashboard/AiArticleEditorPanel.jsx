@@ -20,6 +20,7 @@ import {
   updateAiArticle,
 } from "../../services/aiService.js";
 import { uploadMediaImage } from "../../services/mediaService.js";
+import MediaAssetPicker from "./MediaAssetPicker.jsx";
 
 const LANGUAGES = [
   "English",
@@ -45,6 +46,7 @@ const AiArticleEditorPanel = ({
   const [imgLoading, setImgLoading] = useState(false);
   const [imgSuggestions, setImgSuggestions] = useState(null);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -122,6 +124,19 @@ const AiArticleEditorPanel = ({
     } finally {
       setUploadingImage(false);
     }
+  };
+
+  const handleMediaSelect = (asset) => {
+    onChangeDraft((prev) => ({
+      ...prev,
+      featuredImage: {
+        ...(prev.featuredImage || {}),
+        url: asset.url || "",
+        caption: asset.caption || prev.featuredImage?.caption || "",
+        altText: asset.altText || prev.featuredImage?.altText || "",
+      },
+    }));
+    setMediaPickerOpen(false);
   };
 
   const handleSave = async (targetStatus) => {
@@ -473,6 +488,14 @@ const AiArticleEditorPanel = ({
                   )}
                   <span>AI Image Ideas</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setMediaPickerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100"
+                >
+                  <ImagePlus className="h-3 w-3" />
+                  <span>Media Library</span>
+                </button>
                 <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-[#0B132B] hover:bg-slate-200">
                   {uploadingImage ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -658,6 +681,13 @@ const AiArticleEditorPanel = ({
             </button>
           </div>
         </div>
+      )}
+
+      {mediaPickerOpen && (
+        <MediaAssetPicker
+          onSelect={handleMediaSelect}
+          onClose={() => setMediaPickerOpen(false)}
+        />
       )}
     </aside>
   );

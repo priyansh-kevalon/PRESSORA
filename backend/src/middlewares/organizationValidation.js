@@ -209,6 +209,23 @@ export const validateCreateArticle = [
     .isLength({ max: 600 })
     .withMessage("Summary cannot exceed 600 characters"),
   body("content").optional().isString(),
+  body("featuredImage").optional().isObject()
+    .withMessage("Featured image must be an object"),
+  body("featuredImage.url")
+    .optional()
+    .isString()
+    .isLength({ max: 500 })
+    .withMessage("Featured image URL cannot exceed 500 characters"),
+  body("featuredImage.caption")
+    .optional()
+    .isString()
+    .isLength({ max: 300 })
+    .withMessage("Image caption cannot exceed 300 characters"),
+  body("featuredImage.altText")
+    .optional()
+    .isString()
+    .isLength({ max: 240 })
+    .withMessage("Image alt text cannot exceed 240 characters"),
   body("status")
     .optional()
     .isIn([ARTICLE_STATUSES.DRAFT, ARTICLE_STATUSES.SUBMITTED])
