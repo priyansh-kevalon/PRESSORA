@@ -10,6 +10,7 @@ import {
   Edit3,
   LayoutTemplate,
   Plus,
+  Printer,
   Search,
   Trash2,
 } from "lucide-react";

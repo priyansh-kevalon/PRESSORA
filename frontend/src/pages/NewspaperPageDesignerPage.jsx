@@ -4,16 +4,21 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Circle,
   Copy,
+  FileDown,
   FileText,
   Image as ImageIcon,
   LayoutTemplate,
   Loader2,
+  Minus,
   Plus,
+  Printer,
   Save,
   Square,
   Trash2,
   Type,
+  X,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import ConfirmDialog from "../components/common/ConfirmDialog.jsx";
@@ -430,19 +435,6 @@ const NewspaperPageDesignerPage = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link
-            to={`/dashboard/editions/${editionId}/print`}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Printer className="h-4 w-4" /> Export Edition
-          </Link>
-          <Link
-            to={activePage ? `/dashboard/editions/${editionId}/print?pageId=${encodeURIComponent(activePage._id || "")}` : `/dashboard/editions/${editionId}/print`}
-            onClick={(e) => { if (!activePage?._id) { e.preventDefault(); setError("Save/select a page before exporting a single page."); } }}
-            className={`inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${!activePage?._id ? "opacity-50" : ""}`}
-          >
-            <FileDown className="h-4 w-4" /> Export This Page
-          </Link>
           <Link
             to={`/dashboard/editions/${editionId}/print`}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
