@@ -25,7 +25,7 @@ import {
   fetchNewspaperPages,
   updateNewspaperPage,
 } from "../services/newspaperPageService.js";
-import { PERMISSIONS } from "../utils/permissions.js";
+import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const PAGE_SIZE_PRESETS = {
   A3: { label: "A3", width: 297, height: 420, unit: "mm" },
@@ -185,8 +185,8 @@ const fieldClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2
 const labelClass = "mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500";
 const NewspaperPageDesignerPage = () => {
   const { editionId } = useParams();
-  const { hasRolePermission } = useOrganization();
-  const canManageEditions = hasRolePermission(PERMISSIONS.EDITIONS_MANAGE);
+  const { activeRole } = useOrganization();
+  const canManageEditions = hasRolePermission(activeRole, PERMISSIONS.EDITIONS_MANAGE);
 
   const [workspace, setWorkspace] = useState(null);
   const [pages, setPages] = useState([]);
