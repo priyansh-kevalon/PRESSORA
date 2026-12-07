@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+﻿import { Suspense, lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import AppLayout from "../components/layout/AppLayout.jsx";
 import DashboardLayout from "../components/dashboard/DashboardLayout.jsx";
@@ -49,6 +49,7 @@ const NewsSourceDetailPage = lazy(() => import("../pages/NewsSourceDetailPage.js
 const NewsSourceHistoryPage = lazy(() => import("../pages/NewsSourceHistoryPage.jsx"));
 const CollectedNewsPage = lazy(() => import("../pages/CollectedNewsPage.jsx"));
 const NewsImportPage = lazy(() => import("../pages/NewsImportPage.jsx"));
+const MediaLibraryPage = lazy(() => import("../pages/MediaLibraryPage.jsx"));
 const DashboardModulePage = lazy(() => import("../pages/DashboardModulePage.jsx"));
 const VerificationWorkbenchPage = lazy(() => import("../pages/VerificationWorkbenchPage.jsx"));
 const VerificationReportWorkspacePage = lazy(() =>
@@ -223,16 +224,7 @@ const AppRouter = () => (
           element={<EditionPrintPreviewPage />}
         />
         <Route path="editions/:editionId" element={<EditionDetailPage />} />
-        <Route
-          path="media"
-          element={
-            <DashboardModulePage
-              category="Assets"
-              title="Media Library"
-              description="Centralized photojournalism archive, caption verification, and CMYK print image readiness."
-            />
-          }
-        />
+        <Route path="media" element={<MediaLibraryPage />} />
         <Route path="*" element={<DashboardNotFoundPage />} />
       </Route>
     </Routes>
@@ -240,3 +232,4 @@ const AppRouter = () => (
 );
 
 export default AppRouter;
+

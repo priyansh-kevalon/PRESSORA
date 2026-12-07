@@ -1,4 +1,4 @@
-import mongoose from "mongoose";
+﻿import mongoose from "mongoose";
 import ApiError from "../utils/ApiError.js";
 import Article, { ARTICLE_STATUSES } from "../models/Article.js";
 import Edition, { EDITION_STATUSES } from "../models/Edition.js";
@@ -1577,6 +1577,18 @@ export const approveWorkflowArticle = async ({
   assertNotArticleAuthorForEditorialAction(article, user, "approve");
   assertAssignedReviewerAccess(article, user, membership);
 
+  const requestedVersion = parseExpectedVersion(
+    expectedVersion,
+    article.workflowVersion
+  );
+
+  if (requestedVersion !== article.workflowVersion) {
+    throw new ApiError(
+      409,
+      "Stale workflowVersion: article state changed concurrently. Refresh and try again."
+    );
+  }
+
   if (
     !ALLOWED_ARTICLE_TRANSITIONS[article.status]?.includes(
       ARTICLE_STATUSES.APPROVED
@@ -1699,6 +1711,18 @@ export const rejectWorkflowArticle = async ({
   const article = await loadArticleInOrganization(articleId, organization._id);
   assertNotArticleAuthorForEditorialAction(article, user, "reject");
   assertAssignedReviewerAccess(article, user, membership);
+
+  const requestedVersion = parseExpectedVersion(
+    expectedVersion,
+    article.workflowVersion
+  );
+
+  if (requestedVersion !== article.workflowVersion) {
+    throw new ApiError(
+      409,
+      "Stale workflowVersion: article state changed concurrently. Refresh and try again."
+    );
+  }
 
   if (
     !ALLOWED_ARTICLE_TRANSITIONS[article.status]?.includes(
@@ -2245,3 +2269,4 @@ export const postAiArticleUpdateSync = async ({
 };
 
 export { EDITION_STATUSES };
+

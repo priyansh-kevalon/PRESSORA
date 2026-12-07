@@ -1,5 +1,6 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import {
+  getMediaAssets,
   serveUploadedImage,
   uploadImage,
 } from "../controllers/mediaController.js";
@@ -16,12 +17,20 @@ const router = Router();
 
 router.get("/files/:filename", serveUploadedImage);
 
+router.get(
+  "/",
+  protect,
+  requireOrganization(),
+  authorizeOrganizationPermissions(PERMISSIONS.MEDIA_VIEW),
+  getMediaAssets
+);
+
 router.post(
   "/upload",
   protect,
   verifyCsrf,
   requireOrganization(),
-  authorizeOrganizationPermissions(PERMISSIONS.ARTICLES_CREATE),
+  authorizeOrganizationPermissions(PERMISSIONS.MEDIA_UPLOAD),
   uploadSingleImageMiddleware,
   uploadImage
 );

@@ -1,4 +1,4 @@
-import { USER_ROLES } from "../models/User.js";
+﻿import { USER_ROLES } from "../models/User.js";
 
 export const PERMISSIONS = Object.freeze({
   ORG_MEMBERS_VIEW: "org:members:view",
@@ -15,6 +15,9 @@ export const PERMISSIONS = Object.freeze({
   ARTICLES_REVIEW: "articles:review",
   ARTICLES_APPROVE: "articles:approve",
   ARTICLES_PUBLISH: "articles:publish",
+  MEDIA_VIEW: "media:view",
+  MEDIA_UPLOAD: "media:upload",
+  MEDIA_DELETE: "media:delete",
   NEWSPAPERS_VIEW: "newspapers:view",
   NEWSPAPERS_MANAGE: "newspapers:manage",
   CATEGORIES_VIEW: "categories:view",
@@ -60,6 +63,9 @@ export const ROLE_PERMISSIONS = Object.freeze({
     PERMISSIONS.ARTICLES_REVIEW,
     PERMISSIONS.ARTICLES_APPROVE,
     PERMISSIONS.ARTICLES_PUBLISH,
+    PERMISSIONS.MEDIA_VIEW,
+    PERMISSIONS.MEDIA_UPLOAD,
+    PERMISSIONS.MEDIA_DELETE,
     PERMISSIONS.NEWSPAPERS_VIEW,
     PERMISSIONS.NEWSPAPERS_MANAGE,
     PERMISSIONS.CATEGORIES_VIEW,
@@ -98,6 +104,9 @@ export const ROLE_PERMISSIONS = Object.freeze({
     PERMISSIONS.ARTICLES_REVIEW,
     PERMISSIONS.ARTICLES_APPROVE,
     PERMISSIONS.ARTICLES_PUBLISH,
+    PERMISSIONS.MEDIA_VIEW,
+    PERMISSIONS.MEDIA_UPLOAD,
+    PERMISSIONS.MEDIA_DELETE,
     PERMISSIONS.NEWSPAPERS_VIEW,
     PERMISSIONS.CATEGORIES_VIEW,
     PERMISSIONS.CATEGORIES_MANAGE,
@@ -122,6 +131,8 @@ export const ROLE_PERMISSIONS = Object.freeze({
   ]),
   [USER_ROLES.JOURNALIST]: Object.freeze([
     PERMISSIONS.ARTICLES_CREATE,
+    PERMISSIONS.MEDIA_VIEW,
+    PERMISSIONS.MEDIA_UPLOAD,
     PERMISSIONS.ARTICLES_EDIT_OWN,
     PERMISSIONS.ARTICLES_SUBMIT,
     PERMISSIONS.NEWSPAPERS_VIEW,
@@ -147,3 +158,6 @@ export const getPermissionsForRole = (role) => ROLE_PERMISSIONS[role] || [];
 
 export const roleHasPermission = (role, permission) =>
   getPermissionsForRole(role).includes(permission);
+
+
+
