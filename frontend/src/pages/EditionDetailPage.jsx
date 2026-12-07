@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Copy,
   Edit3,
+  LayoutTemplate,
   Plus,
   Search,
   Trash2,
@@ -293,6 +294,15 @@ const EditionDetailPage = () => {
 
             {canManageEditions && (
               <div className="flex flex-wrap gap-2">
+                {!isArchived && edition.status !== "Published" && (
+                  <Link
+                    to={`/dashboard/editions/${editionId}/pages`}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2A9D8F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#23867a]"
+                  >
+                    <LayoutTemplate className="h-3.5 w-3.5" />
+                    <span>Design Newspaper Pages</span>
+                  </Link>
+                )}
                 {!isArchived && (
                   <button
                     type="button"
