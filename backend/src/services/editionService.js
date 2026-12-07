@@ -172,21 +172,10 @@ const validateArticleEligibilityForEdition = async ({
         "Article category does not belong to the selected newspaper."
       );
     }
-  } else if (newspaperCategories.length > 0) {
-    const sectionLower = (article.section || "").trim().toLowerCase();
-    const matchesNewspaperSection = newspaperCategories.some(
-      (cat) =>
-        cat.name.toLowerCase() === sectionLower ||
-        cat.slug.toLowerCase() === sectionLower
-    );
-
-    if (!matchesNewspaperSection) {
-      throw new ApiError(
-        400,
-        `Article category/section "${article.section}" does not belong to the selected newspaper's categories.`
-      );
-    }
   }
+  // Note: when an article has no category assigned, do not block it solely because
+  // its section text doesn't match a newspaper category name. Eligibility is enforced
+  // by organization + approved status + newspaper scope (and category ownership when set).
 
   return article;
 };
@@ -769,20 +758,10 @@ export const getEditionArticlesWorkspace = async ({
     } else {
       query.category = categoryId.trim();
     }
-  } else if (newspaperCategories.length > 0) {
-    const catIds = newspaperCategories.map((c) => c._id);
-    const sectionPatterns = newspaperCategories.map(
-      (c) => new RegExp(`^${escapeRegex(c.name)}$`, "i")
-    );
-    query.$and = [
-      {
-        $or: [
-          { category: { $in: catIds } },
-          { category: null, section: { $in: sectionPatterns } },
-        ],
-      },
-    ];
   }
+  // When no explicit category filter is selected, include all approved same-org
+  // articles scoped to this newspaper (or unassigned newspaper). Do not exclude
+  // articles solely because section text doesn't match a configured newspaper category.
 
   if (language && language.trim()) {
     query.language = new RegExp(`^${escapeRegex(language.trim())}$`, "i");
