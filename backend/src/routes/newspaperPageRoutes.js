@@ -5,6 +5,7 @@ import {
   createPage,
   updatePage,
   deletePage,
+  exportEditionPages,
 } from "../controllers/newspaperPageController.js";
 import { protect } from "../middlewares/authMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
@@ -22,6 +23,12 @@ router.get(
   "/",
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_VIEW),
   getPages
+);
+
+router.get(
+  "/export",
+  authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_VIEW),
+  exportEditionPages
 );
 
 router.get(

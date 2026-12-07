@@ -6,6 +6,7 @@ import {
   createNewspaperPage,
   updateNewspaperPage,
   deleteNewspaperPage,
+  getEditionPrintExportData,
 } from "../services/newspaperPageService.js";
 
 export const getPages = asyncHandler(async (req, res) => {
@@ -65,4 +66,16 @@ export const deletePage = asyncHandler(async (req, res) => {
   res
     .status(200)
     .json(new ApiResponse(200, result, "Newspaper page deleted successfully."));
+});
+
+export const exportEditionPages = asyncHandler(async (req, res) => {
+  const result = await getEditionPrintExportData({
+    organizationId: req.organization._id,
+    editionId: req.params.editionId,
+    pageId: req.query.pageId || null,
+  });
+
+  res
+    .status(200)
+    .json(new ApiResponse(200, result, "Edition print export data retrieved successfully."));
 });

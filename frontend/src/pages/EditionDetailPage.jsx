@@ -292,9 +292,15 @@ const EditionDetailPage = () => {
               </p>
             </div>
 
-            {canManageEditions && (
-              <div className="flex flex-wrap gap-2">
-                {!isArchived && edition.status !== "Published" && (
+            <div className="flex flex-wrap gap-2">
+                <Link
+                  to={`/dashboard/editions/${editionId}/print`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Export / Print</span>
+                </Link>
+                {canManageEditions && !isArchived && edition.status !== "Published" && (
                   <Link
                     to={`/dashboard/editions/${editionId}/pages`}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#2A9D8F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#23867a]"

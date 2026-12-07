@@ -113,6 +113,52 @@ export const listNewspaperPages = async ({
   }).sort({ pageNumber: 1 });
 };
 
+export const getEditionPrintExportData = async ({
+  organizationId,
+  editionId,
+  pageId = null,
+}) => {
+  const edition = await Edition.findOne({
+    _id: editionId,
+    organization: organizationId,
+  })
+    .populate("newspaper", "name slug language primaryColor secondaryColor status")
+    .populate("createdBy", "fullName email");
+
+  if (!edition) {
+    throw new ApiError(404, "Edition not found.");
+  }
+
+  const pageFilter = {
+    organization: organizationId,
+    edition: edition._id,
+  };
+
+  if (pageId) {
+    if (!mongoose.isValidObjectId(pageId)) {
+      throw new ApiError(400, "Invalid page ID.");
+    }
+    pageFilter._id = pageId;
+  }
+
+  const pages = await NewspaperPage.find(pageFilter)
+    .populate({
+      path: "elements.article",
+      select: "title summary content status section language author category",
+      populate: [
+        { path: "author", select: "fullName email" },
+        { path: "category", select: "name slug" },
+      ],
+    })
+    .sort({ pageNumber: 1 });
+
+  if (pageId && pages.length === 0) {
+    throw new ApiError(404, "Newspaper page not found.");
+  }
+
+  return { edition, pages };
+};
+
 export const getNewspaperPage = async ({
   organizationId,
   pageId,

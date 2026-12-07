@@ -19,3 +19,7 @@ export const updateNewspaperPage = async (editionId, pageId, payload) => {
 export const deleteNewspaperPage = async (editionId, pageId) => {
   return authApiClient.delete(`/editions/${editionId}/pages/${pageId}`);
 };
+
+export const fetchEditionPrintExportData = async (editionId, params = {}) => {
+  return authApiClient.get(`/editions/${editionId}/pages/export`, { params });
+};
