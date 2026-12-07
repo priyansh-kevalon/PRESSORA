@@ -198,6 +198,7 @@ const formatEditionDetails = (edition) => {
           section: entry.article.section,
           language: entry.article.language || "English",
           summary: entry.article.summary || "",
+          content: entry.article.content || "",
           status: entry.article.status,
           category: entry.article.category
             ? {

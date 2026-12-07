@@ -216,7 +216,15 @@ const NewspaperPageDesignerPage = () => {
     return selectedArticles
       .map((entry) => entry?.article)
       .filter(Boolean)
-      .map((a) => ({ id: a.id || a._id, title: a.title || "Untitled article", status: a.status, section: a.category?.name || a.section || "General" }));
+      .map((a) => ({
+        id: a.id || a._id,
+        title: a.title || "Untitled article",
+        status: a.status,
+        section: a.category?.name || a.section || "General",
+        language: a.language || "",
+        summary: a.summary || "",
+        content: a.content || "",
+      }));
   }, [workspace]);
 
   const loadData = useCallback(async () => {
@@ -615,19 +623,35 @@ const NewspaperPageDesignerPage = () => {
                     }
                     // article
                     const art = articleOptions.find((a) => a.id === el.article);
+                    const articleBody = (art?.summary || art?.content || "").trim();
+                    const articleStory = art?.content && art?.content.trim() && art?.content.trim() !== (art?.summary || "").trim()
+                      ? art.content.trim()
+                      : "";
                     return (
                       <div {...common} title="Article element">
                         <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 p-2">
                           <div className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-[#2A9D8F]">
-                            <FileText className="h-3 w-3" /> Article block
+                            <FileText className="h-3 w-3" /> {art?.section || "Article"}
                           </div>
-                          <p className="line-clamp-3 font-serif text-[11px] font-bold leading-snug text-[#0B132B]">{art?.title || "Select an approved article"}</p>
-                          <p className="mt-1 text-[9px] text-slate-500">{art ? `${art.section} • ${art.status}` : "No article linked"}</p>
-                          <div className="mt-auto space-y-1 pt-2">
-                            <div className="h-1 rounded bg-slate-200" />
-                            <div className="h-1 w-5/6 rounded bg-slate-200" />
-                            <div className="h-1 w-4/6 rounded bg-slate-200" />
-                          </div>
+                          <p className="font-serif text-[12px] font-bold leading-snug text-[#0B132B] [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] overflow-hidden">
+                            {art?.title || "Select an approved article"}
+                          </p>
+                          <p className="mt-1 text-[9px] text-slate-500">
+                            {art ? `${art.status}${art.language ? ` ? ${art.language}` : ""}` : "No article linked"}
+                          </p>
+                          {art?.summary ? (
+                            <p className="mt-1.5 text-[9px] font-medium leading-[1.45] text-slate-700 [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] overflow-hidden">
+                              {art.summary}
+                            </p>
+                          ) : null}
+                          {articleStory ? (
+                            <p className="mt-1 whitespace-pre-wrap text-[9px] leading-[1.45] text-slate-600 overflow-hidden [display:-webkit-box] [-webkit-line-clamp:8] [-webkit-box-orient:vertical]">
+                              {articleStory}
+                            </p>
+                          ) : null}
+                          {!articleBody && art ? (
+                            <p className="mt-2 text-[9px] italic text-slate-400">No summary or story content available.</p>
+                          ) : null}
                         </div>
                       </div>
                     );

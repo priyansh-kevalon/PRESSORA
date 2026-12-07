@@ -85,7 +85,7 @@ test("approved same-newspaper article is eligible/selectable even when section d
   });
 
   // Same org/newspaper, approved, but section doesn't match configured category name.
-  const approved = await Article.create({ organization: org._id, newspaper: newspaper._id, author: admin._id, title: "PRESSORA Technology News", section: "Technology", status: ARTICLE_STATUSES.APPROVED, content: "Body" });
+  const approved = await Article.create({ organization: org._id, newspaper: newspaper._id, author: admin._id, title: "PRESSORA Technology News", section: "Technology", status: ARTICLE_STATUSES.APPROVED, summary: "Tech summary", content: "Full technology story body" });
   // Same org/newspaper but not approved - must be excluded.
   const draft = await Article.create({ organization: org._id, newspaper: newspaper._id, author: admin._id, title: "Draft Tech", section: "Technology", status: ARTICLE_STATUSES.DRAFT, content: "Body" });
   const submitted = await Article.create({ organization: org._id, newspaper: newspaper._id, author: admin._id, title: "Submitted Tech", section: "Technology", status: ARTICLE_STATUSES.SUBMITTED, content: "Body" });
@@ -111,7 +111,10 @@ test("approved same-newspaper article is eligible/selectable even when section d
   assert.ok(add.status === 200 || add.status === 201, `add failed: status=${add.status} body=${JSON.stringify(add.body)}`);
   const ws2 = await client.request("GET", `/api/editions/${edition._id}/articles`, null, { "X-Organization-Id": String(org._id) });
   const selected = ws2.body?.data?.selectedArticles || [];
-  assert.ok(selected.some((s) => (s.article?.title || s.title) === "PRESSORA Technology News"), "selected article should appear for designer dropdown source");
+  const selectedEntry = selected.find((s) => (s.article?.title || s.title) === "PRESSORA Technology News");
+  assert.ok(selectedEntry, "selected article should appear for designer dropdown source");
+  assert.equal(selectedEntry.article?.summary, "Tech summary", "selected article summary should be returned for designer rendering");
+  assert.equal(selectedEntry.article?.content, "Full technology story body", "selected article content should be returned for designer rendering");
 
   // Other-org article cannot be added.
   const addOther = await client.request("POST", `/api/editions/${edition._id}/articles`, { articleId: String(otherOrgApproved._id) }, { "X-Organization-Id": String(org._id) });
