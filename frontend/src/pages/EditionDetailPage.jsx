@@ -293,32 +293,33 @@ const EditionDetailPage = () => {
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <Link
+                to={`/dashboard/editions/${editionId}/print`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Export / Print</span>
+              </Link>
+              {canManageEditions && !isArchived && edition.status !== "Published" && (
                 <Link
-                  to={`/dashboard/editions/${editionId}/print`}
+                  to={`/dashboard/editions/${editionId}/pages`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2A9D8F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#23867a]"
+                >
+                  <LayoutTemplate className="h-3.5 w-3.5" />
+                  <span>Design Newspaper Pages</span>
+                </Link>
+              )}
+              {canManageEditions && !isArchived && (
+                <button
+                  type="button"
+                  onClick={() => setEditOpen(true)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
                 >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>Export / Print</span>
-                </Link>
-                {canManageEditions && !isArchived && edition.status !== "Published" && (
-                  <Link
-                    to={`/dashboard/editions/${editionId}/pages`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2A9D8F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#23867a]"
-                  >
-                    <LayoutTemplate className="h-3.5 w-3.5" />
-                    <span>Design Newspaper Pages</span>
-                  </Link>
-                )}
-                {!isArchived && (
-                  <button
-                    type="button"
-                    onClick={() => setEditOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span>Edit Edition</span>
-                  </button>
-                )}
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>Edit Edition</span>
+                </button>
+              )}
+              {canManageEditions && (
                 <button
                   type="button"
                   disabled={busy}
@@ -328,21 +329,21 @@ const EditionDetailPage = () => {
                   <Copy className="h-3.5 w-3.5" />
                   <span>Duplicate</span>
                 </button>
-                {!isArchived &&
-                  (!["Approved", "Published"].includes(edition.status) ||
-                    canApproveEditions) && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setArchiveConfirm(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300/40 bg-rose-600/20 px-3.5 py-2 text-xs font-semibold text-rose-100 hover:bg-rose-600/30"
-                    >
-                      <Archive className="h-3.5 w-3.5" />
-                      <span>Archive</span>
-                    </button>
-                  )}
-              </div>
-            )}
+              )}
+              {canManageEditions && !isArchived &&
+                (!["Approved", "Published"].includes(edition.status) ||
+                  canApproveEditions) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setArchiveConfirm(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300/40 bg-rose-600/20 px-3.5 py-2 text-xs font-semibold text-rose-100 hover:bg-rose-600/30"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    <span>Archive</span>
+                  </button>
+                )}
+            </div>
           </div>
         </div>
 

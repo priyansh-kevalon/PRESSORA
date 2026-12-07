@@ -430,6 +430,33 @@ const NewspaperPageDesignerPage = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            to={`/dashboard/editions/${editionId}/print`}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Printer className="h-4 w-4" /> Export Edition
+          </Link>
+          <Link
+            to={activePage ? `/dashboard/editions/${editionId}/print?pageId=${encodeURIComponent(activePage._id || "")}` : `/dashboard/editions/${editionId}/print`}
+            onClick={(e) => { if (!activePage?._id) { e.preventDefault(); setError("Save/select a page before exporting a single page."); } }}
+            className={`inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${!activePage?._id ? "opacity-50" : ""}`}
+          >
+            <FileDown className="h-4 w-4" /> Export This Page
+          </Link>
+          <Link
+            to={`/dashboard/editions/${editionId}/print`}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Printer className="h-4 w-4" /> Export Edition
+          </Link>
+          <Link
+            to={activePage?._id ? `/dashboard/editions/${editionId}/print?pageId=${encodeURIComponent(activePage._id)}` : `/dashboard/editions/${editionId}/print`}
+            onClick={(e) => { if (!activePage?._id) { e.preventDefault(); setError("Save the page before exporting a single page."); } }}
+            className={`inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${!activePage?._id ? "opacity-60" : ""}`}
+            title={activePage?._id ? "Export current page as PDF" : "Save/select a page first"}
+          >
+            <FileDown className="h-4 w-4" /> Export This Page
+          </Link>
           <button type="button" onClick={handleCreatePage} disabled={!canEdit || saving} className="inline-flex items-center gap-2 rounded-lg bg-[#0B132B] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#162247] disabled:cursor-not-allowed disabled:opacity-50">
             <Plus className="h-4 w-4" /> New Page
           </button>

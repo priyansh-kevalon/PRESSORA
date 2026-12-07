@@ -219,7 +219,8 @@ export default function EditionPrintPreviewPage() {
     let mounted = true;
     setLoading(true);
     setError("");
-    fetchEditionPrintExportData(editionId, pageIdFilter ? { pageId: pageIdFilter } : {})
+    // Always load full edition page list for selector; filter client-side for preview.
+    fetchEditionPrintExportData(editionId)
       .then((res) => {
         if (!mounted) return;
         setData({
@@ -235,16 +236,16 @@ export default function EditionPrintPreviewPage() {
         if (mounted) setLoading(false);
       });
     return () => { mounted = false; };
-  }, [editionId, pageIdFilter]);
+  }, [editionId]);
 
   const edition = data.edition;
-  const pages = data.pages;
+  const allPages = data.pages;
+  const pages = pageIdFilter ? allPages.filter((p) => String(p._id || p.id) === String(pageIdFilter)) : allPages;
 
   const pageStyle = useMemo(() => {
     // Use first page size for @page; individual sheets still render by exact dimensions.
     const p = pages[0];
     const dims = p ? getPageDimsMm(p) : MM.A3;
-    const margin = p ? p.margins || {} : {};
     return `@page { size: ${dims.w}mm ${dims.h}mm; margin: 0; }
 @media print {
   html, body { background: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -327,7 +328,7 @@ export default function EditionPrintPreviewPage() {
           </div>
           <h1 className="mt-2 font-serif text-2xl font-bold text-[#0B132B] sm:text-3xl">{edition?.name || "Edition"} — Print Preview</h1>
           <p className="mt-1 text-xs text-slate-500">
-            {edition?.newspaper?.name || "Newspaper"} • {edition?.publicationDate ? new Date(edition.publicationDate).toLocaleDateString() : "No date"} • {pages.length} page{pages.length === 1 ? "" : "s"}
+            {edition?.newspaper?.name || "Newspaper"} • {edition?.publicationDate ? new Date(edition.publicationDate).toLocaleDateString() : "No date"} • {pages.length} page{pages.length === 1 ? "" : "s"} in preview{pageIdFilter ? " (single page)" : " (full edition)"}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -341,7 +342,7 @@ export default function EditionPrintPreviewPage() {
             className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-700"
           >
             <option value="">All pages (full edition)</option>
-            {pages.map((p) => (
+            {allPages.map((p) => (
               <option key={p._id || p.id} value={p._id || p.id}>
                 Page {p.pageNumber} — {p.name || `Page ${p.pageNumber}`}
               </option>
