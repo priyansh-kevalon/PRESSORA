@@ -1,27 +1,35 @@
-﻿import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
   ArrowLeft,
+  BookmarkPlus,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Circle,
+  Columns,
   Copy,
   FileDown,
   FileText,
   Image as ImageIcon,
   LayoutTemplate,
   Loader2,
-  Minus,
   Plus,
   Printer,
   Save,
-  Square,
   Trash2,
-  Type,
-  X,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import ConfirmDialog from "../components/common/ConfirmDialog.jsx";
+import MediaAssetPicker from "../components/dashboard/MediaAssetPicker.jsx";
+import NewspaperDesignerCanvas from "../components/dashboard/NewspaperDesignerCanvas.jsx";
+import SaveAsTemplateModal from "../components/dashboard/SaveAsTemplateModal.jsx";
+import TemplatePickerModal from "../components/dashboard/TemplatePickerModal.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
 import { fetchEditionArticlesWorkspace } from "../services/editionService.js";
 import {
@@ -30,6 +38,21 @@ import {
   fetchNewspaperPages,
   updateNewspaperPage,
 } from "../services/newspaperPageService.js";
+import {
+  createNewspaperTemplate,
+  fetchNewspaperTemplate,
+  fetchNewspaperTemplates,
+} from "../services/newspaperTemplateService.js";
+import { applyTemplateToPageData } from "../utils/newspaperTemplateHelpers.js";
+import {
+  applyLayoutPreset,
+  autoArrangeNonOverlapping,
+  computeAlignedPosition,
+  computeColumnSpanPosition,
+  findNextNonOverlappingSlot,
+  getColumnTracks,
+  wouldCollide,
+} from "../utils/newspaperLayoutPresets.js";
 import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const PAGE_SIZE_PRESETS = {
@@ -56,22 +79,11 @@ const DEFAULT_TYPO = {
   lineHeight: 1.4,
 };
 
-const defaultElement = (type, index = 0) => {
-  const base = {
-    _cid: makeId(),
-    type,
-    position: { x: 5 + (index % 4) * 5, y: 5 + (index % 4) * 5, width: type === "text" ? 40 : 30, height: type === "text" ? 12 : 20 },
-    zIndex: index + 1,
-    article: null,
-    image: { url: "", caption: "", altText: "" },
-    text: { content: type === "text" ? "New text block" : "", typography: { ...DEFAULT_TYPO } },
-    shape: { shapeType: "rectangle", fillColor: "#E5E7EB", borderColor: "#111827", borderWidth: 1 },
-    typography: { ...DEFAULT_TYPO },
-  };
-  if (type === "shape") base.position = { x: 5, y: 5, width: 25, height: 15 };
-  if (type === "image") base.position = { x: 5, y: 5, width: 35, height: 25 };
-  if (type === "article") base.position = { x: 5, y: 5, width: 45, height: 30 };
-  return base;
+const PREFERRED_SIZES = {
+  article: { width: 42, height: 32 },
+  image: { width: 35, height: 24 },
+  text: { width: 40, height: 12 },
+  shape: { width: 25, height: 12 },
 };
 
 const normalizeElement = (el, index) => {
@@ -92,6 +104,10 @@ const normalizeElement = (el, index) => {
       url: el?.image?.url || "",
       caption: el?.image?.caption || "",
       altText: el?.image?.altText || "",
+      fit: ["cover", "contain", "fill"].includes(el?.image?.fit) ? el.image.fit : "cover",
+      cropPosition: ["center", "top", "bottom", "left", "right"].includes(el?.image?.cropPosition)
+        ? el.image.cropPosition
+        : "center",
     },
     text: {
       content: el?.text?.content || "",
@@ -129,6 +145,10 @@ const normalizePage = (p) => ({
     gap: clamp(num(p?.columns?.gap, 5), 0, 100),
   },
   elements: Array.isArray(p?.elements) ? p.elements.map(normalizeElement) : [],
+  templateId: p?.templateId || null,
+  masthead: p?.masthead || { enabled: false, title: "", tagline: "", showDivider: true },
+  header: p?.header || { enabled: false, title: "", subtitle: "", showDate: true },
+  footer: p?.footer || { enabled: false, leftText: "", showPageNumber: true },
   status: p?.status === "Final" ? "Final" : "Draft",
 });
 
@@ -144,11 +164,42 @@ const toPayloadElement = (el) => {
     zIndex: clamp(Math.round(num(el.zIndex, 1)), 0, 10000),
   };
   if (el.type === "article") base.article = el.article || null;
-  if (el.type === "image") base.image = { url: el.image?.url || "", caption: el.image?.caption || "", altText: el.image?.altText || "" };
-  if (el.type === "text") base.text = { content: el.text?.content || "", typography: { ...DEFAULT_TYPO, ...(el.text?.typography || {}), fontSize: clamp(num(el.text?.typography?.fontSize, 16), 1, 300), lineHeight: clamp(num(el.text?.typography?.lineHeight, 1.4), 0.5, 5) } };
-  if (el.type === "shape") base.shape = { shapeType: el.shape?.shapeType || "rectangle", fillColor: el.shape?.fillColor || "#E5E7EB", borderColor: el.shape?.borderColor || "#111827", borderWidth: clamp(num(el.shape?.borderWidth, 1), 0, 50) };
-  // keep top-level typography for schema compatibility
-  base.typography = { ...DEFAULT_TYPO, ...(el.typography || {}), fontSize: clamp(num(el.typography?.fontSize, 16), 1, 300), lineHeight: clamp(num(el.typography?.lineHeight, 1.4), 0.5, 5) };
+  if (el.type === "image") {
+    base.image = {
+      url: el.image?.url || "",
+      caption: el.image?.caption || "",
+      altText: el.image?.altText || "",
+      fit: ["cover", "contain", "fill"].includes(el.image?.fit) ? el.image.fit : "cover",
+      cropPosition: ["center", "top", "bottom", "left", "right"].includes(el.image?.cropPosition)
+        ? el.image.cropPosition
+        : "center",
+    };
+  }
+  if (el.type === "text") {
+    base.text = {
+      content: el.text?.content || "",
+      typography: {
+        ...DEFAULT_TYPO,
+        ...(el.text?.typography || {}),
+        fontSize: clamp(num(el.text?.typography?.fontSize, 16), 1, 300),
+        lineHeight: clamp(num(el.text?.typography?.lineHeight, 1.4), 0.5, 5),
+      },
+    };
+  }
+  if (el.type === "shape") {
+    base.shape = {
+      shapeType: el.shape?.shapeType || "rectangle",
+      fillColor: el.shape?.fillColor || "#E5E7EB",
+      borderColor: el.shape?.borderColor || "#111827",
+      borderWidth: clamp(num(el.shape?.borderWidth, 1), 0, 50),
+    };
+  }
+  base.typography = {
+    ...DEFAULT_TYPO,
+    ...(el.typography || {}),
+    fontSize: clamp(num(el.typography?.fontSize, 16), 1, 300),
+    lineHeight: clamp(num(el.typography?.lineHeight, 1.4), 0.5, 5),
+  };
   return base;
 };
 
@@ -173,6 +224,10 @@ const toPayload = (page) => ({
     gap: clamp(num(page.columns?.gap, 5), 0, 100),
   },
   elements: (page.elements || []).map(toPayloadElement),
+  templateId: page.templateId || null,
+  masthead: page.masthead || { enabled: false, title: "", tagline: "", showDivider: true },
+  header: page.header || { enabled: false, title: "", subtitle: "", showDate: true },
+  footer: page.footer || { enabled: false, leftText: "", showPageNumber: true },
   status: page.status === "Final" ? "Final" : "Draft",
 });
 
@@ -188,8 +243,12 @@ const getCanvasAspect = (page) => {
 
 const fieldClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-[#2A9D8F] focus:ring-2 focus:ring-[#2A9D8F]/15";
 const labelClass = "mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500";
+const alignBtnClass = "flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:border-[#2A9D8F] hover:text-[#0B132B] disabled:opacity-40";
+
 const NewspaperPageDesignerPage = () => {
   const { editionId } = useParams();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { activeRole } = useOrganization();
   const canManageEditions = hasRolePermission(activeRole, PERMISSIONS.EDITIONS_MANAGE);
 
@@ -203,6 +262,15 @@ const NewspaperPageDesignerPage = () => {
   const [banner, setBanner] = useState("");
   const [dirty, setDirty] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [preventOverlap, setPreventOverlap] = useState(true);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+  const [templatesList, setTemplatesList] = useState([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [saveAsTemplateOpen, setSaveAsTemplateOpen] = useState(false);
+  const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
+  const [saveTemplateError, setSaveTemplateError] = useState("");
+  const handledTemplateQueryRef = useRef("");
 
   const edition = workspace?.edition || null;
   const isEditableEdition = !!edition && !["Published", "Archived"].includes(edition.status);
@@ -210,6 +278,7 @@ const NewspaperPageDesignerPage = () => {
 
   const activePage = useMemo(() => pages.find((p) => p._id === activePageId) || null, [pages, activePageId]);
   const selectedElement = useMemo(() => activePage?.elements?.find((e) => e._cid === selectedElementId) || null, [activePage, selectedElementId]);
+  const columnTracks = useMemo(() => (activePage ? getColumnTracks(activePage) : []), [activePage]);
 
   const articleOptions = useMemo(() => {
     const selectedArticles = workspace?.selectedArticles || [];
@@ -226,6 +295,16 @@ const NewspaperPageDesignerPage = () => {
         content: a.content || "",
       }));
   }, [workspace]);
+
+  const placedArticleIds = useMemo(
+    () =>
+      new Set(
+        (activePage?.elements || [])
+          .filter((e) => e.type === "article" && e.article)
+          .map((e) => e.article)
+      ),
+    [activePage]
+  );
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -253,11 +332,132 @@ const NewspaperPageDesignerPage = () => {
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  const loadTemplatesCatalog = useCallback(async () => {
+    setTemplatesLoading(true);
+    try {
+      const list = await fetchNewspaperTemplates();
+      setTemplatesList(list);
+    } catch {
+      // Keep non-blocking; error shown only when opening picker if list fails
+    } finally {
+      setTemplatesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadTemplatesCatalog();
+  }, [loadTemplatesCatalog]);
+
+  const applyTemplateToDesigner = useCallback(
+    async (template, mode = "replace") => {
+      if (!template || !canEdit) return;
+      setError("");
+      setBanner("");
+      try {
+        if (!activePage) {
+          const appliedDraft = applyTemplateToPageData({
+            template,
+            existingPage: {
+              pageNumber: 1,
+              name: template.name || "Page 1",
+              status: "Draft",
+              elements: [],
+            },
+            mode: "replace",
+          });
+          const res = await createNewspaperPage(editionId, toPayload(appliedDraft));
+          const created = normalizePage(res?.data);
+          setPages((prev) => [...prev, created].sort((a, b) => a.pageNumber - b.pageNumber));
+          setActivePageId(created._id);
+          setSelectedElementId(null);
+          setDirty(false);
+          setTemplatePickerOpen(false);
+          setBanner(`Created Page ${created.pageNumber} from template "${template.name}".`);
+          return;
+        }
+
+        const updatedPage = normalizePage(
+          applyTemplateToPageData({
+            template,
+            existingPage: activePage,
+            mode,
+          })
+        );
+        setPages((prev) =>
+          prev.map((p) => (p._id === activePage._id ? updatedPage : p))
+        );
+        setSelectedElementId(null);
+        setDirty(true);
+        setTemplatePickerOpen(false);
+        setBanner(
+          mode === "preserve"
+            ? `Applied template "${template.name}" while preserving placed articles & images. Click Save Page to persist.`
+            : `Applied template "${template.name}". Click Save Page to persist.`
+        );
+      } catch (err) {
+        setError(err?.response?.data?.message || err?.message || "Unable to apply template.");
+      }
+    },
+    [activePage, canEdit, editionId]
+  );
+
+  useEffect(() => {
+    if (loading || !canEdit) return;
+    const tplId = searchParams.get("templateId");
+    const openTpl = searchParams.get("openTemplates");
+    const sig = `${tplId || ""}:${openTpl || ""}`;
+    if ((!tplId && openTpl !== "1") || handledTemplateQueryRef.current === sig) return;
+    handledTemplateQueryRef.current = sig;
+
+    if (openTpl === "1") {
+      setTemplatePickerOpen(true);
+      searchParams.delete("openTemplates");
+      setSearchParams(searchParams, { replace: true });
+      return;
+    }
+
+    if (tplId) {
+      fetchNewspaperTemplate(tplId)
+        .then((tpl) => {
+          if (!tpl) return;
+          if (activePage && (activePage.elements || []).length > 0) {
+            setTemplatePickerOpen(true);
+            setBanner(`Template "${tpl.name}" loaded. Choose Apply & Preserve or Replace inside Templates.`);
+          } else {
+            applyTemplateToDesigner(tpl, "replace");
+          }
+        })
+        .catch(() => {
+          setError("Could not load the requested template.");
+        })
+        .finally(() => {
+          searchParams.delete("templateId");
+          setSearchParams(searchParams, { replace: true });
+        });
+    }
+  }, [loading, canEdit, searchParams, setSearchParams, activePage, applyTemplateToDesigner]);
+
+  const handleSaveAsTemplate = async (templatePayload) => {
+    setSaveTemplateBusy(true);
+    setSaveTemplateError("");
+    try {
+      const created = await createNewspaperTemplate(templatePayload);
+      setSaveAsTemplateOpen(false);
+      setBanner(`Saved layout as reusable template "${created.name}".`);
+      await loadTemplatesCatalog();
+    } catch (err) {
+      setSaveTemplateError(
+        err?.response?.data?.message || "Failed to save layout as template."
+      );
+    } finally {
+      setSaveTemplateBusy(false);
+    }
+  };
+
   const updateActivePage = (updater) => {
     setPages((prev) => prev.map((p) => {
       if (p._id !== activePageId) return p;
-      const next = typeof updater === "function" ? updater(p) : { ...p, ...updater };
-      return next;
+      return typeof updater === "function" ? updater(p) : { ...p, ...updater };
     }));
     setDirty(true);
   };
@@ -276,16 +476,69 @@ const NewspaperPageDesignerPage = () => {
     }));
   };
 
-  const addElement = (type) => {
+  const commitElementPosition = (cid, nextPos) => {
+    if (!activePage || !canEdit) return false;
+    const clampedPos = {
+      x: clamp(num(nextPos.x), 0, 100),
+      y: clamp(num(nextPos.y), 0, 100),
+      width: clamp(num(nextPos.width, 1), 0.1, 100),
+      height: clamp(num(nextPos.height, 1), 0.1, 100),
+    };
+    if (clampedPos.x + clampedPos.width > 100) {
+      clampedPos.width = Math.max(0.1, 100 - clampedPos.x);
+    }
+    if (clampedPos.y + clampedPos.height > 100) {
+      clampedPos.height = Math.max(0.1, 100 - clampedPos.y);
+    }
+
+    if (preventOverlap) {
+      const hit = wouldCollide(activePage.elements, cid, clampedPos);
+      if (hit) {
+        setError("Element overlap prevented. Disable 'Prevent overlap' to intentionally stack elements.");
+        return false;
+      }
+    }
+
+    setError("");
+    updateElement(cid, { position: clampedPos });
+    return true;
+  };
+
+  const addElement = (type, preselectedArticleId = null) => {
     if (!activePage || !canEdit) return;
     if ((activePage.elements || []).length >= 200) {
       setError("A page cannot contain more than 200 elements.");
       return;
     }
-    const el = defaultElement(type, activePage.elements.length);
+
+    const pref = PREFERRED_SIZES[type] || PREFERRED_SIZES.text;
+    const slotPos = findNextNonOverlappingSlot(activePage.elements || [], pref, activePage);
+    const defaultArtId =
+      preselectedArticleId ||
+      (type === "article"
+        ? articleOptions.find((a) => !placedArticleIds.has(a.id))?.id || null
+        : null);
+
+    const el = {
+      _cid: makeId(),
+      type,
+      position: slotPos,
+      zIndex: (activePage.elements?.length || 0) + 1,
+      article: defaultArtId,
+      image: { url: "", caption: "", altText: "", fit: "cover", cropPosition: "center" },
+      text: { content: type === "text" ? "New text block" : "", typography: { ...DEFAULT_TYPO } },
+      shape: { shapeType: "rectangle", fillColor: "#E5E7EB", borderColor: "#111827", borderWidth: 1 },
+      typography: { ...DEFAULT_TYPO },
+    };
+
     updateActivePage((p) => ({ ...p, elements: [...p.elements, el] }));
     setSelectedElementId(el._cid);
-    setBanner("");
+    setBanner(
+      defaultArtId
+        ? "Placed approved article onto non-overlapping canvas slot."
+        : `Added ${type} element to page.`
+    );
+    setError("");
   };
 
   const removeElement = (cid) => {
@@ -298,21 +551,27 @@ const NewspaperPageDesignerPage = () => {
     if (!activePage || !canEdit) return;
     const source = activePage.elements.find((e) => e._cid === cid);
     if (!source) return;
+    const slotPos = findNextNonOverlappingSlot(
+      activePage.elements || [],
+      { width: source.position.width, height: source.position.height },
+      activePage
+    );
     const copy = {
       ...JSON.parse(JSON.stringify(source)),
       _cid: makeId(),
       _id: undefined,
-      position: { ...source.position, x: clamp(source.position.x + 2, 0, 100), y: clamp(source.position.y + 2, 0, 100) },
+      position: slotPos,
       zIndex: (activePage.elements.length || 0) + 1,
     };
     updateActivePage((p) => ({ ...p, elements: [...p.elements, copy] }));
     setSelectedElementId(copy._cid);
+    setBanner("Duplicated element cleanly without overlap.");
   };
 
   const moveElementLayer = (cid, dir) => {
     if (!activePage || !canEdit) return;
     updateActivePage((p) => {
-      const els = [...p.elements].sort((a,b)=> (a.zIndex||0)-(b.zIndex||0));
+      const els = [...p.elements].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
       const idx = els.findIndex((e) => e._cid === cid);
       if (idx < 0) return p;
       const swapWith = dir === "up" ? idx + 1 : idx - 1;
@@ -321,6 +580,35 @@ const NewspaperPageDesignerPage = () => {
       const az = a.zIndex; a.zIndex = b.zIndex; b.zIndex = az;
       return { ...p, elements: els };
     });
+  };
+
+  const handleApplyPreset = (presetId) => {
+    if (!activePage || !canEdit) return;
+    const nextPage = applyLayoutPreset(activePage, presetId);
+    updateActivePage(() => nextPage);
+    setSelectedElementId(null);
+    setError("");
+    setBanner("Applied layout preset while preserving all placed articles and images.");
+  };
+
+  const handleAutoArrange = () => {
+    if (!activePage || !canEdit) return;
+    const arranged = autoArrangeNonOverlapping(activePage.elements, activePage, 2);
+    updateActivePage({ elements: arranged });
+    setError("");
+    setBanner("Adjusted element positions to eliminate overlapping frames.");
+  };
+
+  const handleAlignSelected = (mode) => {
+    if (!selectedElement || !activePage || !canEdit) return;
+    const aligned = computeAlignedPosition(selectedElement.position, mode, activePage);
+    commitElementPosition(selectedElement._cid, aligned);
+  };
+
+  const handleColumnSnap = (startCol, endCol) => {
+    if (!selectedElement || !activePage || !canEdit) return;
+    const snapped = computeColumnSpanPosition(selectedElement.position, startCol, endCol, activePage);
+    commitElementPosition(selectedElement._cid, snapped);
   };
 
   const handleCreatePage = async () => {
@@ -349,7 +637,7 @@ const NewspaperPageDesignerPage = () => {
       });
       const res = await createNewspaperPage(editionId, payload);
       const created = normalizePage(res?.data);
-      setPages((prev) => [...prev, created].sort((a,b)=>a.pageNumber-b.pageNumber));
+      setPages((prev) => [...prev, created].sort((a, b) => a.pageNumber - b.pageNumber));
       setActivePageId(created._id);
       setSelectedElementId(null);
       setBanner(`Page ${created.pageNumber} created.`);
@@ -362,7 +650,7 @@ const NewspaperPageDesignerPage = () => {
   };
 
   const handleSavePage = async () => {
-    if (!activePage || !canEdit) return;
+    if (!activePage || !canEdit) return false;
     setSaving(true);
     setError("");
     setBanner("");
@@ -370,14 +658,31 @@ const NewspaperPageDesignerPage = () => {
       const payload = toPayload(activePage);
       const res = await updateNewspaperPage(editionId, activePage._id, payload);
       const updated = normalizePage(res?.data);
-      setPages((prev) => prev.map((p) => (p._id === updated._id ? updated : p)).sort((a,b)=>a.pageNumber-b.pageNumber));
+      setPages((prev) => prev.map((p) => (p._id === updated._id ? updated : p)).sort((a, b) => a.pageNumber - b.pageNumber));
       setActivePageId(updated._id);
       setBanner(`Page ${updated.pageNumber} saved.`);
       setDirty(false);
+      return true;
     } catch (err) {
       setError(err?.message || "Unable to save page.");
+      return false;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportNavigate = async (event, targetPath, { requireSavedPage = false } = {}) => {
+    if (requireSavedPage && !activePage?._id) {
+      event.preventDefault();
+      setError("Save the page before exporting a single page.");
+      return;
+    }
+    if (dirty && canEdit && activePage?._id) {
+      event.preventDefault();
+      const savedOk = await handleSavePage();
+      if (savedOk) {
+        navigate(targetPath);
+      }
     }
   };
 
@@ -388,7 +693,7 @@ const NewspaperPageDesignerPage = () => {
     setBanner("");
     try {
       await deleteNewspaperPage(editionId, activePage._id);
-      const remaining = pages.filter((p) => p._id !== activePage._id).sort((a,b)=>a.pageNumber-b.pageNumber);
+      const remaining = pages.filter((p) => p._id !== activePage._id).sort((a, b) => a.pageNumber - b.pageNumber);
       setPages(remaining);
       setActivePageId(remaining[0]?._id || null);
       setSelectedElementId(null);
@@ -401,6 +706,43 @@ const NewspaperPageDesignerPage = () => {
       setSaving(false);
     }
   };
+
+  const renderArticleCard = (_el, art) => {
+    const articleBody = (art?.summary || art?.content || "").trim();
+    const articleStory =
+      art?.content &&
+      art?.content.trim() &&
+      art?.content.trim() !== (art?.summary || "").trim()
+        ? art.content.trim()
+        : "";
+    return (
+      <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 p-2">
+        <div className="mb-1 shrink-0 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-[#2A9D8F]">
+          <FileText className="h-3 w-3" /> {art?.section || "Article"}
+        </div>
+        <p className="shrink-0 font-serif text-[12px] font-bold leading-snug text-[#0B132B]">
+          {art?.title || "Select an approved article"}
+        </p>
+        <p className="mt-1 shrink-0 text-[9px] text-slate-500">
+          {art ? `${art.status}${art.language ? ` · ${art.language}` : ""}` : "No article linked"}
+        </p>
+        {art?.summary ? (
+          <p className="mt-1.5 shrink-0 text-[9px] font-medium leading-[1.45] text-slate-700">
+            {art.summary}
+          </p>
+        ) : null}
+        {articleStory ? (
+          <div className="mt-1 min-h-0 flex-1 overflow-hidden whitespace-pre-wrap text-[9px] leading-[1.45] text-slate-600">
+            {articleStory}
+          </div>
+        ) : null}
+        {!articleBody && art ? (
+          <p className="mt-2 text-[9px] italic text-slate-400">No summary or story content available.</p>
+        ) : null}
+      </div>
+    );
+  };
+
   if (loading) {
     return (
       <div className="flex min-h-[320px] items-center justify-center">
@@ -443,15 +785,43 @@ const NewspaperPageDesignerPage = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setTemplatePickerOpen(true)}
+            disabled={!canEdit || saving}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <LayoutTemplate className="h-4 w-4 text-[#2A9D8F]" /> Templates
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSaveTemplateError("");
+              setSaveAsTemplateOpen(true);
+            }}
+            disabled={!canManageEditions || !activePage || saving}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <BookmarkPlus className="h-4 w-4 text-[#0B132B]" /> Save as Template
+          </button>
           <Link
             to={`/dashboard/editions/${editionId}/print`}
+            onClick={(e) => handleExportNavigate(e, `/dashboard/editions/${editionId}/print`)}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Printer className="h-4 w-4" /> Export Edition
           </Link>
           <Link
             to={activePage?._id ? `/dashboard/editions/${editionId}/print?pageId=${encodeURIComponent(activePage._id)}` : `/dashboard/editions/${editionId}/print`}
-            onClick={(e) => { if (!activePage?._id) { e.preventDefault(); setError("Save the page before exporting a single page."); } }}
+            onClick={(e) =>
+              handleExportNavigate(
+                e,
+                activePage?._id
+                  ? `/dashboard/editions/${editionId}/print?pageId=${encodeURIComponent(activePage._id)}`
+                  : `/dashboard/editions/${editionId}/print`,
+                { requireSavedPage: true }
+              )
+            }
             className={`inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${!activePage?._id ? "opacity-60" : ""}`}
             title={activePage?._id ? "Export current page as PDF" : "Save/select a page first"}
           >
@@ -479,202 +849,142 @@ const NewspaperPageDesignerPage = () => {
       {banner && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">{banner}</div>}
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">{error}</div>}
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[260px_minmax(0,1fr)_340px]">
-        {/* Left: page list */}
-        <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div>
-              <h2 className="text-sm font-semibold text-[#0B132B]">Pages</h2>
-              <p className="text-[11px] text-slate-500">{pages.length} / {edition?.pageCount || "—"} target</p>
-            </div>
-            <button type="button" onClick={handleCreatePage} disabled={!canEdit || saving} className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40" title="Add page">
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
-          {pages.length === 0 ? (
-            <div className="mt-4 rounded-xl border border-dashed border-slate-300 p-5 text-center">
-              <LayoutTemplate className="mx-auto h-8 w-8 text-slate-300" />
-              <p className="mt-2 text-xs font-medium text-slate-600">No pages yet</p>
-              <p className="mt-1 text-[11px] text-slate-500">Create the first page to start designing this edition.</p>
-              {canEdit && (
-                <button type="button" onClick={handleCreatePage} disabled={saving} className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-3 py-2 text-[11px] font-semibold text-white">
-                  <Plus className="h-3.5 w-3.5" /> Create Page
-                </button>
-              )}
-            </div>
-          ) : (
-            <ul className="mt-3 space-y-2">
-              {pages.map((p) => {
-                const active = p._id === activePageId;
-                return (
-                  <li key={p._id}>
-                    <button type="button" onClick={() => { setActivePageId(p._id); setSelectedElementId(null); setBanner(""); setError(""); }}
-                      className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${active ? "border-[#0B132B] bg-[#0B132B] text-white shadow-sm" : "border-slate-200 bg-slate-50/50 text-slate-700 hover:border-slate-300 hover:bg-white"}`}>
-                      <div className="min-w-0">
-                        <p className={`truncate text-xs font-semibold ${active ? "text-white" : "text-[#0B132B]"}`}>{p.name || `Page ${p.pageNumber}`}</p>
-                        <p className={`mt-0.5 text-[11px] ${active ? "text-slate-300" : "text-slate-500"}`}>Page {p.pageNumber} • {p.pageSize} • {p.elements?.length || 0} elements</p>
-                      </div>
-                      <span className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${p.status === "Final" ? (active ? "bg-emerald-400/20 text-emerald-100" : "bg-emerald-100 text-emerald-700") : (active ? "bg-white/10 text-slate-200" : "bg-slate-200 text-slate-600")}`}>{p.status}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </aside>
-
-        {/* Center: canvas */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div>
-              <h2 className="text-sm font-semibold text-[#0B132B]">Canvas</h2>
-              <p className="text-[11px] text-slate-500">
-                {activePage ? `${activePage.name} • ${activePage.orientation} • ${activePage.pageSize}` : "Select or create a page to begin"}
-              </p>
-            </div>
-            {activePage && (
-              <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={!canEdit} onClick={() => addElement("article")} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-white disabled:opacity-40"><FileText className="h-3.5 w-3.5" />Article</button>
-                <button type="button" disabled={!canEdit} onClick={() => addElement("image")} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-white disabled:opacity-40"><ImageIcon className="h-3.5 w-3.5" />Image</button>
-                <button type="button" disabled={!canEdit} onClick={() => addElement("text")} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-white disabled:opacity-40"><Type className="h-3.5 w-3.5" />Text</button>
-                <button type="button" disabled={!canEdit} onClick={() => addElement("shape")} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-white disabled:opacity-40"><Square className="h-3.5 w-3.5" />Shape</button>
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[260px_minmax(0,1fr)_360px]">
+        {/* Left: pages & edition articles quick drawer */}
+        <aside className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[#0B132B]">Pages</h2>
+                <p className="text-[11px] text-slate-500">{pages.length} / {edition?.pageCount || "—"} target</p>
               </div>
+              <button type="button" onClick={handleCreatePage} disabled={!canEdit || saving} className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40" title="Add page">
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+            {pages.length === 0 ? (
+              <div className="mt-4 rounded-xl border border-dashed border-slate-300 p-5 text-center">
+                <LayoutTemplate className="mx-auto h-8 w-8 text-slate-300" />
+                <p className="mt-2 text-xs font-medium text-slate-600">No pages yet</p>
+                <p className="mt-1 text-[11px] text-slate-500">Create the first page to start designing this edition.</p>
+                {canEdit && (
+                  <div className="mt-3 flex flex-col gap-2">
+                    <button type="button" onClick={handleCreatePage} disabled={saving} className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0B132B] px-3 py-2 text-[11px] font-semibold text-white">
+                      <Plus className="h-3.5 w-3.5" /> Create Page
+                    </button>
+                    <button type="button" onClick={() => setTemplatePickerOpen(true)} disabled={saving} className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+                      <LayoutTemplate className="h-3.5 w-3.5 text-[#2A9D8F]" /> Start from Template
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {pages.map((p) => {
+                  const active = p._id === activePageId;
+                  return (
+                    <li key={p._id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePageId(p._id);
+                          setSelectedElementId(null);
+                          setBanner("");
+                          setError("");
+                        }}
+                        className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${active ? "border-[#0B132B] bg-[#0B132B] text-white shadow-sm" : "border-slate-200 bg-slate-50/50 text-slate-700 hover:border-slate-300 hover:bg-white"}`}
+                      >
+                        <div className="min-w-0">
+                          <p className={`truncate text-xs font-semibold ${active ? "text-white" : "text-[#0B132B]"}`}>{p.name || `Page ${p.pageNumber}`}</p>
+                          <p className={`mt-0.5 text-[11px] ${active ? "text-slate-300" : "text-slate-500"}`}>Page {p.pageNumber} • {p.pageSize} • {p.elements?.length || 0} elements</p>
+                        </div>
+                        <span className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${p.status === "Final" ? (active ? "bg-emerald-400/20 text-emerald-100" : "bg-emerald-100 text-emerald-700") : (active ? "bg-white/10 text-slate-200" : "bg-slate-200 text-slate-600")}`}>{p.status}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
 
-          {!activePage ? (
-            <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center">
-              <LayoutTemplate className="mx-auto h-10 w-10 text-slate-300" />
-              <p className="mt-3 text-sm font-semibold text-slate-700">No page selected</p>
-              <p className="mt-1 text-xs text-slate-500">Create a page from the left panel, then add article, image, text, and shape elements.</p>
+          {/* Multi-Article Quick Placement Drawer */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="border-b border-slate-100 pb-2.5">
+              <h2 className="text-sm font-semibold text-[#0B132B]">Edition Articles ({articleOptions.length})</h2>
+              <p className="text-[11px] text-slate-500">Click Place to add multiple stories to this page</p>
             </div>
-          ) : (
-            <div className="mt-4 overflow-auto rounded-xl bg-slate-100 p-4">
-              <div className="mx-auto w-full max-w-[860px]">
-                <div
-                  className="relative mx-auto w-full overflow-hidden rounded-sm border border-slate-300 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.12)]"
-                  style={{ aspectRatio: `${canvasAspect}` }}
-                  onClick={() => setSelectedElementId(null)}
-                >
-                  {/* margin guides */}
-                  <div className="pointer-events-none absolute border border-dashed border-sky-200"
-                    style={{
-                      left: `${activePage.margins.left}%`,
-                      top: `${activePage.margins.top}%`,
-                      right: `${activePage.margins.right}%`,
-                      bottom: `${activePage.margins.bottom}%`,
-                    }} />
-                  {/* column guides */}
-                  {Array.from({ length: Math.max(0, (activePage.columns?.count || 1) - 1) }).map((_, i) => {
-                    const count = Math.max(1, activePage.columns?.count || 1);
-                    const leftMargin = activePage.margins.left;
-                    const rightMargin = activePage.margins.right;
-                    const usable = 100 - leftMargin - rightMargin;
-                    const colW = usable / count;
-                    const x = leftMargin + colW * (i + 1);
-                    return <div key={i} className="pointer-events-none absolute top-0 bottom-0 border-l border-dashed border-slate-200" style={{ left: `${x}%`, top: `${activePage.margins.top}%`, bottom: `${activePage.margins.bottom}%` }} />;
-                  })}
-
-                  {(activePage.elements || []).map((el) => {
-                    const selected = el._cid === selectedElementId;
-                    const common = {
-                      key: el._cid,
-                      onClick: (e) => { e.stopPropagation(); setSelectedElementId(el._cid); },
-                      className: `absolute cursor-pointer overflow-hidden ${selected ? "ring-2 ring-[#2A9D8F] ring-offset-1" : "ring-1 ring-slate-300/70 hover:ring-slate-400"}`,
-                      style: {
-                        left: `${el.position.x}%`,
-                        top: `${el.position.y}%`,
-                        width: `${el.position.width}%`,
-                        height: `${el.position.height}%`,
-                        zIndex: el.zIndex || 1,
-                        backgroundColor: el.type === "shape" ? (el.shape?.fillColor || "#E5E7EB") : (el.type === "text" ? "rgba(255,255,255,0.92)" : el.type === "article" ? "#F8FAFC" : "#F1F5F9"),
-                        border: el.type === "shape" ? `${el.shape?.borderWidth ?? 1}px solid ${el.shape?.borderColor || "#111827"}` : "1px solid rgba(148,163,184,0.7)",
-                        borderRadius: el.type === "shape" && el.shape?.shapeType === "circle" ? "9999px" : "2px",
-                      },
-                    };
-
-                    if (el.type === "shape") {
-                      return <div {...common} title="Shape element">{el.shape?.shapeType === "line" && <div className="absolute top-1/2 left-0 right-0 border-t" style={{ borderColor: el.shape?.borderColor || "#111827", borderTopWidth: `${Math.max(1, el.shape?.borderWidth || 1)}px` }} />}</div>;
-                    }
-                    if (el.type === "image") {
-                      return (
-                        <div {...common} title="Image element">
-                          {el.image?.url ? (
-                            <img src={el.image.url} alt={el.image?.altText || "Page image"} className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />
-                          ) : (
-                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400">
-                              <ImageIcon className="h-5 w-5" />
-                              <span className="text-[10px] font-medium">Image</span>
-                            </div>
-                          )}
-                          {el.image?.caption && <div className="absolute inset-x-0 bottom-0 bg-white/90 px-1 py-0.5 text-[8px] text-slate-600 truncate">{el.image.caption}</div>}
-                        </div>
-                      );
-                    }
-                    if (el.type === "text") {
-                      const t = { ...DEFAULT_TYPO, ...(el.text?.typography || {}) };
-                      return (
-                        <div {...common} title="Text element">
-                          <div className="h-full w-full overflow-hidden p-2" style={{ fontFamily: t.fontFamily, fontSize: `${t.fontSize}px`, fontWeight: t.fontWeight, color: t.color, textAlign: t.textAlign, lineHeight: t.lineHeight }}>
-                            {el.text?.content || "Text block"}
-                          </div>
-                        </div>
-                      );
-                    }
-                    // article
-                    const art = articleOptions.find((a) => a.id === el.article);
-                    const articleBody = (art?.summary || art?.content || "").trim();
-                    const articleStory = art?.content && art?.content.trim() && art?.content.trim() !== (art?.summary || "").trim()
-                      ? art.content.trim()
-                      : "";
-                    return (
-                      <div {...common} title="Article element">
-                        <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 p-2">
-                          <div className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-[#2A9D8F]">
-                            <FileText className="h-3 w-3" /> {art?.section || "Article"}
-                          </div>
-                          <p className="font-serif text-[12px] font-bold leading-snug text-[#0B132B] [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] overflow-hidden">
-                            {art?.title || "Select an approved article"}
-                          </p>
-                          <p className="mt-1 text-[9px] text-slate-500">
-                            {art ? `${art.status}${art.language ? ` ? ${art.language}` : ""}` : "No article linked"}
-                          </p>
-                          {art?.summary ? (
-                            <p className="mt-1.5 text-[9px] font-medium leading-[1.45] text-slate-700 [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] overflow-hidden">
-                              {art.summary}
-                            </p>
-                          ) : null}
-                          {articleStory ? (
-                            <p className="mt-1 whitespace-pre-wrap text-[9px] leading-[1.45] text-slate-600 overflow-hidden [display:-webkit-box] [-webkit-line-clamp:8] [-webkit-box-orient:vertical]">
-                              {articleStory}
-                            </p>
-                          ) : null}
-                          {!articleBody && art ? (
-                            <p className="mt-2 text-[9px] italic text-slate-400">No summary or story content available.</p>
-                          ) : null}
-                        </div>
+            {articleOptions.length === 0 ? (
+              <p className="mt-3 text-[11px] text-slate-500">No approved articles attached to this edition yet.</p>
+            ) : (
+              <ul className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1">
+                {articleOptions.map((art) => {
+                  const isPlaced = placedArticleIds.has(art.id);
+                  return (
+                    <li
+                      key={art.id}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="line-clamp-2 font-semibold text-[#0B132B]">{art.title}</p>
+                        <p className="mt-0.5 text-[10px] text-slate-500">{art.section}</p>
                       </div>
-                    );
-                  })}
-                </div>
-                <p className="mt-2 text-center text-[11px] text-slate-500">Canvas preview (proportional). Use the inspector for precise position and size.</p>
-              </div>
-            </div>
-          )}
-        </section>
+                      {isPlaced ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          <CheckCircle2 className="h-3 w-3" /> Placed
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canEdit || !activePage}
+                          onClick={() => addElement("article", art.id)}
+                          className="shrink-0 rounded-md bg-[#0B132B] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#132043] disabled:opacity-40"
+                        >
+                          + Place
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </aside>
+
+        {/* Center: interactive drag/resize canvas */}
+        <NewspaperDesignerCanvas
+          activePage={activePage}
+          canvasAspect={canvasAspect}
+          canEdit={canEdit}
+          selectedElementId={selectedElementId}
+          onSelectElement={setSelectedElementId}
+          articleOptions={articleOptions}
+          preventOverlap={preventOverlap}
+          onTogglePreventOverlap={setPreventOverlap}
+          onAddElement={addElement}
+          onDuplicateElement={duplicateElement}
+          onRemoveElement={removeElement}
+          onMoveLayer={moveElementLayer}
+          onCommitElementPosition={commitElementPosition}
+          onAutoArrange={handleAutoArrange}
+          onApplyPreset={handleApplyPreset}
+          onCollisionBlocked={setError}
+          renderArticleCard={renderArticleCard}
+        />
 
         {/* Right: inspector */}
         <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-sm font-semibold text-[#0B132B]">Inspector</h2>
-            <p className="text-[11px] text-slate-500">{selectedElement ? `Editing ${selectedElement.type} element` : "Page settings & element properties"}</p>
+            <p className="text-[11px] text-slate-500">
+              {selectedElement ? `Editing ${selectedElement.type} element` : "Page settings & element properties"}
+            </p>
           </div>
 
           {!activePage ? (
             <p className="mt-4 text-xs text-slate-500">Select a page to configure settings.</p>
           ) : (
             <div className="mt-4 space-y-5">
-              <details open className="group rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+              <details open={!selectedElement} className="group rounded-xl border border-slate-200 bg-slate-50/50 p-3">
                 <summary className="cursor-pointer list-none text-xs font-semibold text-[#0B132B]">Page Settings</summary>
                 <div className="mt-3 space-y-3">
                   <div className="grid grid-cols-2 gap-2">
@@ -734,7 +1044,7 @@ const NewspaperPageDesignerPage = () => {
                   <div>
                     <label className={labelClass}>Margins (%)</label>
                     <div className="grid grid-cols-4 gap-2">
-                      {["top","right","bottom","left"].map((side) => (
+                      {["top", "right", "bottom", "left"].map((side) => (
                         <div key={side}>
                           <span className="mb-1 block text-[10px] text-slate-500 capitalize">{side}</span>
                           <input type="number" min={0} max={100} className={fieldClass} disabled={!canEdit} value={activePage.margins[side]} onChange={(e) => updateActivePage((p) => ({ ...p, margins: { ...p.margins, [side]: clamp(num(e.target.value, 0), 0, 100) } }))} />
@@ -767,13 +1077,21 @@ const NewspaperPageDesignerPage = () => {
                 {activePage.elements.length === 0 ? (
                   <p className="mt-2 text-[11px] text-slate-500">No elements yet. Add an article, image, text, or shape from the canvas toolbar.</p>
                 ) : (
-                  <ul className="mt-2 space-y-1.5 max-h-48 overflow-auto pr-1">
-                    {[...activePage.elements].sort((a,b)=>(b.zIndex||0)-(a.zIndex||0)).map((el) => (
+                  <ul className="mt-2 max-h-44 space-y-1.5 overflow-auto pr-1">
+                    {[...activePage.elements].sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0)).map((el) => (
                       <li key={el._cid}>
                         <button type="button" onClick={() => setSelectedElementId(el._cid)} className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left text-[11px] ${selectedElementId === el._cid ? "border-[#2A9D8F] bg-[#2A9D8F]/5 text-[#0B132B]" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                          <span className="flex items-center gap-2 min-w-0">
+                          <span className="flex min-w-0 items-center gap-2">
                             <span className="font-semibold capitalize">{el.type}</span>
-                            <span className="truncate text-slate-400">{el.type === "article" ? (articleOptions.find(a=>a.id===el.article)?.title || "No article") : el.type === "text" ? (el.text?.content?.slice(0, 18) || "Text") : el.type === "image" ? (el.image?.caption || "Image") : (el.shape?.shapeType || "Shape")}</span>
+                            <span className="truncate text-slate-400">
+                              {el.type === "article"
+                                ? articleOptions.find((a) => a.id === el.article)?.title || "No article"
+                                : el.type === "text"
+                                  ? el.text?.content?.slice(0, 18) || "Text"
+                                  : el.type === "image"
+                                    ? el.image?.caption || "Image"
+                                    : el.shape?.shapeType || "Shape"}
+                            </span>
                           </span>
                           <span className="text-[10px] text-slate-400">z{el.zIndex}</span>
                         </button>
@@ -784,7 +1102,7 @@ const NewspaperPageDesignerPage = () => {
               </div>
 
               {selectedElement && (
-                <div className="rounded-xl border border-[#2A9D8F]/30 bg-[#2A9D8F]/[0.03] p-3 space-y-3">
+                <div className="space-y-3 rounded-xl border border-[#2A9D8F]/30 bg-[#2A9D8F]/[0.03] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-[#0B132B]">Selected: <span className="capitalize">{selectedElement.type}</span></h3>
                     <div className="flex items-center gap-1">
@@ -795,11 +1113,45 @@ const NewspaperPageDesignerPage = () => {
                     </div>
                   </div>
 
+                  {/* Alignment & Column Snap Controls */}
+                  <div>
+                    <span className={labelClass}>Align within Margins</span>
+                    <div className="grid grid-cols-7 gap-1">
+                      <button type="button" disabled={!canEdit} onClick={() => handleAlignSelected("left")} className={alignBtnClass} title="Align left"><AlignStartHorizontal className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={!canEdit} onClick={() => handleAlignSelected("center-x")} className={alignBtnClass} title="Center horizontally"><AlignCenterHorizontal className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={!canEdit} onClick={() => handleAlignSelected("right")} className={alignBtnClass} title="Align right"><AlignEndHorizontal className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={!canEdit} onClick={() => handleAlignSelected("top")} className={alignBtnClass} title="Align top"><AlignStartVertical className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={!canEdit} onClick={() => handleAlignSelected("center-y")} className={alignBtnClass} title="Center vertically"><AlignCenterVertical className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={!canEdit} onClick={() => handleAlignSelected("bottom")} className={alignBtnClass} title="Align bottom"><AlignEndVertical className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={!canEdit} onClick={() => handleAlignSelected("full-w")} className="rounded-md border border-slate-200 bg-white px-1 py-1 text-[10px] font-semibold text-slate-700 hover:border-[#2A9D8F] disabled:opacity-40" title="Full printable width">Full</button>
+                    </div>
+                  </div>
+
+                  {columnTracks.length > 1 && (
+                    <div>
+                      <span className={labelClass}>Snap to Column</span>
+                      <div className="flex flex-wrap gap-1">
+                        {columnTracks.map((track) => (
+                          <button
+                            key={track.index}
+                            type="button"
+                            disabled={!canEdit}
+                            onClick={() => handleColumnSnap(track.index, track.index)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:border-[#2A9D8F] disabled:opacity-40"
+                          >
+                            <Columns className="h-3 w-3 text-[#2A9D8F]" />
+                            Col {track.index + 1}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 gap-2">
-                    <div><label className={labelClass}>X (%)</label><input type="number" min={0} max={100} step={0.1} className={fieldClass} disabled={!canEdit} value={selectedElement.position.x} onChange={(e) => updateElementNested(selectedElement._cid, "position", { x: clamp(num(e.target.value, 0), 0, 100) })} /></div>
-                    <div><label className={labelClass}>Y (%)</label><input type="number" min={0} max={100} step={0.1} className={fieldClass} disabled={!canEdit} value={selectedElement.position.y} onChange={(e) => updateElementNested(selectedElement._cid, "position", { y: clamp(num(e.target.value, 0), 0, 100) })} /></div>
-                    <div><label className={labelClass}>Width (%)</label><input type="number" min={0.1} max={100} step={0.1} className={fieldClass} disabled={!canEdit} value={selectedElement.position.width} onChange={(e) => updateElementNested(selectedElement._cid, "position", { width: clamp(num(e.target.value, 1), 0.1, 100) })} /></div>
-                    <div><label className={labelClass}>Height (%)</label><input type="number" min={0.1} max={100} step={0.1} className={fieldClass} disabled={!canEdit} value={selectedElement.position.height} onChange={(e) => updateElementNested(selectedElement._cid, "position", { height: clamp(num(e.target.value, 1), 0.1, 100) })} /></div>
+                    <div><label className={labelClass}>X (%)</label><input type="number" min={0} max={100} step={0.5} className={fieldClass} disabled={!canEdit} value={selectedElement.position.x} onChange={(e) => commitElementPosition(selectedElement._cid, { ...selectedElement.position, x: clamp(num(e.target.value, 0), 0, 100) })} /></div>
+                    <div><label className={labelClass}>Y (%)</label><input type="number" min={0} max={100} step={0.5} className={fieldClass} disabled={!canEdit} value={selectedElement.position.y} onChange={(e) => commitElementPosition(selectedElement._cid, { ...selectedElement.position, y: clamp(num(e.target.value, 0), 0, 100) })} /></div>
+                    <div><label className={labelClass}>Width (%)</label><input type="number" min={0.1} max={100} step={0.5} className={fieldClass} disabled={!canEdit} value={selectedElement.position.width} onChange={(e) => commitElementPosition(selectedElement._cid, { ...selectedElement.position, width: clamp(num(e.target.value, 1), 0.1, 100) })} /></div>
+                    <div><label className={labelClass}>Height (%)</label><input type="number" min={0.1} max={100} step={0.5} className={fieldClass} disabled={!canEdit} value={selectedElement.position.height} onChange={(e) => commitElementPosition(selectedElement._cid, { ...selectedElement.position, height: clamp(num(e.target.value, 1), 0.1, 100) })} /></div>
                   </div>
                   <div>
                     <label className={labelClass}>Z-Index</label>
@@ -820,8 +1172,38 @@ const NewspaperPageDesignerPage = () => {
                   )}
 
                   {selectedElement.type === "image" && (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setMediaPickerOpen(true)}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B132B] hover:bg-slate-50"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5 text-blue-700" />
+                          Choose from Media Library
+                        </button>
+                      )}
                       <div><label className={labelClass}>Image URL</label><input className={fieldClass} disabled={!canEdit} value={selectedElement.image?.url || ""} onChange={(e) => updateElementNested(selectedElement._cid, "image", { url: e.target.value })} placeholder="https://..." /></div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className={labelClass}>Fit / Crop Mode</label>
+                          <select className={fieldClass} disabled={!canEdit} value={selectedElement.image?.fit || "cover"} onChange={(e) => updateElementNested(selectedElement._cid, "image", { fit: e.target.value })}>
+                            <option value="cover">Cover (Crop)</option>
+                            <option value="contain">Contain (Full)</option>
+                            <option value="fill">Stretch</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className={labelClass}>Crop Focus</label>
+                          <select className={fieldClass} disabled={!canEdit} value={selectedElement.image?.cropPosition || "center"} onChange={(e) => updateElementNested(selectedElement._cid, "image", { cropPosition: e.target.value })}>
+                            <option value="center">Center</option>
+                            <option value="top">Top</option>
+                            <option value="bottom">Bottom</option>
+                            <option value="left">Left</option>
+                            <option value="right">Right</option>
+                          </select>
+                        </div>
+                      </div>
                       <div><label className={labelClass}>Caption</label><input className={fieldClass} disabled={!canEdit} value={selectedElement.image?.caption || ""} onChange={(e) => updateElementNested(selectedElement._cid, "image", { caption: e.target.value })} maxLength={500} /></div>
                       <div><label className={labelClass}>Alt Text</label><input className={fieldClass} disabled={!canEdit} value={selectedElement.image?.altText || ""} onChange={(e) => updateElementNested(selectedElement._cid, "image", { altText: e.target.value })} maxLength={300} /></div>
                     </div>
@@ -870,15 +1252,47 @@ const NewspaperPageDesignerPage = () => {
         </aside>
       </div>
 
+      {mediaPickerOpen && selectedElement?.type === "image" && (
+        <MediaAssetPicker
+          onSelect={(asset) => {
+            updateElementNested(selectedElement._cid, "image", {
+              url: asset.url,
+              caption: asset.caption || selectedElement.image?.caption || "",
+              altText: asset.altText || selectedElement.image?.altText || "",
+            });
+            setBanner("Linked Media Library image to selected image frame.");
+          }}
+          onClose={() => setMediaPickerOpen(false)}
+        />
+      )}
+
       <ConfirmDialog
         open={deleteConfirm}
         title="Delete Newspaper Page"
         message={activePage ? `Delete "${activePage.name}" (Page ${activePage.pageNumber})? This cannot be undone.` : "Delete this page?"}
         confirmLabel="Delete Page"
-        danger
-        busy={saving}
+        tone="danger"
+        loading={saving}
         onCancel={() => setDeleteConfirm(false)}
         onConfirm={handleDeletePage}
+      />
+
+      <TemplatePickerModal
+        isOpen={templatePickerOpen}
+        templates={templatesList}
+        isLoading={templatesLoading}
+        hasExistingContent={Boolean(activePage && (activePage.elements || []).length > 0)}
+        onClose={() => setTemplatePickerOpen(false)}
+        onApplyTemplate={applyTemplateToDesigner}
+      />
+
+      <SaveAsTemplateModal
+        isOpen={saveAsTemplateOpen}
+        activePage={activePage}
+        isSaving={saveTemplateBusy}
+        error={saveTemplateError}
+        onClose={() => setSaveAsTemplateOpen(false)}
+        onSave={handleSaveAsTemplate}
       />
     </div>
   );

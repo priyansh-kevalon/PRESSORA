@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ClipboardCheck, RefreshCw } from "lucide-react";
 import RecentArticlesTable from "../components/dashboard/RecentArticlesTable.jsx";
 import EditorialActionModal from "../components/dashboard/EditorialActionModal.jsx";
@@ -18,11 +19,24 @@ const QUEUE_SCOPES = [
 ];
 
 const DashboardReviewPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { activeOrganization, activeRole } = useOrganization();
 
-  const [statusTab, setStatusTab] = useState("Submitted");
+  const queryStatus = searchParams.get("status") || "";
+  const initialStatus = REVIEW_QUEUE_TABS.includes(queryStatus)
+    ? queryStatus
+    : "Submitted";
+
+  const [statusTab, setStatusTab] = useState(initialStatus);
   const [queueScope, setQueueScope] = useState("all");
+
+  useEffect(() => {
+    const nextQueryStatus = searchParams.get("status") || "";
+    if (REVIEW_QUEUE_TABS.includes(nextQueryStatus)) {
+      setStatusTab(nextQueryStatus);
+    }
+  }, [searchParams]);
   const [articles, setArticles] = useState([]);
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -120,7 +134,10 @@ const DashboardReviewPage = () => {
             <button
               key={stage}
               type="button"
-              onClick={() => setStatusTab(stage)}
+              onClick={() => {
+                setStatusTab(stage);
+                setSearchParams(stage === "Submitted" ? {} : { status: stage });
+              }}
               className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 statusTab === stage
                   ? "bg-[#0B132B] text-white"

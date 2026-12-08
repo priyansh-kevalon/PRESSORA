@@ -62,10 +62,20 @@ const DashboardAnalyticsPage = () => {
           <OverviewStatCards
             stats={overview?.stats}
             personalStats={overview?.personalStats}
+            newspaperStats={overview?.newspaperStats}
+            editionStats={overview?.editionStats}
+            workflowStages={workflow.stages || []}
+            memberCount={overview?.memberCount ?? 0}
             role={activeRole}
           />
-          <ArticleActivityChart data={workflow.chartSeries || []} />
-          <EditorialWorkflowPanel stages={workflow.stages || []} />
+          <ArticleActivityChart
+            data={workflow.chartSeries || []}
+            stages={workflow.stages || []}
+          />
+          <EditorialWorkflowPanel
+            stages={workflow.stages || []}
+            role={activeRole}
+          />
         </>
       )}
     </div>

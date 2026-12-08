@@ -7,6 +7,7 @@ import {
   Image,
   Layers,
   LayoutDashboard,
+  LayoutTemplate,
   Newspaper,
   Rss,
   Settings,
@@ -30,6 +31,7 @@ const ICON_MAP = {
   ShieldCheck,
   Newspaper,
   Layers,
+  LayoutTemplate,
   Image,
   BarChart3,
   Users,
@@ -38,7 +40,7 @@ const ICON_MAP = {
 
 const SidebarContent = ({ onClose }) => {
   const { user, getDashboardPathForRole } = useAuth();
-  const { activeRole } = useOrganization();
+  const { activeOrganization, activeRole } = useOrganization();
   const effectiveRole = activeRole || user?.role || "Journalist";
 
   const dashboardTarget = getDashboardPathForRole(effectiveRole);
@@ -61,8 +63,8 @@ const SidebarContent = ({ onClose }) => {
         )}
       </div>
 
-      <nav aria-label="Dashboard navigation" className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
-        {DASHBOARD_NAV_GROUPS.map((group) => {
+      <nav aria-label="Dashboard navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        {DASHBOARD_NAV_GROUPS.map((group, idx) => {
           const visibleItems = group.items.filter(
             (item) => !item.roles || item.roles.includes(effectiveRole)
           );
@@ -70,8 +72,11 @@ const SidebarContent = ({ onClose }) => {
           if (visibleItems.length === 0) return null;
 
           return (
-            <div key={group.group}>
-              <p className="px-3 text-[10px] font-semibold tracking-[0.18em] text-slate-400 uppercase">
+            <div
+              key={group.group}
+              className={idx > 0 ? "border-t border-slate-800/80 pt-4" : ""}
+            >
+              <p className="px-3 text-[10px] font-semibold tracking-[0.16em] text-slate-400/90 uppercase">
                 {group.group}
               </p>
               <ul className="mt-2 space-y-1">
@@ -87,15 +92,26 @@ const SidebarContent = ({ onClose }) => {
                         end={item.id === "dashboard"}
                         onClick={onClose}
                         className={({ isActive }) =>
-                          `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                          `group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:outline-none ${
                             isActive
-                              ? "bg-blue-600 text-white shadow-xs"
-                              : "text-slate-300 hover:bg-[#132043] hover:text-white"
+                              ? "bg-blue-600 text-white shadow-xs ring-1 ring-blue-400/30"
+                              : "text-slate-300 hover:bg-white/10 hover:text-white"
                           }`
                         }
                       >
-                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{item.label}</span>
+                        {({ isActive }) => (
+                          <>
+                            <Icon
+                              className={`h-4 w-4 shrink-0 ${
+                                isActive
+                                  ? "text-white"
+                                  : "text-slate-400 group-hover:text-white"
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </>
+                        )}
                       </NavLink>
                     </li>
                   );
@@ -106,11 +122,18 @@ const SidebarContent = ({ onClose }) => {
         })}
       </nav>
 
-      <div className="border-t border-slate-800 px-4 py-3.5 text-xs text-slate-400">
-        <p className="font-medium text-slate-200">{user?.fullName}</p>
-        <p className="mt-0.5 truncate text-[11px] text-blue-400">
-          {effectiveRole} Workspace
-        </p>
+      <div className="border-t border-slate-800 bg-[#080F24] px-4 py-3.5 text-xs text-slate-400">
+        <p className="truncate font-semibold text-slate-100">{user?.fullName}</p>
+        <div className="mt-1 flex items-center justify-between gap-2">
+          <span className="truncate text-[11px] font-medium text-blue-400">
+            {effectiveRole} Workspace
+          </span>
+          {activeOrganization?.name && (
+            <span className="max-w-[110px] truncate rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+              {activeOrganization.name}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -118,14 +141,14 @@ const SidebarContent = ({ onClose }) => {
 
 const DashboardSidebar = ({ mobileOpen, onCloseMobile }) => (
   <>
-    <aside className="hidden w-64 shrink-0 border-r border-slate-800 lg:block">
+    <aside className="hidden w-64 shrink-0 border-r border-slate-800 lg:block print:hidden">
       <div className="sticky top-0 h-screen">
         <SidebarContent />
       </div>
     </aside>
 
     {mobileOpen && (
-      <div className="fixed inset-0 z-50 flex lg:hidden">
+      <div className="fixed inset-0 z-50 flex lg:hidden print:hidden">
         <div
           className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
           onClick={onCloseMobile}

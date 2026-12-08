@@ -1,8 +1,30 @@
 ﻿import mongoose from "mongoose";
 import ApiError from "../utils/ApiError.js";
 import NewspaperPage from "../models/NewspaperPage.js";
+import NewspaperTemplate from "../models/NewspaperTemplate.js";
 import Edition, { EDITION_STATUSES } from "../models/Edition.js";
 import Article, { ARTICLE_STATUSES } from "../models/Article.js";
+
+const validateTemplateForOrganization = async (templateId, organizationId) => {
+  if (templateId === undefined || templateId === null || templateId === "") {
+    return null;
+  }
+
+  if (!mongoose.isValidObjectId(templateId)) {
+    throw new ApiError(400, "Invalid template ID.");
+  }
+
+  const template = await NewspaperTemplate.findById(templateId).lean();
+  if (!template) {
+    throw new ApiError(404, "Selected newspaper template was not found.");
+  }
+
+  if (!template.isBuiltIn && String(template.organization) !== String(organizationId)) {
+    throw new ApiError(403, "Selected template belongs to a different organization.");
+  }
+
+  return template._id;
+};
 
 const getEditionForOrganization = async (editionId, organizationId) => {
   if (!mongoose.isValidObjectId(editionId)) {
@@ -186,6 +208,11 @@ export const createNewspaperPage = async ({
 
   await validatePageElements(payload.elements || [], edition);
 
+  const safeTemplateId =
+    payload.templateId !== undefined
+      ? await validateTemplateForOrganization(payload.templateId, organization._id)
+      : null;
+
   const existingPage = await NewspaperPage.findOne({
     organization: organization._id,
     edition: edition._id,
@@ -196,13 +223,18 @@ export const createNewspaperPage = async ({
     throw new ApiError(409, "This page number already exists.");
   }
 
-  return NewspaperPage.create({
+  const createData = {
     ...payload,
     organization: organization._id,
     newspaper: edition.newspaper,
     edition: edition._id,
     createdBy: user._id,
-  });
+  };
+  if (payload.templateId !== undefined) {
+    createData.templateId = safeTemplateId;
+  }
+
+  return NewspaperPage.create(createData);
 };
 
 export const updateNewspaperPage = async ({
@@ -234,6 +266,13 @@ export const updateNewspaperPage = async ({
     await validatePageElements(payload.elements, edition);
   }
 
+  if (payload.templateId !== undefined) {
+    payload.templateId = await validateTemplateForOrganization(
+      payload.templateId,
+      organizationId
+    );
+  }
+
   const allowedFields = [
     "pageNumber",
     "name",
@@ -242,6 +281,10 @@ export const updateNewspaperPage = async ({
     "customDimensions",
     "margins",
     "columns",
+    "templateId",
+    "masthead",
+    "header",
+    "footer",
     "elements",
     "status",
   ];

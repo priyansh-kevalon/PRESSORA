@@ -42,6 +42,7 @@ const EditionsPage = lazy(() => import("../pages/EditionsPage.jsx"));
 const CreateEditionPage = lazy(() => import("../pages/CreateEditionPage.jsx"));
 const EditionDetailPage = lazy(() => import("../pages/EditionDetailPage.jsx"));
 const NewspaperPageDesignerPage = lazy(() => import("../pages/NewspaperPageDesignerPage.jsx"));
+const NewspaperTemplatesPage = lazy(() => import("../pages/NewspaperTemplatesPage.jsx"));
 const EditionPrintPreviewPage = lazy(() => import("../pages/EditionPrintPreviewPage.jsx"));
 const AiNewsroomPage = lazy(() => import("../pages/AiNewsroomPage.jsx"));
 const NewsSourcesPage = lazy(() => import("../pages/NewsSourcesPage.jsx"));
@@ -219,6 +220,7 @@ const AppRouter = () => (
           path="editions/:editionId/pages"
           element={<NewspaperPageDesignerPage />}
         />
+        <Route path="templates" element={<NewspaperTemplatesPage />} />
         <Route
           path="editions/:editionId/print"
           element={<EditionPrintPreviewPage />}

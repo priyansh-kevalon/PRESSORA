@@ -302,13 +302,22 @@ const EditionDetailPage = () => {
                 <span>Export / Print</span>
               </Link>
               {canManageEditions && !isArchived && edition.status !== "Published" && (
-                <Link
-                  to={`/dashboard/editions/${editionId}/pages`}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2A9D8F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#23867a]"
-                >
-                  <LayoutTemplate className="h-3.5 w-3.5" />
-                  <span>Design Newspaper Pages</span>
-                </Link>
+                <>
+                  <Link
+                    to={`/dashboard/editions/${editionId}/pages`}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2A9D8F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#23867a]"
+                  >
+                    <LayoutTemplate className="h-3.5 w-3.5" />
+                    <span>Design Newspaper Pages</span>
+                  </Link>
+                  <Link
+                    to={`/dashboard/editions/${editionId}/pages?openTemplates=1`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
+                  >
+                    <LayoutTemplate className="h-3.5 w-3.5" />
+                    <span>Apply Template</span>
+                  </Link>
+                </>
               )}
               {canManageEditions && !isArchived && (
                 <button

@@ -13,6 +13,7 @@ import dashboardRoutes from "./routes/dashboardRoutes.js";
 import newspaperRoutes from "./routes/newspaperRoutes.js";
 import editionRoutes from "./routes/editionRoutes.js";
 import newspaperPageRoutes from "./routes/newspaperPageRoutes.js";
+import newspaperTemplateRoutes from "./routes/newspaperTemplateRoutes.js";
 import mediaRoutes from "./routes/mediaRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
 import newsSourceRoutes from "./routes/newsSourceRoutes.js";
@@ -88,6 +89,7 @@ const createApp = () => {
   app.use("/api/newspapers", newspaperRoutes);
   app.use("/api/editions", editionRoutes);
   app.use("/api/editions/:editionId/pages", newspaperPageRoutes);
+  app.use("/api/templates", newspaperTemplateRoutes);
   app.use("/api/media", mediaRoutes);
   app.use("/api/ai", aiRoutes);
   app.use("/api/news-sources", newsSourceRoutes);

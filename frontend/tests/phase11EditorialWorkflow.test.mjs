@@ -234,7 +234,7 @@ test("3. Seven workflow statuses display across badges and pipeline without unre
     assert.match(badgeHtml, new RegExp(status));
   }
 
-  const pipelineHtml = renderToStaticMarkup(
+  const pipelineHtml = renderWithProviders(
     React.createElement(EditorialWorkflowPanel, {
       stages: WORKFLOW_STATUSES.map((stage, idx) => ({ stage, count: idx + 1 })),
     })

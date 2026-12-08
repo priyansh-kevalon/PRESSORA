@@ -23,6 +23,7 @@ export const DASHBOARD_NAV_GROUPS = [
       { id: "collected-news", label: "Collected News", to: "/dashboard/collected-news", icon: "Newspaper" },
       { id: "newspapers", label: "Newspapers", to: "/dashboard/newspapers", icon: "Newspaper" },
       { id: "editions", label: "Editions", to: "/dashboard/editions", icon: "Layers" },
+      { id: "templates", label: "Templates", to: "/dashboard/templates", icon: "LayoutTemplate" },
       { id: "media", label: "Media Library", to: "/dashboard/media", icon: "Image" },
     ],
   },

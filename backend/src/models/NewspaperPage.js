@@ -103,6 +103,16 @@ const layoutElementSchema = new Schema(
         trim: true,
         maxlength: 300,
       },
+      fit: {
+        type: String,
+        enum: ["cover", "contain", "fill"],
+        default: "cover",
+      },
+      cropPosition: {
+        type: String,
+        enum: ["center", "top", "bottom", "left", "right"],
+        default: "center",
+      },
     },
 
     text: {
@@ -237,6 +247,33 @@ const newspaperPageSchema = new Schema(
         validator: (elements) => elements.length <= 200,
         message: "A page cannot contain more than 200 layout elements.",
       },
+    },
+
+    templateId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "NewspaperTemplate",
+      default: null,
+      index: true,
+    },
+
+    masthead: {
+      enabled: { type: Boolean, default: false },
+      title: { type: String, trim: true, maxlength: 160, default: "" },
+      tagline: { type: String, trim: true, maxlength: 240, default: "" },
+      showDivider: { type: Boolean, default: true },
+    },
+
+    header: {
+      enabled: { type: Boolean, default: false },
+      title: { type: String, trim: true, maxlength: 160, default: "" },
+      subtitle: { type: String, trim: true, maxlength: 200, default: "" },
+      showDate: { type: Boolean, default: true },
+    },
+
+    footer: {
+      enabled: { type: Boolean, default: false },
+      leftText: { type: String, trim: true, maxlength: 160, default: "" },
+      showPageNumber: { type: Boolean, default: true },
     },
 
     status: {

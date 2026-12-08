@@ -19,11 +19,15 @@ import {
 const DashboardArticlesPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSearch = searchParams.get("search") || "";
+  const queryStatus = searchParams.get("status") || "";
+  const initialStatus = ARTICLE_STATUS_FILTERS.includes(queryStatus)
+    ? queryStatus
+    : "";
   const { user } = useAuth();
   const { activeOrganization, activeRole } = useOrganization();
 
   const [search, setSearch] = useState(initialSearch);
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [mineOnly, setMineOnly] = useState(false);
   const [articles, setArticles] = useState([]);
   const [members, setMembers] = useState([]);
@@ -33,6 +37,10 @@ const DashboardArticlesPage = () => {
 
   useEffect(() => {
     setSearch(searchParams.get("search") || "");
+    const nextStatus = searchParams.get("status") || "";
+    if (ARTICLE_STATUS_FILTERS.includes(nextStatus)) {
+      setStatusFilter(nextStatus);
+    }
   }, [searchParams]);
 
   const loadArticles = useCallback(async () => {
@@ -159,7 +167,13 @@ const DashboardArticlesPage = () => {
             <button
               key={st || "all"}
               type="button"
-              onClick={() => setStatusFilter(st)}
+              onClick={() => {
+                setStatusFilter(st);
+                const next = {};
+                if (search) next.search = search;
+                if (st) next.status = st;
+                setSearchParams(next);
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 statusFilter === st
                   ? "bg-[#0B132B] text-white"

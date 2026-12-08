@@ -23,39 +23,57 @@ const RecentArticlesTable = ({
   onCreateClick,
   hasOrganization,
   busyArticleId = "",
+  title = "Recent Articles",
+  subtitle = "Latest newsroom stories scoped to your active organization",
+  emptyTitle = "No articles found",
+  emptyDescription = "",
 }) => {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
         <div>
           <h2 className="font-serif text-xl font-semibold text-[#0B132B]">
-            Recent Articles
+            {title}
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Latest newsroom stories scoped to your active organization
-          </p>
+          <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>
         </div>
       </div>
 
       {articles.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-12 text-center">
-          <FileText className="h-8 w-8 text-slate-300" aria-hidden="true" />
-          <p className="mt-3 text-sm font-medium text-[#0B132B]">
-            No articles found
+        <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-6 py-12 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0B132B]/5 text-[#0B132B] ring-1 ring-slate-200">
+            <FileText className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <p className="mt-3.5 text-sm font-semibold text-[#0B132B]">
+            {emptyTitle}
           </p>
-          <p className="mt-1 max-w-sm text-xs text-slate-500">
-            {hasOrganization
-              ? "Start by creating your first draft article for editorial review."
-              : "Create a newsroom organization first to start authoring articles."}
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+            {emptyDescription ||
+              (hasOrganization
+                ? "Start by creating your first draft article for editorial review."
+                : "Create a newsroom organization first to start authoring articles.")}
           </p>
-          {hasOrganization && onCreateClick && (
-            <button
-              type="button"
-              onClick={onCreateClick}
-              className="mt-4 rounded-lg bg-[#0B132B] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#132043]"
-            >
-              Create First Article
-            </button>
+          {hasOrganization && (
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              {onCreateClick && (
+                <button
+                  type="button"
+                  onClick={onCreateClick}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#132043]"
+                >
+                  <span>Create First Article</span>
+                </button>
+              )}
+              {role === "Journalist" && (
+                <Link
+                  to="/dashboard/ai-newsroom"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B132B] transition hover:bg-slate-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                  <span>Open AI Assistant</span>
+                </Link>
+              )}
+            </div>
           )}
         </div>
       ) : (
