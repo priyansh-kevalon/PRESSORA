@@ -43,8 +43,9 @@ const SORT_OPTIONS = [
 
 const NewspaperTemplatesPage = () => {
   const navigate = useNavigate();
-  const { activeOrganization, activeRole } = useOrganization();
+  const { activeOrganization, activeRole, loading: isOrgLoading } = useOrganization();
   const canManage = hasRolePermission(activeRole, PERMISSIONS.EDITIONS_MANAGE);
+  const activeOrganizationId = activeOrganization?.id || "";
 
   const [templates, setTemplates] = useState([]);
   const [editions, setEditions] = useState([]);
@@ -73,7 +74,19 @@ const NewspaperTemplatesPage = () => {
   const [selectedEditionId, setSelectedEditionId] = useState("");
 
   const loadData = useCallback(async () => {
-    if (!activeOrganization?._id) return;
+    if (isOrgLoading) {
+      setLoading(true);
+      return;
+    }
+
+    if (!activeOrganizationId) {
+      setTemplates([]);
+      setEditions([]);
+      setError("");
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError("");
     try {
@@ -88,17 +101,17 @@ const NewspaperTemplatesPage = () => {
         fetchEditions({ limit: 50 }).catch(() => null),
       ]);
       setTemplates(tplList);
-      const loadedEditions = editionRes?.data?.data?.editions || [];
+      const loadedEditions = editionRes?.data?.editions || [];
       setEditions(loadedEditions);
       if (loadedEditions.length > 0) {
-        setSelectedEditionId((prev) => prev || loadedEditions[0]._id);
+        setSelectedEditionId((prev) => prev || loadedEditions[0].id || loadedEditions[0]._id);
       }
     } catch (err) {
       setError(err?.response?.data?.message || "Failed to load newspaper templates.");
     } finally {
       setLoading(false);
     }
-  }, [activeOrganization?._id, search, category, pageSize, orientation, sort]);
+  }, [isOrgLoading, activeOrganizationId, search, category, pageSize, orientation, sort]);
 
   useEffect(() => {
     loadData();
@@ -182,6 +195,8 @@ const NewspaperTemplatesPage = () => {
     setApplyModalTemplate(null);
   };
 
+  const noActiveOrganization = !isOrgLoading && !activeOrganizationId;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -249,15 +264,24 @@ const NewspaperTemplatesPage = () => {
       )}
 
       {error && (
-        <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
           <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => setError("")}
-            className="text-xs font-bold text-rose-700 hover:underline"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => loadData()}
+              className="text-xs font-bold text-rose-700 hover:underline"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => setError("")}
+              className="text-xs font-bold text-rose-700 hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -343,6 +367,14 @@ const NewspaperTemplatesPage = () => {
       {loading ? (
         <div className="flex min-h-[280px] items-center justify-center rounded-2xl border border-slate-200 bg-white">
           <LoadingSpinner label="Loading newspaper templates..." />
+        </div>
+      ) : noActiveOrganization ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
+          <LayoutTemplate className="h-10 w-10 text-slate-300" />
+          <h2 className="mt-3 text-base font-bold text-[#0B132B]">No active organization selected</h2>
+          <p className="mt-1 max-w-md text-sm text-slate-500">
+            Select an organization to load newspaper templates for that newsroom.
+          </p>
         </div>
       ) : templates.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
@@ -544,11 +576,14 @@ const NewspaperTemplatesPage = () => {
                 onChange={(e) => setSelectedEditionId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#2A9D8F] focus:outline-none"
               >
-                {editions.map((ed) => (
-                  <option key={ed._id} value={ed._id}>
-                    {ed.name} ({ed.status})
-                  </option>
-                ))}
+                {editions.map((ed) => {
+                  const editionId = ed.id || ed._id;
+                  return (
+                    <option key={editionId} value={editionId}>
+                      {ed.name} ({ed.status})
+                    </option>
+                  );
+                })}
               </select>
             </div>
             <div className="mt-5 flex justify-end gap-2.5">
