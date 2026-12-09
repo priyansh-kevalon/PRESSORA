@@ -33,6 +33,7 @@ import {
   fetchRecentArticles,
 } from "../../services/dashboardService.js";
 import { getMediaAssets } from "../../services/mediaService.js";
+import { fetchNewspapers } from "../../services/newspaperService.js";
 import {
   fetchOrganizationInvitations,
   fetchOrganizationMembers,
@@ -57,6 +58,7 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
   const [workflow, setWorkflow] = useState({ stages: [], chartSeries: [] });
   const [members, setMembers] = useState([]);
   const [invitations, setInvitations] = useState([]);
+  const [newspapers, setNewspapers] = useState([]);
   const [mediaSummary, setMediaSummary] = useState({ total: 0, assets: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -88,9 +90,19 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
         setRoleArticlesPool([]);
         setMembers([]);
         setInvitations([]);
+        setNewspapers([]);
         setMediaSummary({ total: 0, assets: [] });
         return;
       }
+
+      const [newspapersResult] = await Promise.allSettled([
+        fetchNewspapers({ limit: 100 }),
+      ]);
+      setNewspapers(
+        newspapersResult.status === "fulfilled"
+          ? newspapersResult.value?.data?.newspapers || []
+          : []
+      );
 
       if (effectiveRole === "Admin") {
         const [memResult, invResult, mediaResult] = await Promise.allSettled([
@@ -403,6 +415,7 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
           activities={activities}
           members={members}
           invitations={invitations}
+          newspapers={newspapers}
           mediaSummary={mediaSummary}
           activeOrganization={activeOrganization}
           hasOrganization={hasOrganization}
@@ -414,6 +427,7 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
           pendingReviewArticles={pendingReviewArticles}
           articles={articles}
           decisionPool={roleArticlesPool}
+          newspapers={newspapers}
           members={members}
           activities={activities}
           currentUserId={user?.id || ""}
@@ -428,6 +442,7 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
           workflow={workflow}
           articles={articles}
           personalArticlesPool={roleArticlesPool}
+          newspapers={newspapers}
           activities={activities}
           currentUserId={user?.id || ""}
           hasOrganization={hasOrganization}

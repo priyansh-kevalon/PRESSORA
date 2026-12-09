@@ -358,4 +358,93 @@ test("Multi-tenant Organizations & Newsroom Dashboard APIs", async (t) => {
     assert.equal(actA.status, 200);
     assert.ok(actA.body.data.activities.length >= 4);
   });
+
+  await t.test("Journalist dashboard overview returns personalStats only without org-wide totals while Admin and Editor responses stay intact", async () => {
+    const clientC = createClient(baseUrl);
+    await clientC.initCsrf();
+    const regC = await clientC.request("POST", "/api/auth/register", {
+      fullName: "Cara Journalist",
+      email: "cara.org@pressora.org",
+      password,
+      confirmPassword: password,
+      acceptTerms: true,
+    });
+    assert.equal(regC.status, 201);
+
+    const addCara = await clientA.request(
+      "POST",
+      `/api/organizations/${orgAId}/members`,
+      { email: "cara.org@pressora.org", role: USER_ROLES.JOURNALIST }
+    );
+    assert.equal(addCara.status, 201);
+
+    // Journalist creates 1 personal Draft in Org A (Org A now has 3 total: 1 Admin Draft, 1 Editor Published, 1 Journalist Draft)
+    const caraDraft = await clientC.request(
+      "POST",
+      "/api/dashboard/articles",
+      {
+        title: "Regional Rail Accessibility Update",
+        section: "Policy",
+        content: "Reporting on local railway station accessibility upgrades.",
+        status: ARTICLE_STATUSES.DRAFT,
+      },
+      { headers: { "X-Organization-Id": orgAId } }
+    );
+    assert.equal(caraDraft.status, 201);
+
+    const ovJournalist = await clientC.request(
+      "GET",
+      "/api/dashboard/overview",
+      null,
+      { headers: { "X-Organization-Id": orgAId } }
+    );
+    assert.equal(ovJournalist.status, 200);
+    assert.equal(ovJournalist.body.data.hasOrganization, true);
+    assert.equal(ovJournalist.body.data.role, USER_ROLES.JOURNALIST);
+    assert.deepEqual(ovJournalist.body.data.personalStats, {
+      myArticles: 1,
+      myDrafts: 1,
+      mySubmitted: 0,
+      myChangesRequested: 0,
+      myPublished: 0,
+    });
+    assert.equal("stats" in ovJournalist.body.data, false);
+    assert.equal("memberCount" in ovJournalist.body.data, false);
+    assert.equal("newspaperStats" in ovJournalist.body.data, false);
+    assert.equal("editionStats" in ovJournalist.body.data, false);
+    assert.equal("recentEditions" in ovJournalist.body.data, false);
+
+    // Editor and Admin still receive complete organization-wide stats and dashboard telemetry
+    const ovEditor = await clientB.request(
+      "GET",
+      "/api/dashboard/overview",
+      null,
+      { headers: { "X-Organization-Id": orgAId } }
+    );
+    assert.equal(ovEditor.status, 200);
+    assert.equal(ovEditor.body.data.role, USER_ROLES.EDITOR);
+    assert.equal(ovEditor.body.data.stats.totalArticles, 3);
+    assert.equal(ovEditor.body.data.stats.draftArticles, 2);
+    assert.equal(ovEditor.body.data.stats.publishedArticles, 1);
+    assert.equal(ovEditor.body.data.memberCount, 3);
+    assert.ok(ovEditor.body.data.newspaperStats);
+    assert.ok(ovEditor.body.data.editionStats);
+    assert.ok(Array.isArray(ovEditor.body.data.recentEditions));
+
+    const ovAdmin = await clientA.request(
+      "GET",
+      "/api/dashboard/overview",
+      null,
+      { headers: { "X-Organization-Id": orgAId } }
+    );
+    assert.equal(ovAdmin.status, 200);
+    assert.equal(ovAdmin.body.data.role, USER_ROLES.ADMIN);
+    assert.equal(ovAdmin.body.data.stats.totalArticles, 3);
+    assert.equal(ovAdmin.body.data.stats.draftArticles, 2);
+    assert.equal(ovAdmin.body.data.stats.publishedArticles, 1);
+    assert.equal(ovAdmin.body.data.memberCount, 3);
+    assert.ok(ovAdmin.body.data.newspaperStats);
+    assert.ok(ovAdmin.body.data.editionStats);
+    assert.ok(Array.isArray(ovAdmin.body.data.recentEditions));
+  });
 });

@@ -1,10 +1,13 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import {
   CalendarClock,
   CheckCircle2,
   ClipboardList,
+  Globe,
   Layers,
   LayoutTemplate,
+  MapPin,
   Printer,
   Users,
 } from "lucide-react";
@@ -16,6 +19,13 @@ import ArticleStatusBadge from "./ArticleStatusBadge.jsx";
 import ArticleActivityChart from "./ArticleActivityChart.jsx";
 import ActivityTimeline from "./ActivityTimeline.jsx";
 import RecentArticlesTable from "./RecentArticlesTable.jsx";
+import BharatFilterBar from "./BharatFilterBar.jsx";
+import useBharatMetaFilters from "../../hooks/useBharatMetaFilters.js";
+import {
+  buildEditorialBharatBreakdown,
+  buildNewspapersByIdMap,
+  filterArticlesByBharatMeta,
+} from "../../utils/bharatMeta.js";
 
 const DECISION_STATUSES = new Set([
   "Approved",
@@ -94,6 +104,7 @@ const EditorDashboardWorkspace = ({
   pendingReviewArticles = [],
   articles = [],
   decisionPool = [],
+  newspapers = [],
   members = [],
   activities = [],
   currentUserId = "",
@@ -102,9 +113,58 @@ const EditorDashboardWorkspace = ({
   onWorkflowAction,
   busyArticleId = "",
 }) => {
+  const {
+    states,
+    districts,
+    languages,
+    filters: bharatFilters,
+    hasActiveFilters: hasBharatFilters,
+    setLanguage: setBharatLanguage,
+    setState: setBharatState,
+    setDistrict: setBharatDistrict,
+    resetFilters: resetBharatFilters,
+  } = useBharatMetaFilters();
+
+  const newspapersById = useMemo(
+    () => buildNewspapersByIdMap(newspapers),
+    [newspapers]
+  );
+
   const sourcePool = decisionPool.length > 0 ? decisionPool : articles;
 
-  const recentDecisions = [...sourcePool]
+  const filteredPool = useMemo(
+    () =>
+      filterArticlesByBharatMeta(sourcePool, {
+        ...bharatFilters,
+        newspapersById,
+      }),
+    [sourcePool, bharatFilters, newspapersById]
+  );
+
+  const filteredPendingReview = useMemo(
+    () =>
+      filterArticlesByBharatMeta(pendingReviewArticles, {
+        ...bharatFilters,
+        newspapersById,
+      }),
+    [pendingReviewArticles, bharatFilters, newspapersById]
+  );
+
+  const filteredRecentArticles = useMemo(
+    () =>
+      filterArticlesByBharatMeta(articles, {
+        ...bharatFilters,
+        newspapersById,
+      }),
+    [articles, bharatFilters, newspapersById]
+  );
+
+  const editorialBharat = useMemo(
+    () => buildEditorialBharatBreakdown(filteredPool, newspapers, languages),
+    [filteredPool, newspapers, languages]
+  );
+
+  const recentDecisions = [...filteredPool]
     .filter(
       (art) =>
         DECISION_STATUSES.has(art?.status) ||
@@ -121,7 +181,7 @@ const EditorDashboardWorkspace = ({
     )
     .slice(0, 5);
 
-  const journalistSubmissions = buildJournalistSummary(members, sourcePool);
+  const journalistSubmissions = buildJournalistSummary(members, filteredPool);
 
   const sortedEditions = [...(overview?.recentEditions || [])].sort(
     (a, b) =>
@@ -151,9 +211,149 @@ const EditorDashboardWorkspace = ({
 
       {/* Editorial Review Queue */}
       <EditorPendingReviewsPanel
-        articles={pendingReviewArticles}
-        totalPending={overview?.stats?.pendingReview ?? 0}
+        articles={filteredPendingReview}
+        totalPending={
+          hasBharatFilters
+            ? filteredPendingReview.length
+            : (overview?.stats?.pendingReview ?? 0)
+        }
       />
+
+      {/* Multilingual & Geographic Editorial Breakdown */}
+      <div className="space-y-4">
+        <BharatFilterBar
+          title="Editorial Language & Regional Filter"
+          subtitle="Filter review queues, workload distribution, and desk articles by language, state, or district"
+          filters={bharatFilters}
+          states={states}
+          districts={districts}
+          languages={languages}
+          onLanguageChange={setBharatLanguage}
+          onStateChange={setBharatState}
+          onDistrictChange={setBharatDistrict}
+          onReset={resetBharatFilters}
+          hasActiveFilters={hasBharatFilters}
+        />
+
+        <section
+          aria-label="Editorial Geographic Coverage & Language Workload"
+          className="grid grid-cols-1 gap-6 lg:grid-cols-12"
+        >
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs lg:col-span-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2">
+                <Globe className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                    Articles by Language
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Language-wise editorial workload across active stories
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                {editorialBharat.totalArticles} stories
+              </span>
+            </div>
+
+            {editorialBharat.byLanguage.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                No editorial articles matched the selected language or regional filters.
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2.5">
+                {editorialBharat.byLanguage.map((row) => (
+                  <li
+                    key={row.language}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                  >
+                    <span className="font-semibold text-[#0B132B]">
+                      {row.label}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                      {row.awaitingReview > 0 && (
+                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-800">
+                          {row.awaitingReview} review
+                        </span>
+                      )}
+                      {row.approved > 0 && (
+                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-indigo-800">
+                          {row.approved} approved
+                        </span>
+                      )}
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">
+                        {row.published} published
+                      </span>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-slate-700 border border-slate-200">
+                        {row.total} total
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs lg:col-span-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                    Articles by State / UT
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Geographic coverage of editorial content ({editorialBharat.coveredDistrictsCount} districts)
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/dashboard/articles"
+                className="text-xs font-semibold text-blue-700 hover:underline"
+              >
+                Explore All
+              </Link>
+            </div>
+
+            {editorialBharat.byState.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                Link articles to regional newspapers to track State and District coverage.
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2.5">
+                {editorialBharat.byState.slice(0, 6).map((row) => (
+                  <li
+                    key={row.state}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[#0B132B]">
+                          {row.state}
+                        </span>
+                        {row.stateCode && (
+                          <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                            {row.stateCode}
+                          </span>
+                        )}
+                      </div>
+                      {row.districts.length > 0 && (
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          Districts: {row.districts.slice(0, 4).join(", ")}
+                        </p>
+                      )}
+                    </div>
+                    <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-800">
+                      {row.count} stor{row.count === 1 ? "y" : "ies"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
 
       {/* Recent Editorial Decisions & Journalist Submission Overview */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -475,7 +675,7 @@ const EditorDashboardWorkspace = ({
       </div>
 
       <RecentArticlesTable
-        articles={articles}
+        articles={filteredRecentArticles}
         role="Editor"
         currentUserId={currentUserId}
         hasOrganization={hasOrganization}

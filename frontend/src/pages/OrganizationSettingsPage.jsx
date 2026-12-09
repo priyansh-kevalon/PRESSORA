@@ -1,15 +1,22 @@
-import { useCallback, useEffect, useState } from "react";
-import { useOutletContext } from "react-router-dom";
-import { Building2, Plus, Settings, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useOutletContext } from "react-router-dom";
+import { Building2, Globe, MapPin, Plus, Settings, UserPlus } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 import { useOrganization } from "../hooks/useOrganization.js";
+import { fetchLanguages } from "../services/metaService.js";
+import { fetchNewspapers } from "../services/newspaperService.js";
 import {
   addOrganizationMember,
   fetchOrganizationMembers,
   updateOrganization,
   updateOrganizationMember,
 } from "../services/organizationService.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildOrganizationBharatProfile,
+} from "../utils/bharatMeta.js";
+import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const ROLES = ["Journalist", "Editor", "Admin"];
 
@@ -34,6 +41,8 @@ const OrganizationSettingsPage = () => {
 
   const [members, setMembers] = useState([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
+  const [orgNewspapers, setOrgNewspapers] = useState([]);
+  const [languages, setLanguages] = useState(FALLBACK_LANGUAGES);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("Journalist");
   const [memberMessage, setMemberMessage] = useState("");
@@ -45,6 +54,47 @@ const OrganizationSettingsPage = () => {
       setStatus(activeOrganization.status || "active");
     }
   }, [activeOrganization]);
+
+  useEffect(() => {
+    let active = true;
+    fetchLanguages()
+      .then((res) => {
+        const list = res?.data?.languages;
+        if (active && Array.isArray(list) && list.length > 0) {
+          setLanguages(list);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      !activeOrganization?.id ||
+      !hasRolePermission(activeRole, PERMISSIONS.NEWSPAPERS_VIEW)
+    ) {
+      setOrgNewspapers([]);
+      return;
+    }
+    let active = true;
+    fetchNewspapers({ limit: 100 })
+      .then((res) => {
+        if (active) setOrgNewspapers(res?.data?.newspapers || []);
+      })
+      .catch(() => {
+        if (active) setOrgNewspapers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeOrganization?.id, activeRole]);
+
+  const orgBharatProfile = useMemo(
+    () => buildOrganizationBharatProfile(orgNewspapers, languages),
+    [orgNewspapers, languages]
+  );
 
   const loadMembers = useCallback(async () => {
     if (!activeOrganization?.id || (activeRole !== "Admin" && activeRole !== "Editor")) {
@@ -394,6 +444,105 @@ const OrganizationSettingsPage = () => {
                 </table>
               </div>
             )}
+          </section>
+
+          {/* Multilingual & Geographic Coverage Profile (Read-Only Derived from Organization Newspapers) */}
+          <section
+            aria-label="Organization Multilingual and Geographic Profile"
+            className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-12"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-700">
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Multilingual &amp; Geographic Coverage</span>
+                </div>
+                <h2 className="mt-1 font-serif text-xl font-semibold text-[#0B132B]">
+                  Organization Language &amp; Regional Footprint
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Derived dynamically from active and regional publications in{" "}
+                  <strong>{activeOrganization.name}</strong> ({orgBharatProfile.coverageSummaryText}).
+                </p>
+              </div>
+              <Link
+                to="/dashboard/newspapers"
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B132B] transition hover:bg-slate-50"
+              >
+                {hasRolePermission(activeRole, PERMISSIONS.NEWSPAPERS_MANAGE)
+                  ? "Configure in Manage Newspapers"
+                  : "View Publications"}
+              </Link>
+            </div>
+
+            <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-3">
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                <p className="text-xs font-semibold text-slate-600">
+                  Primary / Default Publication Language
+                </p>
+                <p className="mt-2 font-serif text-lg font-bold text-[#0B132B]">
+                  {orgBharatProfile.defaultPrimaryLanguage}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Primary languages across {orgBharatProfile.totalNewspapers}{" "}
+                  configured publication
+                  {orgBharatProfile.totalNewspapers === 1 ? "" : "s"}.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                <p className="text-xs font-semibold text-slate-600">
+                  Organization-Supported Languages
+                </p>
+                {orgBharatProfile.supportedLanguages.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-500">
+                    English [en] fallback active until regional newspapers are configured.
+                  </p>
+                ) : (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {orgBharatProfile.supportedLanguages.map((lang) => (
+                      <span
+                        key={lang.code || lang.language}
+                        className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700"
+                      >
+                        {lang.label} · {lang.newspaperCount}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                  <MapPin className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                  <span>States / UTs &amp; Districts Covered</span>
+                </div>
+                {orgBharatProfile.newspapersByState.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-500">
+                    No State or District distribution assigned yet.
+                  </p>
+                ) : (
+                  <ul className="mt-2.5 space-y-1.5 text-xs">
+                    {orgBharatProfile.newspapersByState.slice(0, 4).map((st) => (
+                      <li
+                        key={st.state}
+                        className="flex items-center justify-between gap-2 text-slate-700"
+                      >
+                        <span className="truncate font-medium text-[#0B132B]">
+                          {st.state}
+                          {st.districts.length > 0
+                            ? ` (${st.districts.length} dist.)`
+                            : ""}
+                        </span>
+                        <span className="shrink-0 font-semibold text-blue-800">
+                          {st.count}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           </section>
         </div>
       )}

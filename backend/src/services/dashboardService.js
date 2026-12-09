@@ -70,6 +70,40 @@ export const fetchDashboardOverview = async ({
   const orgMatch = { organization: organization._id };
   const personalMatch = { organization: organization._id, author: user._id };
 
+  const toMap = (rows) =>
+    rows.reduce((acc, row) => {
+      acc[row._id] = row.count;
+      return acc;
+    }, {});
+
+  if (membership.role === USER_ROLES.JOURNALIST) {
+    const personalCounts = await Article.aggregate([
+      { $match: personalMatch },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]);
+    const myMap = toMap(personalCounts);
+    const myDrafts = myMap[ARTICLE_STATUSES.DRAFT] || 0;
+    const mySubmitted =
+      (myMap[ARTICLE_STATUSES.SUBMITTED] || 0) +
+      (myMap[ARTICLE_STATUSES.UNDER_REVIEW] || 0);
+    const myChangesRequested = myMap[ARTICLE_STATUSES.CHANGES_REQUESTED] || 0;
+    const myPublished = myMap[ARTICLE_STATUSES.PUBLISHED] || 0;
+    const myArticles = Object.values(myMap).reduce((sum, n) => sum + n, 0);
+
+    return {
+      hasOrganization: true,
+      organization: organization.toSafeObject(),
+      role: membership.role,
+      personalStats: {
+        myArticles,
+        myDrafts,
+        mySubmitted,
+        myChangesRequested,
+        myPublished,
+      },
+    };
+  }
+
   const [
     orgCounts,
     personalCounts,
@@ -103,12 +137,6 @@ export const fetchDashboardOverview = async ({
       .sort({ publicationDate: -1, updatedAt: -1 })
       .limit(5),
   ]);
-
-  const toMap = (rows) =>
-    rows.reduce((acc, row) => {
-      acc[row._id] = row.count;
-      return acc;
-    }, {});
 
   const orgMap = toMap(orgCounts);
   const myMap = toMap(personalCounts);

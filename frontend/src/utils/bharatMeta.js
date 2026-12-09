@@ -1157,6 +1157,321 @@ export const filterCollectedNewsByBharatMeta = (
   });
 };
 
+// --- Dashboard & Organization Management Bharat Analytics Helpers ---
+
+export const buildNewspapersByIdMap = (newspapers = []) => {
+  const map = {};
+  for (const np of newspapers || []) {
+    const id = np?.id || np?._id;
+    if (id) map[String(id)] = np;
+  }
+  return map;
+};
+
+export const filterNewspapersByBharatMeta = (
+  newspapers = [],
+  { language = "", state = "", district = "" } = {},
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const langNeedle = String(language || "").trim().toLowerCase();
+  const stateNeedle = String(state || "").trim().toLowerCase();
+  const distNeedle = String(district || "").trim().toLowerCase();
+
+  return (newspapers || []).filter((np) => {
+    if (langNeedle) {
+      const primary = resolveSourceLanguageInfo(
+        np?.languageCode || np?.language || "English",
+        languagesList
+      );
+      const rawLang = String(np?.language || "").trim().toLowerCase();
+      const rawCode = String(np?.languageCode || "").trim().toLowerCase();
+      const supported = Array.isArray(np?.supportedLanguages)
+        ? np.supportedLanguages
+        : [];
+      const primaryMatches =
+        rawLang === langNeedle ||
+        rawCode === langNeedle ||
+        primary.name.toLowerCase() === langNeedle ||
+        (primary.code && primary.code.toLowerCase() === langNeedle);
+
+      const supportedMatches = supported.some((entry) => {
+        const val = typeof entry === "string" ? entry : entry?.code || entry?.name || "";
+        const info = resolveSourceLanguageInfo(val, languagesList);
+        return (
+          String(val).trim().toLowerCase() === langNeedle ||
+          info.name.toLowerCase() === langNeedle ||
+          (info.code && info.code.toLowerCase() === langNeedle)
+        );
+      });
+
+      if (!primaryMatches && !supportedMatches) return false;
+    }
+
+    if (stateNeedle || distNeedle) {
+      const dist = np?.distribution || {};
+      const stName = String(dist.state || "").trim().toLowerCase();
+      const stCode = String(dist.stateCode || "").trim().toLowerCase();
+      const dtName = String(dist.district || "").trim().toLowerCase();
+      const dtCode = String(dist.districtCode || "").trim().toLowerCase();
+
+      if (stateNeedle && stName !== stateNeedle && stCode !== stateNeedle) {
+        return false;
+      }
+      if (distNeedle && dtName !== distNeedle && dtCode !== distNeedle) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+};
+
+export const buildAdminBharatSummary = (
+  newspapers = [],
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const stateMap = new Map();
+  const primaryLangMap = new Map();
+  const supportedLangMap = new Map();
+  const districtSet = new Set();
+
+  for (const np of newspapers || []) {
+    const dist = np?.distribution || {};
+    const rawState = String(dist.state || "").trim();
+    const stateCode = String(dist.stateCode || "").trim().toUpperCase();
+    const rawDistrict = String(dist.district || "").trim();
+    const fallbackLabel = String(np?.region || "").trim();
+    const stateBucket = rawState || fallbackLabel || "Unassigned / Legacy";
+
+    const stEntry = stateMap.get(stateBucket) || {
+      state: stateBucket,
+      stateCode,
+      hasExplicitState: Boolean(rawState),
+      count: 0,
+      districts: new Set(),
+      languages: new Set(),
+    };
+    stEntry.count += 1;
+    if (rawState) stEntry.hasExplicitState = true;
+    if (stateCode && !stEntry.stateCode) stEntry.stateCode = stateCode;
+    if (rawDistrict) {
+      stEntry.districts.add(rawDistrict);
+      districtSet.add(`${rawState || stateBucket}::${rawDistrict}`);
+    }
+
+    const langInfo = resolveSourceLanguageInfo(
+      np?.languageCode || np?.language || "English",
+      languagesList
+    );
+    const langKey = langInfo.name || "English";
+    stEntry.languages.add(langKey);
+    stateMap.set(stateBucket, stEntry);
+
+    const pEntry = primaryLangMap.get(langKey) || {
+      language: langKey,
+      code: langInfo.code,
+      nativeName: langInfo.nativeName,
+      label: langInfo.label,
+      count: 0,
+    };
+    pEntry.count += 1;
+    primaryLangMap.set(langKey, pEntry);
+
+    const allSupported = [
+      ...(Array.isArray(np?.supportedLanguages) ? np.supportedLanguages : []),
+      langKey,
+    ];
+    const seenOnPaper = new Set();
+    for (const rawEntry of allSupported) {
+      const val =
+        typeof rawEntry === "string"
+          ? rawEntry
+          : rawEntry?.code || rawEntry?.name || "";
+      if (!val) continue;
+      const info = resolveSourceLanguageInfo(val, languagesList);
+      const sKey = (info.code || info.name).toLowerCase();
+      if (!sKey || seenOnPaper.has(sKey)) continue;
+      seenOnPaper.add(sKey);
+
+      const sExisting = supportedLangMap.get(sKey) || {
+        language: info.name,
+        code: info.code,
+        nativeName: info.nativeName,
+        label: info.label,
+        newspaperCount: 0,
+      };
+      sExisting.newspaperCount += 1;
+      supportedLangMap.set(sKey, sExisting);
+    }
+  }
+
+  const newspapersByState = Array.from(stateMap.values())
+    .map((row) => ({
+      ...row,
+      districts: Array.from(row.districts).sort(),
+      languages: Array.from(row.languages).sort(),
+    }))
+    .sort((a, b) => b.count - a.count || a.state.localeCompare(b.state));
+
+  const newspapersByLanguage = Array.from(primaryLangMap.values()).sort(
+    (a, b) => b.count - a.count || a.language.localeCompare(b.language)
+  );
+
+  const supportedLanguages = Array.from(supportedLangMap.values()).sort(
+    (a, b) => b.newspaperCount - a.newspaperCount || a.language.localeCompare(b.language)
+  );
+
+  const namedStatesCount = newspapersByState.filter(
+    (s) => s.hasExplicitState
+  ).length;
+
+  return {
+    totalNewspapers: (newspapers || []).length,
+    coveredStatesCount: namedStatesCount,
+    coveredDistrictsCount: districtSet.size,
+    newspapersByState,
+    newspapersByLanguage,
+    supportedLanguages,
+    coverageSummaryText:
+      (newspapers || []).length === 0
+        ? "No newspapers configured yet"
+        : `${namedStatesCount} State${namedStatesCount === 1 ? "" : "s"} · ${districtSet.size} District${districtSet.size === 1 ? "" : "s"} · ${supportedLanguages.length} Language${supportedLanguages.length === 1 ? "" : "s"}`,
+  };
+};
+
+export const buildEditorialBharatBreakdown = (
+  articles = [],
+  newspapers = [],
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const newspapersById = buildNewspapersByIdMap(newspapers);
+  const langMap = new Map();
+  const stateMap = new Map();
+  const districtSet = new Set();
+
+  for (const art of articles || []) {
+    const langInfo = resolveSourceLanguageInfo(
+      art?.languageCode || art?.language || "English",
+      languagesList
+    );
+    const lKey = langInfo.name || "English";
+    const lRow = langMap.get(lKey) || {
+      language: lKey,
+      code: langInfo.code,
+      nativeName: langInfo.nativeName,
+      label: langInfo.label,
+      total: 0,
+      awaitingReview: 0,
+      approved: 0,
+      published: 0,
+      drafts: 0,
+    };
+    lRow.total += 1;
+    if (art?.status === "Submitted" || art?.status === "Under Review") {
+      lRow.awaitingReview += 1;
+    } else if (art?.status === "Approved") {
+      lRow.approved += 1;
+    } else if (art?.status === "Published") {
+      lRow.published += 1;
+    } else if (art?.status === "Draft" || art?.status === "Changes Requested") {
+      lRow.drafts += 1;
+    }
+    langMap.set(lKey, lRow);
+
+    const geo = deriveArticleGeoContext(art, newspapersById);
+    const stateBucket = geo.state || (geo.newspaperName ? `${geo.newspaperName} (Legacy)` : "Organization-wide");
+    const stRow = stateMap.get(stateBucket) || {
+      state: stateBucket,
+      stateCode: geo.stateCode || "",
+      count: 0,
+      districts: new Set(),
+    };
+    stRow.count += 1;
+    if (geo.district) {
+      stRow.districts.add(geo.district);
+      districtSet.add(`${geo.state || stateBucket}::${geo.district}`);
+    }
+    stateMap.set(stateBucket, stRow);
+  }
+
+  return {
+    totalArticles: (articles || []).length,
+    byLanguage: Array.from(langMap.values()).sort(
+      (a, b) => b.total - a.total || a.language.localeCompare(b.language)
+    ),
+    byState: Array.from(stateMap.values())
+      .map((s) => ({ ...s, districts: Array.from(s.districts).sort() }))
+      .sort((a, b) => b.count - a.count || a.state.localeCompare(b.state)),
+    coveredDistrictsCount: districtSet.size,
+  };
+};
+
+export const buildJournalistBharatInsights = (
+  myArticles = [],
+  newspapers = [],
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const base = buildEditorialBharatBreakdown(myArticles, newspapers, languagesList);
+  const writingLangMap = new Map();
+
+  // Collect supported writing languages ONLY from newspapers the journalist writes for
+  // (or available org newspapers if the journalist has no linked newspapers yet).
+  const myNewspaperIds = new Set();
+  for (const art of myArticles || []) {
+    const npRef = art?.newspaper;
+    const npId = typeof npRef === "object" ? npRef?.id || npRef?._id : npRef;
+    if (npId) myNewspaperIds.add(String(npId));
+
+    const info = resolveSourceLanguageInfo(
+      art?.languageCode || art?.language || "English",
+      languagesList
+    );
+    writingLangMap.set((info.code || info.name).toLowerCase(), info);
+  }
+
+  const relevantPapers =
+    myNewspaperIds.size > 0
+      ? (newspapers || []).filter((n) => myNewspaperIds.has(String(n.id || n._id)))
+      : newspapers || [];
+
+  for (const np of relevantPapers) {
+    const allSupported = [
+      np?.languageCode || np?.language,
+      ...(Array.isArray(np?.supportedLanguages) ? np.supportedLanguages : []),
+    ];
+    for (const rawEntry of allSupported) {
+      const val =
+        typeof rawEntry === "string"
+          ? rawEntry
+          : rawEntry?.code || rawEntry?.name || "";
+      if (!val) continue;
+      const info = resolveSourceLanguageInfo(val, languagesList);
+      writingLangMap.set((info.code || info.name).toLowerCase(), info);
+    }
+  }
+
+  return {
+    ...base,
+    supportedWritingLanguages: Array.from(writingLangMap.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    ),
+  };
+};
+
+export const buildOrganizationBharatProfile = (
+  newspapers = [],
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const summary = buildAdminBharatSummary(newspapers, languagesList);
+  const dominantLanguage = summary.newspapersByLanguage[0] || null;
+  return {
+    ...summary,
+    defaultPrimaryLanguage: dominantLanguage
+      ? dominantLanguage.label
+      : "English [en] (Default Fallback)",
+    hasMultiLanguageSupport: summary.supportedLanguages.length > 1,
+  };
+};
 
 // --- Translation Studio Dynamic Language Helpers ---
 

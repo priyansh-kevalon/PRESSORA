@@ -1,8 +1,11 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
   CheckCircle2,
   FileEdit,
+  Globe,
+  MapPin,
   MessageSquareText,
   PenLine,
   Sparkles,
@@ -13,6 +16,13 @@ import ArticleStatusBadge from "./ArticleStatusBadge.jsx";
 import ArticleActivityChart from "./ArticleActivityChart.jsx";
 import ActivityTimeline from "./ActivityTimeline.jsx";
 import RecentArticlesTable from "./RecentArticlesTable.jsx";
+import BharatFilterBar from "./BharatFilterBar.jsx";
+import useBharatMetaFilters from "../../hooks/useBharatMetaFilters.js";
+import {
+  buildJournalistBharatInsights,
+  buildNewspapersByIdMap,
+  filterArticlesByBharatMeta,
+} from "../../utils/bharatMeta.js";
 
 const STAGE_STYLE_META = {
   Draft: {
@@ -70,6 +80,7 @@ const JournalistDashboardWorkspace = ({
   workflow,
   articles = [],
   personalArticlesPool = [],
+  newspapers = [],
   activities = [],
   currentUserId = "",
   hasOrganization,
@@ -77,9 +88,61 @@ const JournalistDashboardWorkspace = ({
   onWorkflowAction,
   busyArticleId = "",
 }) => {
-  const myPool = personalArticlesPool.length > 0 ? personalArticlesPool : articles;
+  const {
+    states,
+    districts,
+    languages,
+    filters: bharatFilters,
+    hasActiveFilters: hasBharatFilters,
+    setLanguage: setBharatLanguage,
+    setState: setBharatState,
+    setDistrict: setBharatDistrict,
+    resetFilters: resetBharatFilters,
+  } = useBharatMetaFilters();
 
-  const feedbackItems = [...myPool]
+  const newspapersById = useMemo(
+    () => buildNewspapersByIdMap(newspapers),
+    [newspapers]
+  );
+
+  const rawPool = personalArticlesPool.length > 0 ? personalArticlesPool : articles;
+  const myPool = useMemo(
+    () =>
+      (rawPool || []).filter((art) => {
+        if (!currentUserId || !art?.author) return true;
+        const authorId = art.author.id || art.author._id;
+        return !authorId || String(authorId) === String(currentUserId);
+      }),
+    [rawPool, currentUserId]
+  );
+
+  const filteredMyPool = useMemo(
+    () =>
+      filterArticlesByBharatMeta(myPool, {
+        ...bharatFilters,
+        newspapersById,
+      }),
+    [myPool, bharatFilters, newspapersById]
+  );
+
+  const filteredMyRecentArticles = useMemo(() => {
+    const ownRecent = (articles || []).filter((art) => {
+      if (!currentUserId || !art?.author) return true;
+      const authorId = art.author.id || art.author._id;
+      return !authorId || String(authorId) === String(currentUserId);
+    });
+    return filterArticlesByBharatMeta(ownRecent, {
+      ...bharatFilters,
+      newspapersById,
+    });
+  }, [articles, currentUserId, bharatFilters, newspapersById]);
+
+  const personalBharat = useMemo(
+    () => buildJournalistBharatInsights(filteredMyPool, newspapers, languages),
+    [filteredMyPool, newspapers, languages]
+  );
+
+  const feedbackItems = [...filteredMyPool]
     .filter(
       (art) =>
         Boolean(art?.latestEditorialFeedback?.decision) ||
@@ -391,6 +454,157 @@ const JournalistDashboardWorkspace = ({
         </section>
       </div>
 
+      {/* My Multilingual & Geographic Coverage Insights */}
+      <div className="space-y-4">
+        <BharatFilterBar
+          title="Filter My Stories by Language & Region"
+          subtitle="Scope your personal story pipeline and articles by language, state, or district"
+          filters={bharatFilters}
+          states={states}
+          districts={districts}
+          languages={languages}
+          onLanguageChange={setBharatLanguage}
+          onStateChange={setBharatState}
+          onDistrictChange={setBharatDistrict}
+          onReset={resetBharatFilters}
+          hasActiveFilters={hasBharatFilters}
+        />
+
+        <section
+          aria-label="My Languages & Geographic Coverage"
+          className="grid grid-cols-1 gap-6 lg:grid-cols-12"
+        >
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs lg:col-span-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2">
+                <Globe className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                    My Articles by Language
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Your authored stories grouped by primary language
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                {personalBharat.totalArticles} mine
+              </span>
+            </div>
+
+            {personalBharat.byLanguage.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                {hasBharatFilters
+                  ? "No stories authored by you matched the selected filters."
+                  : "Write or draft stories in your regional languages to see personal language insights."}
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2">
+                {personalBharat.byLanguage.map((row) => (
+                  <li
+                    key={row.language}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2 text-xs"
+                  >
+                    <span className="font-semibold text-[#0B132B]">
+                      {row.label}
+                    </span>
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                      {row.drafts > 0 && (
+                        <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-slate-700">
+                          {row.drafts} draft
+                        </span>
+                      )}
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">
+                        {row.published} published
+                      </span>
+                      <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-slate-700">
+                        {row.total} total
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {personalBharat.supportedWritingLanguages.length > 0 && (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  My Supported Writing Languages
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {personalBharat.supportedWritingLanguages.map((lang) => (
+                    <span
+                      key={lang.code || lang.name}
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700"
+                    >
+                      {lang.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs lg:col-span-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                    My Articles by State / UT
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    My geographic coverage ({personalBharat.coveredDistrictsCount} districts covered)
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/dashboard/articles"
+                className="text-xs font-semibold text-blue-700 hover:underline"
+              >
+                My Beat Stories
+              </Link>
+            </div>
+
+            {personalBharat.byState.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                Link your drafts to regional newspapers to track your personal beat coverage.
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2">
+                {personalBharat.byState.slice(0, 6).map((row) => (
+                  <li
+                    key={row.state}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[#0B132B]">
+                          {row.state}
+                        </span>
+                        {row.stateCode && (
+                          <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                            {row.stateCode}
+                          </span>
+                        )}
+                      </div>
+                      {row.districts.length > 0 && (
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          Districts: {row.districts.slice(0, 4).join(", ")}
+                        </p>
+                      )}
+                    </div>
+                    <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-800">
+                      {row.count} stor{row.count === 1 ? "y" : "ies"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
+
       {/* Personal Publishing Activity & Timeline */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         <div className="xl:col-span-7">
@@ -415,7 +629,7 @@ const JournalistDashboardWorkspace = ({
       </div>
 
       <RecentArticlesTable
-        articles={articles}
+        articles={filteredMyRecentArticles}
         role="Journalist"
         currentUserId={currentUserId}
         hasOrganization={hasOrganization}

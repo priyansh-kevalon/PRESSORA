@@ -1,9 +1,12 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import {
   Building2,
   FileImage,
+  Globe,
   Layers,
   MailPlus,
+  MapPin,
   Newspaper,
   Settings,
   ShieldCheck,
@@ -14,6 +17,12 @@ import QuickActionsBar from "./QuickActionsBar.jsx";
 import TeamActivityAnalyticsCard from "./TeamActivityAnalyticsCard.jsx";
 import ArticleActivityChart from "./ArticleActivityChart.jsx";
 import ActivityTimeline from "./ActivityTimeline.jsx";
+import BharatFilterBar from "./BharatFilterBar.jsx";
+import useBharatMetaFilters from "../../hooks/useBharatMetaFilters.js";
+import {
+  buildAdminBharatSummary,
+  filterNewspapersByBharatMeta,
+} from "../../utils/bharatMeta.js";
 
 const ROLE_ORDER = ["Admin", "Editor", "Journalist"];
 
@@ -55,10 +64,33 @@ const AdminDashboardWorkspace = ({
   activities = [],
   members = [],
   invitations = [],
+  newspapers = [],
   mediaSummary = { total: 0, assets: [] },
   activeOrganization,
   hasOrganization,
 }) => {
+  const {
+    states,
+    districts,
+    languages,
+    filters: bharatFilters,
+    hasActiveFilters: hasBharatFilters,
+    setLanguage: setBharatLanguage,
+    setState: setBharatState,
+    setDistrict: setBharatDistrict,
+    resetFilters: resetBharatFilters,
+  } = useBharatMetaFilters();
+
+  const filteredNewspapers = useMemo(
+    () => filterNewspapersByBharatMeta(newspapers, bharatFilters, languages),
+    [newspapers, bharatFilters, languages]
+  );
+
+  const bharatSummary = useMemo(
+    () => buildAdminBharatSummary(filteredNewspapers, languages),
+    [filteredNewspapers, languages]
+  );
+
   const activeMembers = (members || []).filter(
     (m) => String(m?.status || "active").toLowerCase() === "active"
   );
@@ -466,6 +498,154 @@ const AdminDashboardWorkspace = ({
             subtitle="Organization-wide governance, access & editorial audit events"
           />
         </div>
+      </div>
+
+      {/* Geographic Coverage & Multilingual Infrastructure */}
+      <div className="space-y-4">
+        <BharatFilterBar
+          title="Geographic Coverage & Multilingual Filter"
+          summaryText={bharatSummary.coverageSummaryText}
+          filters={bharatFilters}
+          states={states}
+          districts={districts}
+          languages={languages}
+          onLanguageChange={setBharatLanguage}
+          onStateChange={setBharatState}
+          onDistrictChange={setBharatDistrict}
+          onReset={resetBharatFilters}
+          hasActiveFilters={hasBharatFilters}
+        />
+
+        <section
+          aria-label="Geographic Coverage & Multilingual Infrastructure"
+          className="grid grid-cols-1 gap-6 lg:grid-cols-12"
+        >
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs lg:col-span-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                    Newspapers by State / UT
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Geographic distribution of organization publications ({bharatSummary.coveredDistrictsCount} districts)
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/dashboard/newspapers"
+                className="text-xs font-semibold text-blue-700 hover:underline"
+              >
+                View All
+              </Link>
+            </div>
+
+            {bharatSummary.newspapersByState.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                {hasBharatFilters
+                  ? "No newspapers matched the selected language or regional filters."
+                  : "Configure State and District distribution in Manage Newspapers to view regional coverage."}
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2.5">
+                {bharatSummary.newspapersByState.slice(0, 6).map((row) => (
+                  <li
+                    key={row.state}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[#0B132B]">
+                          {row.state}
+                        </span>
+                        {row.stateCode && (
+                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 border border-slate-200">
+                            {row.stateCode}
+                          </span>
+                        )}
+                      </div>
+                      {row.districts.length > 0 && (
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          Districts: {row.districts.slice(0, 4).join(", ")}
+                          {row.districts.length > 4
+                            ? ` +${row.districts.length - 4}`
+                            : ""}
+                        </p>
+                      )}
+                    </div>
+                    <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-800">
+                      {row.count} paper{row.count === 1 ? "" : "s"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs lg:col-span-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2">
+                <Globe className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
+                    Newspapers by Primary Language
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Supported languages across organization publications
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                {bharatSummary.supportedLanguages.length} supported
+              </span>
+            </div>
+
+            {bharatSummary.newspapersByLanguage.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                {hasBharatFilters
+                  ? "No languages matched the current filter selection."
+                  : "Language breakdown will appear once organization newspapers are configured."}
+              </p>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <ul className="space-y-2">
+                  {bharatSummary.newspapersByLanguage.map((item) => (
+                    <li
+                      key={item.language}
+                      className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2 text-xs"
+                    >
+                      <span className="font-semibold text-[#0B132B]">
+                        {item.label}
+                      </span>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-800">
+                        {item.count} newspaper{item.count === 1 ? "" : "s"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {bharatSummary.supportedLanguages.length > 0 && (
+                  <div className="border-t border-slate-100 pt-3">
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Organization Supported Languages
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bharatSummary.supportedLanguages.map((lang) => (
+                        <span
+                          key={lang.code || lang.language}
+                          className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700"
+                        >
+                          {lang.label} · {lang.newspaperCount}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
       </div>
 
       {/* Organization Settings Governance Strip */}
