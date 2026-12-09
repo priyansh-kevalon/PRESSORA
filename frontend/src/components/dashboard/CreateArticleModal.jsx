@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { FilePlus2, ImagePlus, Loader2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { FilePlus2, Globe, ImagePlus, Loader2, MapPin, X } from "lucide-react";
 import MediaAssetPicker from "./MediaAssetPicker.jsx";
 import env from "../../config/env.js";
 import { createDashboardArticle } from "../../services/dashboardService.js";
@@ -7,18 +7,27 @@ import {
   fetchNewspaperCategories,
   fetchNewspapers,
 } from "../../services/newspaperService.js";
+import { fetchIndiaDistricts, fetchIndiaStates, fetchLanguages } from "../../services/metaService.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildArticleCreatePayload,
+  languageLabel,
+  resolveLanguageSelection,
+} from "../../utils/bharatMeta.js";
 import { useOrganization } from "../../hooks/useOrganization.js";
 
 const SECTIONS = ["General", "World", "Markets", "Policy", "Technology", "Culture"];
-const LANGUAGES = ["English", "Spanish", "French", "German", "Hindi", "Arabic"];
 
 const CreateArticleModal = ({ open, onClose, onCreated }) => {
   const { activeOrganization } = useOrganization();
   const [title, setTitle] = useState("");
   const [section, setSection] = useState("General");
   const [language, setLanguage] = useState("English");
+  const [languageTouched, setLanguageTouched] = useState(false);
   const [newspaperId, setNewspaperId] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("");
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
   const [featuredImage, setFeaturedImage] = useState({
@@ -33,17 +42,27 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
 
   const [newspapers, setNewspapers] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [statesMeta, setStatesMeta] = useState([]);
+  const [districtsMeta, setDistrictsMeta] = useState([]);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
 
   useEffect(() => {
     if (!open || !activeOrganization?.id) return;
     let active = true;
-    fetchNewspapers({ limit: 50 })
-      .then((res) => {
+    setLanguageTouched(false);
+    Promise.all([
+      fetchNewspapers({ limit: 50 }),
+      fetchIndiaStates().catch(() => null),
+      fetchLanguages().catch(() => null),
+    ])
+      .then(([npRes, statesRes, languagesRes]) => {
         if (!active) return;
-        const list = (res?.data?.newspapers || []).filter(
+        const list = (npRes?.data?.newspapers || []).filter(
           (n) => n.status !== "Archived"
         );
         setNewspapers(list);
+        setStatesMeta(statesRes?.data?.states || []);
+        setLanguagesMeta(languagesRes?.data?.languages || []);
       })
       .catch(() => {
         if (active) setNewspapers([]);
@@ -52,6 +71,53 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
       active = false;
     };
   }, [open, activeOrganization?.id]);
+
+  useEffect(() => {
+    if (!open || !stateFilter) {
+      setDistrictsMeta([]);
+      return;
+    }
+    const stObj = statesMeta.find(
+      (s) => s.name === stateFilter || s.code === stateFilter
+    );
+    const stateCode = stObj?.code || stateFilter;
+    let active = true;
+    fetchIndiaDistricts(stateCode)
+      .then((res) => {
+        if (active) setDistrictsMeta(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setDistrictsMeta([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, stateFilter, statesMeta]);
+
+  const filteredNewspapers = useMemo(() => {
+    return newspapers.filter((np) => {
+      if (stateFilter) {
+        const st = String(np?.distribution?.state || "").toLowerCase();
+        if (st !== stateFilter.toLowerCase()) return false;
+      }
+      if (districtFilter) {
+        const dist = String(np?.distribution?.district || "").toLowerCase();
+        if (dist !== districtFilter.toLowerCase()) return false;
+      }
+      return true;
+    });
+  }, [newspapers, stateFilter, districtFilter]);
+
+  const selectedNewspaper = useMemo(
+    () => newspapers.find((n) => n.id === newspaperId) || null,
+    [newspapers, newspaperId]
+  );
+
+  useEffect(() => {
+    if (selectedNewspaper && !languageTouched && selectedNewspaper.language) {
+      setLanguage(selectedNewspaper.language);
+    }
+  }, [selectedNewspaper, languageTouched]);
 
   useEffect(() => {
     if (!newspaperId) {
@@ -87,26 +153,38 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
     }
 
     const selectedCat = categories.find((c) => c.id === categoryId);
+    const { language: resolvedLanguage, languageCode: resolvedLanguageCode } =
+      resolveLanguageSelection(
+        language,
+        languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES
+      );
 
     setSubmitting(true);
     try {
-      const response = await createDashboardArticle({
-        title: title.trim(),
-        section: selectedCat ? selectedCat.name : section,
-        language,
-        ...(newspaperId && { newspaperId }),
-        ...(categoryId && { categoryId }),
-        summary: summary.trim(),
-        content: content.trim(),
-        featuredImage,
-        status,
-      });
+      const response = await createDashboardArticle(
+        buildArticleCreatePayload({
+          title,
+          section: selectedCat ? selectedCat.name : section,
+          language: resolvedLanguage,
+          languageCode: resolvedLanguageCode,
+          newspaperId,
+          categoryId,
+          summary,
+          content,
+          featuredImage,
+          status,
+        })
+      );
       setTitle("");
       setSummary("");
       setContent("");
       setFeaturedImage({ url: "", caption: "", altText: "" });
       setMediaPickerOpen(false);
       setStatus("Draft");
+      setLanguage("English");
+      setLanguageTouched(false);
+      setStateFilter("");
+      setDistrictFilter("");
       setNewspaperId("");
       setCategoryId("");
       onCreated?.(response?.data?.article);
@@ -179,55 +257,134 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
           </div>
 
           {newspapers.length > 0 && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="article-newspaper"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Newspaper (Optional)
-                </label>
-                <select
-                  id="article-newspaper"
-                  value={newspaperId}
-                  onChange={(e) => setNewspaperId(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
-                >
-                  <option value="">Organization-wide</option>
-                  {newspapers.map((np) => (
-                    <option key={np.id} value={np.id}>
-                      {np.name}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              {statesMeta.length > 0 && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="article-geo-state"
+                      className="block text-[11px] font-semibold text-slate-600"
+                    >
+                      Filter Newspaper by State / UT
+                    </label>
+                    <select
+                      id="article-geo-state"
+                      value={stateFilter}
+                      onChange={(e) => {
+                        setStateFilter(e.target.value);
+                        setDistrictFilter("");
+                        setNewspaperId("");
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-[#0B132B]"
+                    >
+                      <option value="">All States / UTs</option>
+                      {statesMeta.map((st) => (
+                        <option key={st.code} value={st.name}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="article-geo-district"
+                      className="block text-[11px] font-semibold text-slate-600"
+                    >
+                      Filter by District
+                    </label>
+                    <select
+                      id="article-geo-district"
+                      value={districtFilter}
+                      disabled={!stateFilter}
+                      onChange={(e) => {
+                        setDistrictFilter(e.target.value);
+                        setNewspaperId("");
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-[#0B132B] disabled:bg-slate-100 disabled:text-slate-400"
+                    >
+                      <option value="">
+                        {stateFilter ? "All Districts" : "Select State First"}
+                      </option>
+                      {districtsMeta.map((dist) => (
+                        <option key={dist.code || dist.name} value={dist.name}>
+                          {dist.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="article-newspaper"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Newspaper (Optional)
+                  </label>
+                  <select
+                    id="article-newspaper"
+                    value={newspaperId}
+                    onChange={(e) => setNewspaperId(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+                  >
+                    <option value="">Organization-wide</option>
+                    {filteredNewspapers.map((np) => (
+                      <option key={np.id} value={np.id}>
+                        {np.name}
+                        {np.distribution?.state ? ` (${np.distribution.state})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="article-category"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Newspaper Category
+                  </label>
+                  <select
+                    id="article-category"
+                    disabled={!newspaperId || categories.length === 0}
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B] disabled:bg-slate-50"
+                  >
+                    <option value="">
+                      {categories.length === 0
+                        ? "No categories for selection"
+                        : "Select category..."}
                     </option>
-                  ))}
-                </select>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="article-category"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Newspaper Category
-                </label>
-                <select
-                  id="article-category"
-                  disabled={!newspaperId || categories.length === 0}
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B] disabled:bg-slate-50"
-                >
-                  <option value="">
-                    {categories.length === 0
-                      ? "No categories for selection"
-                      : "Select category..."}
-                  </option>
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {selectedNewspaper && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
+                  <span className="inline-flex items-center gap-1 font-medium text-[#0B132B]">
+                    <MapPin className="h-3 w-3 text-[#2A9D8F]" />
+                    {[
+                      selectedNewspaper.distribution?.city,
+                      selectedNewspaper.distribution?.district,
+                      selectedNewspaper.distribution?.state,
+                    ]
+                      .filter(Boolean)
+                      .join(", ") || "All Regions"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-500">
+                    <Globe className="h-3 w-3" />
+                    Publication Primary: {selectedNewspaper.language || "English"}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -260,17 +417,25 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
                 htmlFor="article-language"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Language
+                Primary Language{" "}
+                {resolveLanguageSelection(language, languagesMeta).languageCode && (
+                  <span className="ml-1 font-mono text-[10px] uppercase text-slate-500">
+                    ({resolveLanguageSelection(language, languagesMeta).languageCode})
+                  </span>
+                )}
               </label>
               <select
                 id="article-language"
                 value={language}
-                onChange={(e) => setLanguage(e.target.value)}
+                onChange={(e) => {
+                  setLanguageTouched(true);
+                  setLanguage(e.target.value);
+                }}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
               >
-                {LANGUAGES.map((lang) => (
-                  <option key={lang} value={lang}>
-                    {lang}
+                {(languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES).map((lang) => (
+                  <option key={lang.code || lang.name} value={lang.name}>
+                    {languageLabel(lang) || lang.name}
                   </option>
                 ))}
               </select>

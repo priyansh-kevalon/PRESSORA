@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,25 +21,28 @@ import {
 } from "../../services/aiService.js";
 import { uploadMediaImage } from "../../services/mediaService.js";
 import MediaAssetPicker from "./MediaAssetPicker.jsx";
-
-const LANGUAGES = [
-  "English",
-  "Gujarati",
-  "Hindi",
-  "Marathi",
-  "Spanish",
-  "French",
-  "German",
-  "Arabic",
-];
+import {
+  FALLBACK_LANGUAGES,
+  buildDynamicLanguageOptions,
+  languageLabel,
+  resolveLanguageSelection,
+} from "../../utils/bharatMeta.js";
 
 const AiArticleEditorPanel = ({
   draft,
   onChangeDraft,
   newspapers = [],
   categories = [],
+  languages = [],
   onSaved,
 }) => {
+  const languageOptions = useMemo(
+    () =>
+      buildDynamicLanguageOptions(languages, FALLBACK_LANGUAGES, {
+        includeLegacy: [draft.language],
+      }),
+    [languages, draft.language]
+  );
   const [saving, setSaving] = useState(false);
   const [dupChecking, setDupChecking] = useState(false);
   const [dupReport, setDupReport] = useState(null);
@@ -248,6 +251,9 @@ const AiArticleEditorPanel = ({
             </span>
             <span className="rounded bg-blue-50 px-2 py-0.5 font-semibold text-blue-800">
               {draft.language || "English"}
+              {resolveLanguageSelection(draft.language).languageCode
+                ? ` (${resolveLanguageSelection(draft.language).languageCode})`
+                : ""}
             </span>
             <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
               AI-Assisted Draft
@@ -359,9 +365,9 @@ const AiArticleEditorPanel = ({
                 onChange={(e) => updateField("language", e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-[#0B132B]"
               >
-                {LANGUAGES.map((lang) => (
-                  <option key={lang} value={lang}>
-                    {lang}
+                {languageOptions.map((lang) => (
+                  <option key={lang.code || lang.name} value={lang.name}>
+                    {languageLabel(lang) || lang.name}
                   </option>
                 ))}
               </select>

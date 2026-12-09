@@ -17,6 +17,7 @@ import VerificationReport, {
   REPORT_REVIEW_STATUSES,
 } from "../models/VerificationReport.js";
 import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
+import { getLanguageByCode, normalizeLanguageCode } from "../utils/languageUtils.js";
 import {
   createNotificationsForUsers,
   notifyOrganizationEditors,
@@ -25,6 +26,27 @@ import { computeArticleSnapshotHash } from "./verification/deterministicSupportS
 import { invalidateActiveReportSignOff } from "./verification/humanReviewService.js";
 
 const escapeRegex = (str) => String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const resolveArticleLanguageFields = ({
+  language,
+  languageCode,
+  fallbackLanguage = "English",
+}) => {
+  const baseLanguage =
+    String(language || fallbackLanguage || "English").trim() || "English";
+  const explicitCode = String(languageCode || "").trim();
+  const normalizedCode = explicitCode
+    ? normalizeLanguageCode(explicitCode)
+    : normalizeLanguageCode(baseLanguage);
+  const lang = normalizedCode ? getLanguageByCode(normalizedCode) : null;
+  if (explicitCode && !lang) {
+    throw new ApiError(400, "Unsupported language code.");
+  }
+  return {
+    language: lang?.name || baseLanguage,
+    languageCode: lang?.code || "",
+  };
+};
 
 /**
  * Canonical Phase 11 Editorial Status Transition Matrix.
@@ -104,6 +126,7 @@ export const formatWorkflowArticleSummary = (doc) => ({
   title: doc.title,
   section: doc.section,
   language: doc.language || "English",
+  languageCode: doc.languageCode || "",
   summary: doc.summary || "",
   status: doc.status,
   workflowVersion: doc.workflowVersion ?? 0,
@@ -698,6 +721,7 @@ export const createWorkflowArticle = async ({
   newspaperId = null,
   categoryId = null,
   language = "English",
+  languageCode = "",
   sourceInfo = {},
   featuredImage = {},
 }) => {
@@ -720,6 +744,11 @@ export const createWorkflowArticle = async ({
       fallbackSection: section,
     });
 
+  const resolvedLanguage = resolveArticleLanguageFields({
+    language,
+    languageCode,
+  });
+
   const now = new Date();
   const isSubmitting = status === ARTICLE_STATUSES.SUBMITTED;
 
@@ -730,7 +759,8 @@ export const createWorkflowArticle = async ({
     section: resolvedSection,
     newspaper: resolvedNewspaperId,
     category: resolvedCategoryId,
-    language: (language || "English").trim() || "English",
+    language: resolvedLanguage.language,
+    languageCode: resolvedLanguage.languageCode,
     summary: summary.trim(),
     content,
     status,
@@ -855,8 +885,42 @@ export const updateWorkflowArticleContent = async ({
   if (updates.title !== undefined) setFields.title = updates.title.trim();
   if (updates.summary !== undefined) setFields.summary = updates.summary.trim();
   if (updates.content !== undefined) setFields.content = updates.content;
-  if (updates.language !== undefined) {
-    setFields.language = updates.language.trim() || existing.language;
+  const hasLanguageUpdate = updates.language !== undefined;
+  const hasLanguageCodeUpdate = updates.languageCode !== undefined;
+
+  if (hasLanguageCodeUpdate) {
+    const explicitCode = String(updates.languageCode || "").trim();
+    if (explicitCode) {
+      const resolvedLanguage = resolveArticleLanguageFields({
+        language: hasLanguageUpdate ? updates.language : existing.language,
+        languageCode: explicitCode,
+        fallbackLanguage: existing.language || "English",
+      });
+      setFields.language = resolvedLanguage.language;
+      setFields.languageCode = resolvedLanguage.languageCode;
+    } else if (hasLanguageUpdate) {
+      const resolvedLanguage = resolveArticleLanguageFields({
+        language: updates.language,
+        fallbackLanguage: existing.language || "English",
+      });
+      setFields.language = resolvedLanguage.language;
+      setFields.languageCode = resolvedLanguage.languageCode;
+    }
+  } else if (hasLanguageUpdate) {
+    const nextLanguage = updates.language.trim() || existing.language;
+    const languageChanged =
+      nextLanguage.toLowerCase() !==
+      String(existing.language || "").trim().toLowerCase();
+    if (languageChanged) {
+      const resolvedLanguage = resolveArticleLanguageFields({
+        language: nextLanguage,
+        fallbackLanguage: existing.language || "English",
+      });
+      setFields.language = resolvedLanguage.language;
+      setFields.languageCode = resolvedLanguage.languageCode;
+    } else {
+      setFields.language = nextLanguage;
+    }
   }
   if (updates.section !== undefined || updates.categoryId !== undefined) {
     setFields.section = resolvedSection;

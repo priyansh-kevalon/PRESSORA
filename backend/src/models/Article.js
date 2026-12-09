@@ -55,6 +55,13 @@ const articleSchema = new mongoose.Schema(
       trim: true,
       maxlength: [60, "Language cannot exceed 60 characters"],
     },
+    languageCode: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+      maxlength: [20, "Language code cannot exceed 20 characters"],
+    },
     summary: {
       type: String,
       default: "",

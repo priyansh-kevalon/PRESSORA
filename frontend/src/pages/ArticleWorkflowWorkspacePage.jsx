@@ -35,7 +35,16 @@ import {
   fetchArticleHistory,
   updateWorkflowArticle,
 } from "../services/articleWorkflowService.js";
+import { fetchNewspaperDetails } from "../services/newspaperService.js";
+import { fetchLanguages } from "../services/metaService.js";
 import { fetchOrganizationMembers } from "../services/organizationService.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildArticleUpdatePayload,
+  deriveArticleGeoContext,
+  languageLabel,
+  resolveLanguageSelection,
+} from "../utils/bharatMeta.js";
 import {
   EDITORIAL_REVIEWER_ROLES,
   WORKFLOW_STATUSES,
@@ -58,6 +67,8 @@ const ArticleWorkflowWorkspacePage = () => {
   const { activeOrganization, activeRole } = useOrganization();
 
   const [article, setArticle] = useState(null);
+  const [linkedNewspaperDetails, setLinkedNewspaperDetails] = useState(null);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
   const [backendActions, setBackendActions] = useState(null);
   const [comments, setComments] = useState([]);
   const [history, setHistory] = useState([]);
@@ -69,6 +80,7 @@ const ArticleWorkflowWorkspacePage = () => {
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editSection, setEditSection] = useState("");
+  const [editLanguage, setEditLanguage] = useState("English");
   const [editSummary, setEditSummary] = useState("");
   const [editContent, setEditContent] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -110,8 +122,26 @@ const ArticleWorkflowWorkspacePage = () => {
       if (nextArticle) {
         setEditTitle(nextArticle.title || "");
         setEditSection(nextArticle.section || "General");
+        setEditLanguage(nextArticle.language || "English");
         setEditSummary(nextArticle.summary || "");
         setEditContent(nextArticle.content || "");
+        const npId =
+          typeof nextArticle.newspaper === "object"
+            ? nextArticle.newspaper?.id
+            : nextArticle.newspaper;
+        if (npId) {
+          fetchNewspaperDetails(npId)
+            .then((npRes) => {
+              if (seq === loadSeqRef.current) {
+                setLinkedNewspaperDetails(npRes?.data?.newspaper || null);
+              }
+            })
+            .catch(() => {
+              if (seq === loadSeqRef.current) setLinkedNewspaperDetails(null);
+            });
+        } else {
+          setLinkedNewspaperDetails(null);
+        }
       }
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
@@ -136,6 +166,12 @@ const ArticleWorkflowWorkspacePage = () => {
     setCommentError("");
     loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    fetchLanguages()
+      .then((res) => setLanguagesMeta(res?.data?.languages || []))
+      .catch(() => setLanguagesMeta([]));
+  }, []);
 
   useEffect(() => {
     if (
@@ -189,13 +225,23 @@ const ArticleWorkflowWorkspacePage = () => {
 
     setSavingEdit(true);
     try {
-      const res = await updateWorkflowArticle(article.id, {
-        title: editTitle.trim(),
-        section: editSection.trim() || "General",
-        summary: editSummary.trim(),
-        content: editContent,
-        expectedVersion: article.workflowVersion,
-      });
+      const { language: resolvedLang, languageCode: resolvedLangCode } =
+        resolveLanguageSelection(
+          editLanguage,
+          languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES
+        );
+      const res = await updateWorkflowArticle(
+        article.id,
+        buildArticleUpdatePayload({
+          title: editTitle,
+          section: editSection,
+          language: resolvedLang,
+          languageCode: resolvedLangCode,
+          summary: editSummary,
+          content: editContent,
+          expectedVersion: article.workflowVersion,
+        })
+      );
       setEditing(false);
       setFeedbackBanner({
         tone: "success",
@@ -343,12 +389,24 @@ const ArticleWorkflowWorkspacePage = () => {
               {article.language && (
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                   {article.language}
+                  {(article.languageCode ||
+                    resolveLanguageSelection(article.language, languagesMeta).languageCode) && (
+                    <span className="ml-1 font-mono uppercase text-slate-500">
+                      (
+                      {article.languageCode ||
+                        resolveLanguageSelection(article.language, languagesMeta).languageCode}
+                      )
+                    </span>
+                  )}
                 </span>
               )}
               {article.newspaper?.name && (
                 <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">
                   {article.newspaper.name}
                   {article.category?.name ? ` · ${article.category.name}` : ""}
+                  {deriveArticleGeoContext(article, linkedNewspaperDetails ? { [linkedNewspaperDetails.id]: linkedNewspaperDetails } : {}).state
+                    ? ` · ${deriveArticleGeoContext(article, linkedNewspaperDetails ? { [linkedNewspaperDetails.id]: linkedNewspaperDetails } : {}).summary}`
+                    : ""}
                 </span>
               )}
             </div>
@@ -601,21 +659,49 @@ const ArticleWorkflowWorkspacePage = () => {
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="workspace-edit-section"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Section
-                  </label>
-                  <input
-                    id="workspace-edit-section"
-                    type="text"
-                    value={editSection}
-                    onChange={(e) => setEditSection(e.target.value)}
-                    disabled={savingEdit}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B]"
-                  />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="workspace-edit-section"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Section
+                    </label>
+                    <input
+                      id="workspace-edit-section"
+                      type="text"
+                      value={editSection}
+                      onChange={(e) => setEditSection(e.target.value)}
+                      disabled={savingEdit}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="workspace-edit-language"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Primary Language
+                    </label>
+                    <select
+                      id="workspace-edit-language"
+                      value={editLanguage}
+                      onChange={(e) => setEditLanguage(e.target.value)}
+                      disabled={savingEdit}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#0B132B]"
+                    >
+                      {!(languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES).some(
+                        (l) => l.name.toLowerCase() === String(editLanguage || "").toLowerCase()
+                      ) && editLanguage ? (
+                        <option value={editLanguage}>{editLanguage}</option>
+                      ) : null}
+                      {(languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES).map((lang) => (
+                        <option key={lang.code || lang.name} value={lang.name}>
+                          {languageLabel(lang) || lang.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 <div>
@@ -794,6 +880,51 @@ const ArticleWorkflowWorkspacePage = () => {
               Workflow Metadata
             </h2>
             <dl className="mt-4 space-y-3 text-xs">
+              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+                <dt className="text-slate-500">Primary Language</dt>
+                <dd className="text-right font-semibold text-[#0B132B]">
+                  {article.language || "English"}
+                  {(article.languageCode ||
+                    resolveLanguageSelection(article.language, languagesMeta).languageCode) && (
+                    <span className="ml-1 font-mono text-[11px] font-normal uppercase text-slate-500">
+                      (
+                      {article.languageCode ||
+                        resolveLanguageSelection(article.language, languagesMeta).languageCode}
+                      )
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+                <dt className="text-slate-500">Geographic Context</dt>
+                <dd className="text-right font-semibold text-[#0B132B]">
+                  {(() => {
+                    const geo = deriveArticleGeoContext(
+                      article,
+                      linkedNewspaperDetails ? { [linkedNewspaperDetails.id]: linkedNewspaperDetails } : {}
+                    );
+                    if (geo.state || geo.district || geo.city) {
+                      return [geo.city, geo.district, geo.state].filter(Boolean).join(", ");
+                    }
+                    return geo.newspaperName ? `${geo.newspaperName} (All Regions)` : "Not specified";
+                  })()}
+                </dd>
+              </div>
+              {Array.isArray(article.translations) && article.translations.length > 0 && (
+                <div className="border-b border-slate-100 pb-2">
+                  <dt className="text-slate-500">Available Translations</dt>
+                  <dd className="mt-1 flex flex-wrap gap-1.5">
+                    {article.translations.map((tr, idx) => (
+                      <span
+                        key={`${tr.language}-${idx}`}
+                        className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#0B132B]"
+                      >
+                        {tr.language} ({tr.status || "draft"})
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              )}
               <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
                 <dt className="text-slate-500">Author</dt>
                 <dd className="text-right font-semibold text-[#0B132B]">

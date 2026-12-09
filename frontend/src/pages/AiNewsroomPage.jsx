@@ -35,6 +35,12 @@ import {
   fetchNewspaperCategories,
   fetchNewspapers,
 } from "../services/newspaperService.js";
+import { fetchLanguages } from "../services/metaService.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildDynamicLanguageOptions,
+  languageLabel,
+} from "../utils/bharatMeta.js";
 
 const NAV_SECTIONS = [
   { id: "generator", label: "AI News Generator", icon: Sparkles },
@@ -48,16 +54,7 @@ const NAV_SECTIONS = [
   { id: "history", label: "AI Article History", icon: History },
 ];
 
-const WORKSPACE_LANGUAGES = [
-  "English",
-  "Gujarati",
-  "Hindi",
-  "Marathi",
-  "Spanish",
-  "French",
-  "German",
-  "Arabic",
-];
+const WORKSPACE_LANGUAGES = FALLBACK_LANGUAGES;
 
 const INITIAL_DRAFT = {
   savedArticleId: "",
@@ -101,6 +98,7 @@ const AiNewsroomPage = () => {
   const [aiStatus, setAiStatus] = useState(null);
   const [newspapers, setNewspapers] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState(INITIAL_DRAFT);
   const [historyTick, setHistoryTick] = useState(0);
@@ -112,7 +110,11 @@ const AiNewsroomPage = () => {
     }
     setLoading(true);
     try {
-      const requests = [fetchAiStatus(), fetchNewspapers({ limit: 50 })];
+      const requests = [
+        fetchAiStatus(),
+        fetchNewspapers({ limit: 50 }),
+        fetchLanguages().catch(() => null),
+      ];
       if (articleIdParam) {
         requests.push(fetchAiArticleById(articleIdParam).catch(() => null));
       } else if (collectedNewsIdParam) {
@@ -120,8 +122,9 @@ const AiNewsroomPage = () => {
           fetchCollectedNewsById(collectedNewsIdParam).catch(() => null)
         );
       }
-      const [statusRes, npRes, extraRes] = await Promise.all(requests);
+      const [statusRes, npRes, langRes, extraRes] = await Promise.all(requests);
       setAiStatus(statusRes?.data || null);
+      setLanguagesMeta(langRes?.data?.languages || []);
       const npList = (npRes?.data?.newspapers || []).filter(
         (n) => n.status !== "Archived"
       );
@@ -270,13 +273,18 @@ const AiNewsroomPage = () => {
               <select
                 aria-label="Workspace newspaper selector"
                 value={draft.newspaperId}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextNpId = e.target.value;
+                  const chosen = newspapers.find((n) => n.id === nextNpId);
                   setDraft((prev) => ({
                     ...prev,
-                    newspaperId: e.target.value,
+                    newspaperId: nextNpId,
                     categoryId: "",
-                  }))
-                }
+                    ...(!prev.savedArticleId && !prev.title && chosen?.language
+                      ? { language: chosen.language }
+                      : {}),
+                  }));
+                }}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-[#0B132B]"
               >
                 <option value="">All / Organization</option>
@@ -327,9 +335,11 @@ const AiNewsroomPage = () => {
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-[#0B132B]"
               >
-                {WORKSPACE_LANGUAGES.map((lang) => (
-                  <option key={lang} value={lang}>
-                    {lang}
+                {buildDynamicLanguageOptions(languagesMeta, WORKSPACE_LANGUAGES, {
+                  includeLegacy: [draft.language],
+                }).map((lang) => (
+                  <option key={lang.code || lang.name} value={lang.name}>
+                    {languageLabel(lang) || lang.name}
                   </option>
                 ))}
               </select>
@@ -536,6 +546,7 @@ const AiNewsroomPage = () => {
             onChangeDraft={setDraft}
             newspapers={newspapers}
             categories={categories}
+            languages={languagesMeta}
             onSaved={() => setHistoryTick((t) => t + 1)}
           />
         </div>

@@ -1109,3 +1109,168 @@ test("8. Phase 10 integration: no synthetic verification, optional org sign-off 
     );
   }
 });
+
+test("9. Article language and languageCode persistence, normalization, update & legacy compatibility", async () => {
+  // 1. Explicit English -> en, Gujarati -> gu, Hindi -> hi
+  for (const [language, expectedCode] of [
+    ["English", "en"],
+    ["Gujarati", "gu"],
+    ["Hindi", "hi"],
+  ]) {
+    const res = await j1Client.request(
+      "POST",
+      "/api/articles",
+      {
+        title: `Language Test ${language}`,
+        summary: `Summary for ${language}`,
+        content: `Body copy for ${language}.`,
+        language,
+        languageCode: expectedCode,
+        status: ARTICLE_STATUSES.DRAFT,
+      },
+      hOrgA()
+    );
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.article.language, language);
+    assert.equal(res.body.data.article.languageCode, expectedCode);
+
+    const dbDoc = await Article.findById(res.body.data.article.id).lean();
+    assert.equal(dbDoc.language, language);
+    assert.equal(dbDoc.languageCode, expectedCode);
+  }
+
+  // 2. Legacy request omitting languageCode derives code for known languages and allows custom legacy names
+  const legacyKnownRes = await j1Client.request(
+    "POST",
+    "/api/articles",
+    {
+      title: "Legacy Payload Without Code",
+      summary: "Legacy client payload.",
+      content: "Legacy body copy.",
+      language: "English",
+      status: ARTICLE_STATUSES.DRAFT,
+    },
+    hOrgA()
+  );
+  assert.equal(legacyKnownRes.status, 201);
+  assert.equal(legacyKnownRes.body.data.article.language, "English");
+  assert.equal(legacyKnownRes.body.data.article.languageCode, "en");
+  const legacyKnownDb = await Article.findById(legacyKnownRes.body.data.article.id).lean();
+  assert.equal(legacyKnownDb.languageCode, "en");
+
+  const legacyCustomRes = await j1Client.request(
+    "POST",
+    "/api/articles",
+    {
+      title: "Legacy Custom Language Article",
+      summary: "Custom regional name without catalog code.",
+      content: "Regional body copy.",
+      language: "Bhojpuri",
+      status: ARTICLE_STATUSES.DRAFT,
+    },
+    hOrgA()
+  );
+  assert.equal(legacyCustomRes.status, 201);
+  assert.equal(legacyCustomRes.body.data.article.language, "Bhojpuri");
+  assert.equal(legacyCustomRes.body.data.article.languageCode, "");
+
+  // 3. Article update language change updates languageCode; omitting language/languageCode preserves existing code
+  const artId = legacyKnownRes.body.data.article.id;
+
+  const updateToGujarati = await j1Client.request(
+    "PATCH",
+    `/api/articles/${artId}`,
+    {
+      language: "Gujarati",
+      expectedVersion: 0,
+    },
+    hOrgA()
+  );
+  assert.equal(updateToGujarati.status, 200);
+  assert.equal(updateToGujarati.body.data.article.language, "Gujarati");
+  assert.equal(updateToGujarati.body.data.article.languageCode, "gu");
+
+  const updateToHindiNormalized = await j1Client.request(
+    "PATCH",
+    `/api/articles/${artId}`,
+    {
+      language: "Hindi",
+      languageCode: "HI-IN",
+      expectedVersion: 1,
+    },
+    hOrgA()
+  );
+  assert.equal(updateToHindiNormalized.status, 200);
+  assert.equal(updateToHindiNormalized.body.data.article.language, "Hindi");
+  assert.equal(updateToHindiNormalized.body.data.article.languageCode, "hi");
+
+  const updateSummaryOnly = await j1Client.request(
+    "PATCH",
+    `/api/articles/${artId}`,
+    {
+      summary: "Updated summary only.",
+      expectedVersion: 2,
+    },
+    hOrgA()
+  );
+  assert.equal(updateSummaryOnly.status, 200);
+  assert.equal(updateSummaryOnly.body.data.article.language, "Hindi");
+  assert.equal(updateSummaryOnly.body.data.article.languageCode, "hi");
+
+  // Unchanged language with omitted languageCode does not overwrite pre-existing custom languageCode
+  const seededLegacy = await Article.create({
+    organization: orgA._id,
+    author: journalist1._id,
+    title: "Seeded Custom Code Article",
+    summary: "Legacy custom languageCode.",
+    content: "Legacy body.",
+    language: "Bhojpuri",
+    languageCode: "bho",
+    status: ARTICLE_STATUSES.DRAFT,
+  });
+  const preserveCodeUpdate = await j1Client.request(
+    "PATCH",
+    `/api/articles/${seededLegacy._id.toString()}`,
+    {
+      title: "Seeded Custom Code Article Edited",
+      language: "Bhojpuri",
+      expectedVersion: 0,
+    },
+    hOrgA()
+  );
+  assert.equal(preserveCodeUpdate.status, 200);
+  assert.equal(preserveCodeUpdate.body.data.article.languageCode, "bho");
+
+  // 4. Invalid languageCode handling on create & update returns 400 and leaves record intact
+  const invalidCreate = await j1Client.request(
+    "POST",
+    "/api/articles",
+    {
+      title: "Invalid Code Article",
+      summary: "Should fail.",
+      content: "Should fail.",
+      language: "English",
+      languageCode: "invalid_xx",
+      status: ARTICLE_STATUSES.DRAFT,
+    },
+    hOrgA()
+  );
+  assert.equal(invalidCreate.status, 400);
+
+  const invalidUpdate = await j1Client.request(
+    "PATCH",
+    `/api/articles/${artId}`,
+    {
+      language: "English",
+      languageCode: "invalid_xx",
+      expectedVersion: 3,
+    },
+    hOrgA()
+  );
+  assert.equal(invalidUpdate.status, 400);
+
+  const persistedAfterInvalid = await Article.findById(artId).lean();
+  assert.equal(persistedAfterInvalid.language, "Hindi");
+  assert.equal(persistedAfterInvalid.languageCode, "hi");
+});
+

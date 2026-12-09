@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { FilePlus2, Search } from "lucide-react";
 import RecentArticlesTable from "../components/dashboard/RecentArticlesTable.jsx";
@@ -10,7 +10,14 @@ import { useAuth } from "../hooks/useAuth.js";
 import { useOrganization } from "../hooks/useOrganization.js";
 import { useEditorialWorkflowActions } from "../hooks/useEditorialWorkflowActions.js";
 import { fetchWorkflowArticles } from "../services/articleWorkflowService.js";
+import { fetchNewspapers } from "../services/newspaperService.js";
+import { fetchIndiaDistricts, fetchIndiaStates, fetchLanguages } from "../services/metaService.js";
 import { fetchOrganizationMembers } from "../services/organizationService.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildArticleQueryParams,
+  filterArticlesByBharatMeta,
+} from "../utils/bharatMeta.js";
 import {
   ARTICLE_STATUS_FILTERS,
   EDITORIAL_REVIEWER_ROLES,
@@ -28,8 +35,16 @@ const DashboardArticlesPage = () => {
 
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
+  const [newspaperFilter, setNewspaperFilter] = useState("");
+  const [languageFilter, setLanguageFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
   const [articles, setArticles] = useState([]);
+  const [newspapers, setNewspapers] = useState([]);
+  const [statesMeta, setStatesMeta] = useState([]);
+  const [districtsMeta, setDistrictsMeta] = useState([]);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
@@ -53,23 +68,94 @@ const DashboardArticlesPage = () => {
     setLoading(true);
     setLoadError("");
     try {
-      const res = await fetchWorkflowArticles({
-        ...(search && { search }),
-        ...(statusFilter && { status: statusFilter }),
-        ...(mineOnly && { mine: true }),
-        limit: 50,
-      });
+      const res = await fetchWorkflowArticles(
+        buildArticleQueryParams({
+          search,
+          status: statusFilter,
+          mineOnly,
+          newspaperId: newspaperFilter,
+          limit: 50,
+        })
+      );
       setArticles(res?.data?.articles || []);
     } catch (err) {
       setLoadError(err.message || "Failed to load articles.");
     } finally {
       setLoading(false);
     }
-  }, [activeOrganization?.id, mineOnly, search, statusFilter]);
+  }, [activeOrganization?.id, mineOnly, newspaperFilter, search, statusFilter]);
 
   useEffect(() => {
     loadArticles();
   }, [loadArticles]);
+
+  useEffect(() => {
+    if (!activeOrganization?.id) return;
+    let active = true;
+    Promise.all([
+      fetchNewspapers({ limit: 50 }).catch(() => null),
+      fetchIndiaStates().catch(() => null),
+      fetchLanguages().catch(() => null),
+    ]).then(([npRes, statesRes, langsRes]) => {
+      if (!active) return;
+      setNewspapers(npRes?.data?.newspapers || []);
+      setStatesMeta(statesRes?.data?.states || []);
+      setLanguagesMeta(langsRes?.data?.languages || []);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeOrganization?.id]);
+
+  useEffect(() => {
+    if (!stateFilter) {
+      setDistrictsMeta([]);
+      return;
+    }
+    const matchedState = statesMeta.find(
+      (s) => s.name === stateFilter || s.code === stateFilter
+    );
+    const stateCode = matchedState?.code || stateFilter;
+    let active = true;
+    fetchIndiaDistricts(stateCode)
+      .then((res) => {
+        if (active) setDistrictsMeta(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setDistrictsMeta([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [stateFilter, statesMeta]);
+
+  const newspapersById = useMemo(
+    () =>
+      newspapers.reduce((acc, np) => {
+        if (np?.id || np?._id) acc[np.id || np._id] = np;
+        return acc;
+      }, {}),
+    [newspapers]
+  );
+
+  const visibleArticles = useMemo(
+    () =>
+      filterArticlesByBharatMeta(articles, {
+        language: languageFilter,
+        state: stateFilter,
+        district: districtFilter,
+        newspapersById,
+      }),
+    [articles, languageFilter, stateFilter, districtFilter, newspapersById]
+  );
+
+  const languageOptions = useMemo(() => {
+    const names = new Set([
+      ...(languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES).map((l) => l.name),
+      ...articles.map((a) => a.language).filter(Boolean),
+    ]);
+    return Array.from(names).sort();
+  }, [languagesMeta, articles]);
 
   useEffect(() => {
     if (
@@ -162,6 +248,70 @@ const DashboardArticlesPage = () => {
           )}
         </div>
 
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <select
+            aria-label="Filter articles by newspaper"
+            value={newspaperFilter}
+            onChange={(e) => setNewspaperFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+          >
+            <option value="">All Newspapers</option>
+            {newspapers.map((np) => (
+              <option key={np.id} value={np.id}>
+                {np.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter articles by language"
+            value={languageFilter}
+            onChange={(e) => setLanguageFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+          >
+            <option value="">All Languages</option>
+            {languageOptions.map((lang) => (
+              <option key={lang} value={lang}>
+                {lang}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter articles by state"
+            value={stateFilter}
+            onChange={(e) => {
+              setStateFilter(e.target.value);
+              setDistrictFilter("");
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+          >
+            <option value="">All States / UTs</option>
+            {statesMeta.map((st) => (
+              <option key={st.code} value={st.name}>
+                {st.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter articles by district"
+            value={districtFilter}
+            disabled={!stateFilter}
+            onChange={(e) => setDistrictFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B] disabled:bg-slate-100 disabled:text-slate-400"
+          >
+            <option value="">
+              {stateFilter ? "All Districts" : "Select State First"}
+            </option>
+            {districtsMeta.map((dist) => (
+              <option key={dist.code || dist.name} value={dist.name}>
+                {dist.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="flex flex-wrap gap-1.5">
           {ARTICLE_STATUS_FILTERS.map((st) => (
             <button
@@ -204,10 +354,11 @@ const DashboardArticlesPage = () => {
         </div>
       ) : (
         <RecentArticlesTable
-          articles={articles}
+          articles={visibleArticles}
           role={activeRole}
           currentUserId={user?.id || ""}
           hasOrganization={Boolean(activeOrganization)}
+          newspapersById={newspapersById}
           onWorkflowAction={triggerWorkflowAction}
           busyArticleId={submittingArticleId}
           onCreateClick={() => setCreateOpen(true)}

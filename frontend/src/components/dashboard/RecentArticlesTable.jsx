@@ -14,11 +14,13 @@ import {
 } from "lucide-react";
 import ArticleStatusBadge from "./ArticleStatusBadge.jsx";
 import { computeAvailableWorkflowActions } from "../../utils/articleWorkflowHelpers.js";
+import { deriveArticleGeoContext, resolveLanguageSelection } from "../../utils/bharatMeta.js";
 
 const RecentArticlesTable = ({
   articles = [],
   role,
   currentUserId = "",
+  newspapersById = {},
   onWorkflowAction,
   onCreateClick,
   hasOrganization,
@@ -126,8 +128,16 @@ const RecentArticlesTable = ({
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                         <span>{article.section}</span>
                         <span>&middot; Rev v{article.revisionNumber ?? 1}</span>
-                        {article.language && article.language !== "English" && (
-                          <span>&middot; {article.language}</span>
+                        <span>
+                          &middot; {resolveLanguageSelection(article.language).language}
+                          {resolveLanguageSelection(article.language).languageCode
+                            ? ` (${resolveLanguageSelection(article.language).languageCode})`
+                            : ""}
+                        </span>
+                        {deriveArticleGeoContext(article, newspapersById).hasNewspaper && (
+                          <span>
+                            &middot; {deriveArticleGeoContext(article, newspapersById).summary}
+                          </span>
                         )}
                         {article.translationsCount > 0 && (
                           <span>

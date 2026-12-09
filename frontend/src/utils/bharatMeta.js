@@ -562,3 +562,270 @@ export const formatEditionCoverageDisplay = (ed = {}) => {
   return ed?.region || "National";
 };
 
+// --- Article Management Bharat Multilingual & Geographic Context Helpers ---
+// Note: Article backend schema supports `language`, `languageCode`, and `translations`.
+// Article geography is derived cleanly from its linked Newspaper's `distribution` without
+// sending unsupported `distribution`/`state`/`district` fields to `/api/articles`.
+
+export const resolveLanguageSelection = (
+  codeOrName = "",
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const catalog = languagesList?.length ? languagesList : FALLBACK_LANGUAGES;
+  const raw = String(codeOrName || "").trim();
+  if (!raw) {
+    return { language: "English", languageCode: "en" };
+  }
+  const matched = findMatchingLanguage(raw, catalog) || findMatchingLanguage(raw, FALLBACK_LANGUAGES);
+  if (matched) {
+    return {
+      language: matched.name || raw,
+      languageCode: matched.code || "",
+    };
+  }
+  return {
+    language: raw,
+    languageCode: "",
+  };
+};
+
+export const deriveArticleGeoContext = (article = {}, newspapersById = {}) => {
+  const npRef = article?.newspaper;
+  const npId = typeof npRef === "object" ? npRef?.id || npRef?._id : npRef;
+  const lookup = npId ? newspapersById[String(npId)] : null;
+  const resolvedNewspaper =
+    lookup || (typeof npRef === "object" && npRef ? npRef : null);
+  const dist = resolvedNewspaper?.distribution || {};
+
+  const state = String(dist.state || "").trim();
+  const district = String(dist.district || "").trim();
+  const city = String(dist.city || "").trim();
+  const country = String(dist.country || "").trim();
+  const areaLabel = String(dist.areaLabel || "").trim();
+  const regionFallback = String(resolvedNewspaper?.region || "").trim();
+
+  const parts = [district, state].filter(Boolean);
+  const summary =
+    parts.join(", ") ||
+    city ||
+    regionFallback ||
+    (resolvedNewspaper?.name ? `${resolvedNewspaper.name} (All Regions)` : "Organization-wide");
+
+  return {
+    hasNewspaper: Boolean(npId || resolvedNewspaper?.name),
+    newspaperName: resolvedNewspaper?.name || "",
+    country: country || (state || district ? "India" : ""),
+    state,
+    stateCode: String(dist.stateCode || "").trim().toUpperCase(),
+    district,
+    districtCode: String(dist.districtCode || "").trim(),
+    city,
+    areaLabel,
+    summary,
+  };
+};
+
+export const buildArticleQueryParams = ({
+  search = "",
+  status = "",
+  mineOnly = false,
+  newspaperId = "",
+  categoryId = "",
+  limit = 50,
+} = {}) => {
+  const params = { limit };
+  if (String(search).trim()) params.search = String(search).trim();
+  if (String(status).trim()) params.status = String(status).trim();
+  if (mineOnly) params.mine = true;
+  if (String(newspaperId).trim()) params.newspaperId = String(newspaperId).trim();
+  if (String(categoryId).trim()) params.categoryId = String(categoryId).trim();
+  return params;
+};
+
+export const buildArticleCreatePayload = ({
+  title = "",
+  section = "General",
+  language = "English",
+  languageCode = "",
+  newspaperId = "",
+  categoryId = "",
+  summary = "",
+  content = "",
+  featuredImage,
+  status = "Draft",
+} = {}) => {
+  const resolved = resolveLanguageSelection(languageCode || language);
+  const cleanLanguage = String(language || resolved.language || "English").trim() || "English";
+  const cleanCode = String(languageCode || resolved.languageCode || "")
+    .trim()
+    .toLowerCase();
+
+  const payload = {
+    title: String(title).trim(),
+    section: String(section || "General").trim() || "General",
+    language: cleanLanguage,
+    summary: String(summary || "").trim(),
+    content: String(content || "").trim(),
+    status: status === "Submitted" ? "Submitted" : "Draft",
+  };
+  if (cleanCode) payload.languageCode = cleanCode;
+  if (String(newspaperId || "").trim()) payload.newspaperId = String(newspaperId).trim();
+  if (String(categoryId || "").trim()) payload.categoryId = String(categoryId).trim();
+  if (featuredImage && typeof featuredImage === "object") {
+    payload.featuredImage = featuredImage;
+  }
+  return payload;
+};
+
+export const buildArticleUpdatePayload = ({
+  title = "",
+  section = "General",
+  language = "English",
+  languageCode = "",
+  summary = "",
+  content = "",
+  expectedVersion,
+  newspaperId,
+  categoryId,
+} = {}) => {
+  const resolved = resolveLanguageSelection(languageCode || language);
+  const cleanLanguage = String(language || resolved.language || "English").trim() || "English";
+  const cleanCode = String(languageCode || resolved.languageCode || "")
+    .trim()
+    .toLowerCase();
+
+  const payload = {
+    title: String(title).trim(),
+    section: String(section || "General").trim() || "General",
+    language: cleanLanguage,
+    summary: String(summary || "").trim(),
+    content: content ?? "",
+  };
+  if (cleanCode) payload.languageCode = cleanCode;
+  if (expectedVersion !== undefined && expectedVersion !== null) {
+    payload.expectedVersion = expectedVersion;
+  }
+  if (newspaperId !== undefined) payload.newspaperId = newspaperId;
+  if (categoryId !== undefined) payload.categoryId = categoryId;
+  return payload;
+};
+
+export const filterArticlesByBharatMeta = (
+  articles = [],
+  { language = "", state = "", district = "", newspapersById = {} } = {}
+) => {
+  const langNeedle = String(language || "").trim().toLowerCase();
+  const stateNeedle = String(state || "").trim().toLowerCase();
+  const distNeedle = String(district || "").trim().toLowerCase();
+
+  return (articles || []).filter((art) => {
+    if (langNeedle) {
+      const artLang = String(art?.language || "English").trim().toLowerCase();
+      const matchedCatalog = findMatchingLanguage(artLang);
+      const langMatches =
+        artLang === langNeedle ||
+        (matchedCatalog?.code && matchedCatalog.code.toLowerCase() === langNeedle);
+      if (!langMatches) return false;
+    }
+
+    if (stateNeedle || distNeedle) {
+      const geo = deriveArticleGeoContext(art, newspapersById);
+      if (stateNeedle) {
+        const stateMatch =
+          geo.state.toLowerCase() === stateNeedle ||
+          geo.stateCode.toLowerCase() === stateNeedle;
+        if (!stateMatch) return false;
+      }
+      if (distNeedle) {
+        const distMatch =
+          geo.district.toLowerCase() === distNeedle ||
+          geo.districtCode.toLowerCase() === distNeedle;
+        if (!distMatch) return false;
+      }
+    }
+
+    return true;
+  });
+};
+
+
+// --- Translation Studio Dynamic Language Helpers ---
+
+export const buildDynamicLanguageOptions = (
+  languagesList = [],
+  fallbackList = FALLBACK_LANGUAGES,
+  { includeLegacy = [] } = {}
+) => {
+  const source =
+    Array.isArray(languagesList) && languagesList.length > 0
+      ? languagesList
+      : fallbackList;
+
+  const out = [];
+  const seenCodes = new Set();
+  const seenNames = new Set();
+
+  for (const raw of source || []) {
+    const norm = normalizeLanguageOption(raw);
+    if (!norm || (!norm.name && !norm.code)) continue;
+
+    const canonicalCode = normalizeBcp47Code(norm.code);
+    const matchedFallback =
+      findMatchingLanguage(canonicalCode || norm.name, fallbackList) || null;
+
+    const merged = {
+      code: canonicalCode || matchedFallback?.code || "",
+      name: norm.name || matchedFallback?.name || norm.code,
+      nativeName: norm.nativeName || matchedFallback?.nativeName || "",
+      script: norm.script || matchedFallback?.script || "",
+      direction:
+        norm.direction === "rtl" || matchedFallback?.direction === "rtl"
+          ? "rtl"
+          : "ltr",
+      fontStack: norm.fontStack || matchedFallback?.fontStack || "",
+      isIndian: Boolean(norm.isIndian || matchedFallback?.isIndian),
+    };
+
+    const nameKey = merged.name.trim().toLowerCase();
+    if (merged.code && seenCodes.has(merged.code)) continue;
+    if (nameKey && seenNames.has(nameKey)) continue;
+
+    if (merged.code) seenCodes.add(merged.code);
+    if (nameKey) seenNames.add(nameKey);
+    out.push(merged);
+  }
+
+  for (const legacyVal of includeLegacy || []) {
+    const clean = String(legacyVal || "").trim();
+    if (!clean) continue;
+    const existing = findMatchingLanguage(clean, out);
+    if (existing) continue;
+    const fbMatch = findMatchingLanguage(clean, fallbackList);
+    if (fbMatch) {
+      const codeKey = normalizeBcp47Code(fbMatch.code);
+      const nameKey = fbMatch.name.trim().toLowerCase();
+      if (!seenCodes.has(codeKey) && !seenNames.has(nameKey)) {
+        if (codeKey) seenCodes.add(codeKey);
+        seenNames.add(nameKey);
+        out.push({ ...fbMatch });
+      }
+      continue;
+    }
+    const lower = clean.toLowerCase();
+    if (!seenNames.has(lower)) {
+      seenNames.add(lower);
+      out.push({
+        code: "",
+        name: clean,
+        nativeName: "",
+        script: "",
+        direction: "ltr",
+        fontStack: "",
+        isIndian: false,
+      });
+    }
+  }
+
+  return out;
+};
+

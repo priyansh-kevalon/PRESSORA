@@ -2,6 +2,21 @@ import { body, param, query } from "express-validator";
 import { handleValidationErrors } from "./validationMiddleware.js";
 import { ARTICLE_STATUSES } from "../models/Article.js";
 import { EDITORIAL_COMMENT_TYPES } from "../models/EditorialReviewComment.js";
+import { getLanguageByCode, normalizeLanguageCode } from "../utils/languageUtils.js";
+
+const optionalLanguageCodeRule = body("languageCode")
+  .optional({ checkFalsy: true })
+  .trim()
+  .isLength({ max: 20 })
+  .withMessage("Language code cannot exceed 20 characters")
+  .bail()
+  .custom((value) => {
+    const normalized = normalizeLanguageCode(value);
+    if (!normalized || !getLanguageByCode(normalized)) {
+      throw new Error("Language code is not supported");
+    }
+    return true;
+  });
 
 const optionalVersionRule = body("expectedVersion")
   .optional({ values: "undefined" })
@@ -53,6 +68,7 @@ export const validateCreateWorkflowArticle = [
   body("summary").optional().trim().isLength({ max: 600 }),
   body("content").optional().isString().isLength({ max: 50000 }),
   body("language").optional({ checkFalsy: true }).trim().isLength({ min: 2, max: 60 }),
+  optionalLanguageCodeRule,
   body("newspaperId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   body("categoryId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   body("status")
@@ -73,6 +89,7 @@ export const validateUpdateWorkflowArticle = [
   body("summary").optional().trim().isLength({ max: 600 }),
   body("content").optional().isString().isLength({ max: 50000 }),
   body("language").optional({ checkFalsy: true }).trim().isLength({ min: 2, max: 60 }),
+  optionalLanguageCodeRule,
   body("newspaperId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   body("categoryId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   optionalVersionRule,

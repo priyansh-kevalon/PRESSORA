@@ -53,7 +53,8 @@ export const createArticleController = asyncHandler(async (req, res) => {
     status: req.body.status,
     newspaperId: req.body.newspaperId || null,
     categoryId: req.body.categoryId || null,
-    language: req.body.language || "English",
+    language: req.body.language,
+    languageCode: req.body.languageCode,
     sourceInfo: req.body.sourceInfo,
     featuredImage: req.body.featuredImage,
   });
