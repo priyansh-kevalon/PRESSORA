@@ -503,6 +503,7 @@ const AiNewsroomPage = () => {
             {activeTool === "translate" && (
               <TranslationStudioPanel
                 draft={draft}
+                languages={languagesMeta}
                 onAttachTranslation={(tr) =>
                   setDraft((prev) => {
                     const existing = (prev.translations || []).filter(

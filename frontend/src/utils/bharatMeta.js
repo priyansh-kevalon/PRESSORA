@@ -1553,3 +1553,61 @@ export const buildDynamicLanguageOptions = (
   return out;
 };
 
+export const resolveLanguageMetadata = (
+  value = "",
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const options = buildDynamicLanguageOptions(languagesList, FALLBACK_LANGUAGES);
+  const raw = String(value || "").trim();
+  const matched = raw ? findMatchingLanguage(raw, options) : null;
+  if (matched) {
+    return {
+      ...matched,
+      label: languageLabel(matched),
+    };
+  }
+  return {
+    code: "",
+    name: raw || "English",
+    nativeName: "",
+    script: "",
+    direction: "ltr",
+    fontStack: "",
+    isIndian: false,
+    label: raw || "English",
+  };
+};
+
+export const filterLanguageOptions = (
+  options = [],
+  query = "",
+  preserveValues = []
+) => {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return options;
+
+  const preserveSet = new Set(
+    (preserveValues || [])
+      .map((v) => String(v || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  return (options || []).filter((opt) => {
+    const code = String(opt?.code || "").toLowerCase();
+    const name = String(opt?.name || "").toLowerCase();
+    const nativeName = String(opt?.nativeName || "").toLowerCase();
+    const script = String(opt?.script || "").toLowerCase();
+    if (preserveSet.has(code) || preserveSet.has(name)) {
+      return true;
+    }
+    return (
+      name.includes(needle) ||
+      nativeName.includes(needle) ||
+      code.includes(needle) ||
+      script.includes(needle)
+    );
+  });
+};
+
+
+

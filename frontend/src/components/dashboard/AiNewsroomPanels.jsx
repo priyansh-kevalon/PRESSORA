@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -8,6 +8,7 @@ import {
   Languages,
   Loader2,
   RefreshCw,
+  Search,
   ShieldAlert,
   Sparkles,
   TrendingUp,
@@ -27,20 +28,18 @@ import {
   translateAiArticle,
   updateAiArticle,
 } from "../../services/aiService.js";
+import { fetchLanguages } from "../../services/metaService.js";
 import { hasRolePermission, PERMISSIONS } from "../../utils/permissions.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildDynamicLanguageOptions,
+  filterLanguageOptions,
+  languageLabel,
+  resolveLanguageMetadata,
+} from "../../utils/bharatMeta.js";
 
 const LENGTH_OPTIONS = ["Short", "Medium", "Long"];
 const TONE_OPTIONS = ["Professional", "Neutral", "Informative", "Formal"];
-const LANGUAGE_OPTIONS = [
-  "English",
-  "Gujarati",
-  "Hindi",
-  "Marathi",
-  "Spanish",
-  "French",
-  "German",
-  "Arabic",
-];
 
 const ErrorAlert = ({ error }) =>
   error ? (
@@ -1195,13 +1194,76 @@ export const NewsCategorizationPanel = ({
 
 export const TranslationStudioPanel = ({
   draft,
+  languages: languagesProp = [],
   onAttachTranslation,
   onHistoryRecorded,
 }) => {
-  const [sourceLanguage, setSourceLanguage] = useState(
-    draft.language || "English"
+  const [loadedLanguages, setLoadedLanguages] = useState([]);
+  const [languageSearch, setLanguageSearch] = useState("");
+  const [sourceLanguage, setSourceLanguage] = useState(() =>
+    resolveLanguageMetadata(draft.language || "English", languagesProp).name
   );
   const [targetLanguage, setTargetLanguage] = useState("Gujarati");
+
+  useEffect(() => {
+    if (Array.isArray(languagesProp) && languagesProp.length > 0) {
+      return;
+    }
+    let active = true;
+    fetchLanguages()
+      .then((res) => {
+        const list = res?.data?.languages;
+        if (active && Array.isArray(list) && list.length > 0) {
+          setLoadedLanguages(list);
+        }
+      })
+      .catch(() => {
+        if (active) setLoadedLanguages([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [languagesProp]);
+
+  const rawLanguageCatalog =
+    Array.isArray(languagesProp) && languagesProp.length > 0
+      ? languagesProp
+      : loadedLanguages;
+
+  const languageOptions = useMemo(
+    () =>
+      buildDynamicLanguageOptions(rawLanguageCatalog, FALLBACK_LANGUAGES, {
+        includeLegacy: [draft.language, sourceLanguage, targetLanguage],
+      }),
+    [rawLanguageCatalog, draft.language, sourceLanguage, targetLanguage]
+  );
+
+  const filteredLanguageOptions = useMemo(
+    () =>
+      filterLanguageOptions(languageOptions, languageSearch, [
+        sourceLanguage,
+        targetLanguage,
+      ]),
+    [languageOptions, languageSearch, sourceLanguage, targetLanguage]
+  );
+
+  useEffect(() => {
+    if (draft.language) {
+      setSourceLanguage(
+        resolveLanguageMetadata(draft.language, languageOptions).name
+      );
+    }
+  }, [draft.language, languageOptions]);
+
+  const sourceMeta = useMemo(
+    () => resolveLanguageMetadata(sourceLanguage, languageOptions),
+    [sourceLanguage, languageOptions]
+  );
+  const targetMeta = useMemo(
+    () => resolveLanguageMetadata(targetLanguage, languageOptions),
+    [targetLanguage, languageOptions]
+  );
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [translated, setTranslated] = useState(null);
@@ -1222,8 +1284,8 @@ export const TranslationStudioPanel = ({
         content: draft.content,
         seoTitle: draft.seoMetadata?.seoTitle || "",
         seoDescription: draft.seoMetadata?.metaDescription || "",
-        sourceLanguage,
-        targetLanguage,
+        sourceLanguage: sourceMeta.name || sourceLanguage,
+        targetLanguage: targetMeta.name || targetLanguage,
       });
       setTranslated({
         ...res?.data?.translation,
@@ -1241,38 +1303,89 @@ export const TranslationStudioPanel = ({
   return (
     <div className="space-y-4 text-xs">
       <ErrorAlert error={error} />
+
+      <div>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label
+            htmlFor="translation-language-search"
+            className="font-semibold text-slate-700"
+          >
+            Available Languages ({languageOptions.length})
+          </label>
+          {languageSearch && (
+            <button
+              type="button"
+              onClick={() => setLanguageSearch("")}
+              className="text-[11px] font-medium text-blue-700 hover:underline"
+            >
+              Clear Filter
+            </button>
+          )}
+        </div>
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-slate-400"
+            aria-hidden="true"
+          />
+          <input
+            id="translation-language-search"
+            type="text"
+            value={languageSearch}
+            onChange={(e) => setLanguageSearch(e.target.value)}
+            placeholder="Filter languages by name, native script, or code (e.g. gu, اردو)..."
+            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs focus:border-blue-600 focus:outline-none"
+          />
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <label className="block font-semibold text-slate-700">
+          <label
+            htmlFor="translation-source-language"
+            className="block font-semibold text-slate-700"
+          >
             Source Language
           </label>
           <select
+            id="translation-source-language"
             value={sourceLanguage}
             onChange={(e) => setSourceLanguage(e.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
           >
-            {LANGUAGE_OPTIONS.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
+            {filteredLanguageOptions.map((lang) => (
+              <option key={lang.code || lang.name} value={lang.name}>
+                {languageLabel(lang)}
               </option>
             ))}
           </select>
+          <p className="mt-1 text-[10px] text-slate-500">
+            {sourceMeta.code ? `${sourceMeta.code.toUpperCase()} · ` : ""}
+            {sourceMeta.script || "Standard"} · {sourceMeta.direction.toUpperCase()}
+          </p>
         </div>
         <div>
-          <label className="block font-semibold text-slate-700">
+          <label
+            htmlFor="translation-target-language"
+            className="block font-semibold text-slate-700"
+          >
             Target Language
           </label>
           <select
+            id="translation-target-language"
             value={targetLanguage}
             onChange={(e) => setTargetLanguage(e.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
           >
-            {LANGUAGE_OPTIONS.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
+            {filteredLanguageOptions.map((lang) => (
+              <option key={lang.code || lang.name} value={lang.name}>
+                {languageLabel(lang)}
               </option>
             ))}
           </select>
+          <p className="mt-1 text-[10px] text-slate-500">
+            {targetMeta.code ? `${targetMeta.code.toUpperCase()} · ` : ""}
+            {targetMeta.script || "Standard"} · {targetMeta.direction.toUpperCase()}
+          </p>
         </div>
       </div>
 
@@ -1295,8 +1408,11 @@ export const TranslationStudioPanel = ({
       </p>
 
       {translated && (
-        <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          dir={resolveLanguageMetadata(translated.targetLanguage || targetLanguage, languageOptions).direction}
+          className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4"
+        >
+          <div dir="ltr" className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-[#0B132B]">
               {translated.sourceLanguage} → {translated.targetLanguage} (Draft)
             </span>
@@ -1366,22 +1482,26 @@ export const TranslationStudioPanel = ({
           <p className="font-bold text-[#0B132B]">
             Attached Translations ({draft.translations.length})
           </p>
-          {draft.translations.map((tr) => (
-            <div
-              key={tr.language}
-              className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2"
-            >
-              <div>
-                <p className="font-semibold text-[#0B132B]">
-                  {tr.language}: {tr.title || tr.headline}
-                </p>
-                <p className="text-[11px] text-slate-500 capitalize">
-                  Status: {tr.status || "draft"}
-                </p>
+          {draft.translations.map((tr) => {
+            const trMeta = resolveLanguageMetadata(tr.language, languageOptions);
+            return (
+              <div
+                key={tr.language}
+                dir={trMeta.direction}
+                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold text-[#0B132B]">
+                    {languageLabel(trMeta) || tr.language}: {tr.title || tr.headline}
+                  </p>
+                  <p dir="ltr" className="text-[11px] text-slate-500 capitalize">
+                    Status: {tr.status || "draft"}
+                  </p>
+                </div>
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
               </div>
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
