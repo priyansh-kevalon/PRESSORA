@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   Filter,
+  MapPin,
   Newspaper,
   RotateCcw,
   Rss,
@@ -17,6 +18,11 @@ import {
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
 import {
+  fetchIndiaDistricts,
+  fetchIndiaStates,
+  fetchLanguages,
+} from "../services/metaService.js";
+import {
   fetchCollectedDuplicateGroups,
   fetchCollectedNews,
   fetchCollectedNewsById,
@@ -24,6 +30,13 @@ import {
   reviewCollectedNews,
   sendCollectedNewsToAiNewsroom,
 } from "../services/newsSourceService.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildCollectedNewsQueryParams,
+  deriveCollectedNewsGeoContext,
+  filterCollectedNewsByBharatMeta,
+  languageLabel,
+} from "../utils/bharatMeta.js";
 import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const VERIFY_BADGES = {
@@ -54,13 +67,13 @@ const CATEGORY_OPTIONS = [
   "Culture",
 ];
 
-const LANGUAGE_OPTIONS = ["English", "Gujarati", "Hindi", "Marathi", "Other"];
-
 const buildDefaultFilters = (initialSourceId = "") => ({
   search: "",
   sourceId: initialSourceId,
   category: "",
   language: "",
+  state: "",
+  district: "",
   location: "",
   dateFrom: "",
   dateTo: "",
@@ -108,6 +121,9 @@ const CollectedNewsPage = () => {
 
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [detailGroupMembers, setDetailGroupMembers] = useState([]);
+  const [states, setStates] = useState([]);
+  const [districts, setDistricts] = useState([]);
+  const [languages, setLanguages] = useState(FALLBACK_LANGUAGES);
   const [reviewForm, setReviewForm] = useState({
     verificationStatus: "pending",
     duplicateStatus: "unique",
@@ -118,6 +134,49 @@ const CollectedNewsPage = () => {
   const [savingReview, setSavingReview] = useState(false);
   const [sendingItemId, setSendingItemId] = useState("");
 
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([fetchIndiaStates(), fetchLanguages()]).then(
+      ([statesRes, langRes]) => {
+        if (!active) return;
+        const loadedStates = statesRes.value?.data?.states;
+        if (Array.isArray(loadedStates) && loadedStates.length > 0) {
+          setStates(loadedStates);
+        }
+        const loadedLanguages = langRes.value?.data?.languages;
+        if (Array.isArray(loadedLanguages) && loadedLanguages.length > 0) {
+          setLanguages(loadedLanguages);
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const code = draftFilters.state.trim();
+    if (!code) {
+      setDistricts([]);
+      return;
+    }
+    let active = true;
+    fetchIndiaDistricts(code)
+      .then((res) => {
+        if (active) setDistricts(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setDistricts([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [draftFilters.state]);
+
+  const hasClientGeoFilter = Boolean(
+    appliedFilters.state || appliedFilters.district
+  );
+
   const loadData = useCallback(async () => {
     if (!orgId) {
       setLoading(false);
@@ -125,11 +184,11 @@ const CollectedNewsPage = () => {
     }
     setLoading(true);
     try {
-      const cleanParams = Object.fromEntries(
-        Object.entries({ ...appliedFilters, limit: 12 }).filter(
-          ([, val]) => val !== "" && val !== null && val !== undefined
-        )
-      );
+      const cleanParams = buildCollectedNewsQueryParams({
+        ...appliedFilters,
+        page: hasClientGeoFilter ? 1 : appliedFilters.page || 1,
+        limit: hasClientGeoFilter ? 50 : 12,
+      });
 
       const [listRes, sourcesRes, dupRes] = await Promise.all([
         fetchCollectedNews(cleanParams),
@@ -152,7 +211,30 @@ const CollectedNewsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [orgId, appliedFilters]);
+  }, [orgId, appliedFilters, hasClientGeoFilter]);
+
+  const sourcesById = useMemo(
+    () =>
+      Object.fromEntries(
+        (sources || []).map((s) => [s._id, s])
+      ),
+    [sources]
+  );
+
+  const visibleItems = useMemo(
+    () =>
+      filterCollectedNewsByBharatMeta(
+        items,
+        {
+          language: appliedFilters.language,
+          state: appliedFilters.state,
+          district: appliedFilters.district,
+          sourcesById,
+        },
+        languages
+      ),
+    [items, appliedFilters.language, appliedFilters.state, appliedFilters.district, sourcesById, languages]
+  );
 
   useEffect(() => {
     loadData();
@@ -517,49 +599,104 @@ const CollectedNewsPage = () => {
             </select>
           </div>
 
-          <div>
-            <label
-              htmlFor="collected-language"
-              className="mb-1 block text-[11px] font-semibold text-slate-600"
-            >
-              Language
-            </label>
-            <select
-              id="collected-language"
-              value={draftFilters.language}
-              onChange={(e) =>
-                setDraftFilters((p) => ({ ...p, language: e.target.value }))
-              }
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-            >
-              <option value="">All Languages</option>
-              {LANGUAGE_OPTIONS.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
-            </select>
-          </div>
+            <div>
+              <label
+                htmlFor="collected-language"
+                className="mb-1 block text-[11px] font-semibold text-slate-600"
+              >
+                Language
+              </label>
+              <select
+                id="collected-language"
+                value={draftFilters.language}
+                onChange={(e) =>
+                  setDraftFilters((p) => ({ ...p, language: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">All Languages</option>
+                {languages.map((lang) => (
+                  <option key={lang.code || lang.name} value={lang.name}>
+                    {languageLabel(lang)}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <div>
-            <label
-              htmlFor="collected-location"
-              className="mb-1 block text-[11px] font-semibold text-slate-600"
-            >
-              Location
-            </label>
-            <input
-              id="collected-location"
-              type="text"
-              maxLength={140}
-              value={draftFilters.location}
-              onChange={(e) =>
-                setDraftFilters((p) => ({ ...p, location: e.target.value }))
-              }
-              placeholder="City, state, or country..."
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-            />
-          </div>
+            <div>
+              <label
+                htmlFor="collected-state"
+                className="mb-1 block text-[11px] font-semibold text-slate-600"
+              >
+                State / UT
+              </label>
+              <select
+                id="collected-state"
+                value={draftFilters.state}
+                onChange={(e) =>
+                  setDraftFilters((p) => ({
+                    ...p,
+                    state: e.target.value,
+                    district: "",
+                  }))
+                }
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">All States / UTs</option>
+                {states.map((st) => (
+                  <option key={st.code} value={st.code}>
+                    {st.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="collected-district"
+                className="mb-1 block text-[11px] font-semibold text-slate-600"
+              >
+                District
+              </label>
+              <select
+                id="collected-district"
+                value={draftFilters.district}
+                disabled={!draftFilters.state}
+                onChange={(e) =>
+                  setDraftFilters((p) => ({ ...p, district: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+              >
+                <option value="">
+                  {draftFilters.state ? "All Districts" : "Select State First"}
+                </option>
+                {districts.map((dist) => (
+                  <option key={dist.code || dist.name} value={dist.name}>
+                    {dist.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="collected-location"
+                className="mb-1 block text-[11px] font-semibold text-slate-600"
+              >
+                Location Text
+              </label>
+              <input
+                id="collected-location"
+                type="text"
+                maxLength={140}
+                value={draftFilters.location}
+                onChange={(e) =>
+                  setDraftFilters((p) => ({ ...p, location: e.target.value }))
+                }
+                placeholder="City, state, or country..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+              />
+            </div>
 
           <div>
             <label
@@ -698,7 +835,7 @@ const CollectedNewsPage = () => {
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
           <span className="text-[11px] text-slate-500">
-            Showing {items.length} of {pagination.total} collected stories
+            Showing {visibleItems.length} of {pagination.total} collected stories
           </span>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -726,7 +863,7 @@ const CollectedNewsPage = () => {
         <div className="flex justify-center py-14">
           <LoadingSpinner />
         </div>
-      ) : items.length === 0 ? (
+      ) : visibleItems.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center">
           <Newspaper className="mx-auto h-10 w-10 text-slate-300" />
           <h3 className="mt-3 font-serif text-lg font-semibold text-[#0B132B]">
@@ -739,8 +876,16 @@ const CollectedNewsPage = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {items.map((item) => {
+          {visibleItems.map((item) => {
             const isSendingThis = sendingItemId === item._id;
+            const geo = deriveCollectedNewsGeoContext(
+              item,
+              sourcesById,
+              languages
+            );
+            const geoDisplay =
+              [geo.district, geo.state].filter(Boolean).join(", ") ||
+              geo.coverageSummary;
             return (
               <article
                 key={item._id}
@@ -749,19 +894,22 @@ const CollectedNewsPage = () => {
                 <div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
                     <span className="font-semibold text-blue-700">
-                      {item.source?.name ||
-                        item.sourceNameSnapshot ||
-                        "Desk Import"}
+                      {geo.sourceName}
                     </span>
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
                       {item.category}
                     </span>
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
-                      {item.language}
+                      {geo.language}
+                      {geo.languageCode ? ` (${geo.languageCode})` : ""}
                     </span>
-                    {item.location?.label && (
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
-                        {item.location.label}
+                    {geoDisplay && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-slate-600"
+                        title={geo.coverageSummary || geoDisplay}
+                      >
+                        <MapPin className="h-3 w-3 text-slate-400" />
+                        {geoDisplay}
                       </span>
                     )}
                     <span
@@ -950,18 +1098,46 @@ const CollectedNewsPage = () => {
                 <p className="font-semibold text-[#0B132B]">
                   Intake Classification &amp; AI Metadata
                 </p>
-                <p className="mt-1 text-slate-600">
-                  AI Enrichment Status:{" "}
-                  <strong className="uppercase">
-                    {selectedDetail.aiMetadata?.status || "unavailable"}
-                  </strong>{" "}
-                  · {selectedDetail.aiMetadata?.note}
-                </p>
-                {selectedDetail.location?.label && (
-                  <p className="mt-1 text-slate-600">
-                    Location: <strong>{selectedDetail.location.label}</strong>
-                  </p>
-                )}
+                {(() => {
+                  const detailGeo = deriveCollectedNewsGeoContext(
+                    selectedDetail,
+                    sourcesById,
+                    languages
+                  );
+                  return (
+                    <>
+                      <p className="mt-1 text-slate-600">
+                        Source:{" "}
+                        <strong>{detailGeo.sourceName}</strong> · Language:{" "}
+                        <strong>{detailGeo.languageLabel}</strong>
+                      </p>
+                      <p className="mt-1 text-slate-600">
+                        AI Enrichment Status:{" "}
+                        <strong className="uppercase">
+                          {selectedDetail.aiMetadata?.status || "unavailable"}
+                        </strong>{" "}
+                        · {selectedDetail.aiMetadata?.note}
+                      </p>
+                      {(detailGeo.coverageSummary ||
+                        detailGeo.state ||
+                        detailGeo.district) && (
+                        <p className="mt-1 text-slate-600">
+                          Geographic Coverage:{" "}
+                          <strong>
+                            {[
+                              detailGeo.city,
+                              detailGeo.district,
+                              detailGeo.state,
+                              detailGeo.country,
+                            ]
+                              .filter(Boolean)
+                              .join(", ") || detailGeo.coverageSummary}
+                          </strong>
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               {(selectedDetail.duplicateMatches?.length > 0 ||

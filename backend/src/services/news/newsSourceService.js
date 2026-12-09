@@ -22,10 +22,13 @@ const FEED_REQUIRED_TYPES = new Set([
 const sanitizeLocation = (location = {}) => ({
   country: String(location?.country || "").trim().slice(0, 80),
   state: String(location?.state || "").trim().slice(0, 80),
+  stateCode: String(location?.stateCode || "").trim().toUpperCase().slice(0, 20),
+  district: String(location?.district || "").trim().slice(0, 120),
+  districtCode: String(location?.districtCode || "").trim().slice(0, 40),
   city: String(location?.city || "").trim().slice(0, 80),
   label:
     String(location?.label || "").trim().slice(0, 140) ||
-    [location?.city, location?.state, location?.country]
+    [location?.city, location?.district, location?.state, location?.country]
       .map((part) => String(part || "").trim())
       .filter(Boolean)
       .join(", "),

@@ -748,6 +748,415 @@ export const filterArticlesByBharatMeta = (
   });
 };
 
+export const DEFAULT_SOURCE_LOCATION = {
+  country: "India",
+  state: "",
+  stateCode: "",
+  district: "",
+  districtCode: "",
+  city: "",
+  label: "",
+};
+
+export const buildSourceLocationLabel = ({
+  city = "",
+  district = "",
+  state = "",
+  country = "",
+} = {}) => {
+  const seen = new Set();
+  const uniqueParts = [];
+  for (const part of [city, district, state, country]) {
+    const clean = String(part || "").trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      uniqueParts.push(clean);
+    }
+  }
+  return uniqueParts.join(", ");
+};
+
+export const resolveSourceLanguageInfo = (
+  value = "English",
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const raw = String(value || "").trim() || "English";
+  const matched = findMatchingLanguage(raw, languagesList);
+  if (matched) {
+    return {
+      name: matched.name || raw,
+      code: matched.code || "",
+      nativeName: matched.nativeName || "",
+      label: matched.code ? `${languageLabel(matched)} [${matched.code}]` : languageLabel(matched),
+    };
+  }
+  return {
+    name: raw,
+    code: "",
+    nativeName: "",
+    label: raw,
+  };
+};
+
+export const mapNewsSourceToFormState = (
+  initialSource = null,
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const loc = initialSource?.location || {};
+  const langInfo = resolveSourceLanguageInfo(
+    initialSource?.language || "English",
+    languagesList
+  );
+
+  return {
+    name: initialSource?.name || "",
+    sourceType: initialSource?.sourceType || "rss",
+    feedUrl: initialSource?.feedUrl || "",
+    websiteUrl: initialSource?.websiteUrl || "",
+    category: initialSource?.category || "General",
+    language: langInfo.name || "English",
+    languageCode: langInfo.code || "",
+    country: loc.country || "India",
+    state: loc.state || "",
+    stateCode: String(loc.stateCode || "").trim().toUpperCase(),
+    district: loc.district || "",
+    districtCode: String(loc.districtCode || "").trim(),
+    city: loc.city || "",
+    locationLabel: loc.label || "",
+    fetchIntervalMinutes: initialSource?.fetchIntervalMinutes || 60,
+    autoFetchEnabled:
+      initialSource?.autoFetchEnabled !== undefined
+        ? initialSource.autoFetchEnabled
+        : true,
+    isActive:
+      initialSource?.isActive !== undefined ? initialSource.isActive : true,
+    description: initialSource?.description || "",
+  };
+};
+
+export const applySourceLocationStateChange = (
+  form,
+  selectedStateValue = "",
+  states = []
+) => {
+  const needle = String(selectedStateValue || "").trim();
+  const matchedState = states.find(
+    (s) =>
+      String(s.code || "").toUpperCase() === needle.toUpperCase() ||
+      String(s.name || "").toLowerCase() === needle.toLowerCase()
+  );
+
+  const nextState = matchedState?.name || needle;
+  const nextStateCode = matchedState?.code
+    ? String(matchedState.code).toUpperCase()
+    : needle.length <= 4
+      ? needle.toUpperCase()
+      : "";
+
+  const prevAutoLabel = buildSourceLocationLabel({
+    city: form?.city,
+    district: form?.district,
+    state: form?.state,
+    country: form?.country,
+  });
+  const keepCustomLabel =
+    Boolean(String(form?.locationLabel || "").trim()) &&
+    String(form?.locationLabel || "").trim() !== prevAutoLabel;
+
+  return {
+    ...form,
+    state: nextState,
+    stateCode: nextState ? nextStateCode : "",
+    district: "",
+    districtCode: "",
+    locationLabel: keepCustomLabel ? form.locationLabel : "",
+  };
+};
+
+export const applySourceLocationDistrictChange = (
+  form,
+  selectedDistrictValue = "",
+  districts = []
+) => {
+  const needle = String(selectedDistrictValue || "").trim();
+  const matchedDistrict = districts.find(
+    (d) =>
+      String(d.code || "").toLowerCase() === needle.toLowerCase() ||
+      String(d.name || "").toLowerCase() === needle.toLowerCase()
+  );
+
+  const nextDistrict = matchedDistrict?.name || needle;
+  const nextDistrictCode = matchedDistrict?.code ? String(matchedDistrict.code) : "";
+
+  const prevAutoLabel = buildSourceLocationLabel({
+    city: form?.city,
+    district: form?.district,
+    state: form?.state,
+    country: form?.country,
+  });
+  const keepCustomLabel =
+    Boolean(String(form?.locationLabel || "").trim()) &&
+    String(form?.locationLabel || "").trim() !== prevAutoLabel;
+
+  return {
+    ...form,
+    district: nextDistrict,
+    districtCode: nextDistrict ? nextDistrictCode : "",
+    locationLabel: keepCustomLabel ? form.locationLabel : "",
+  };
+};
+
+export const buildNewsSourcePayload = (
+  form = {},
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const langInfo = resolveSourceLanguageInfo(form.language || "English", languagesList);
+  const country = String(form.country || "").trim();
+  const state = String(form.state || "").trim();
+  const stateCode = state ? String(form.stateCode || "").trim().toUpperCase() : "";
+  const district = String(form.district || "").trim();
+  const districtCode = district ? String(form.districtCode || "").trim() : "";
+  const city = String(form.city || "").trim();
+  const computedLabel = buildSourceLocationLabel({
+    city,
+    district,
+    state,
+    country,
+  });
+  const label = String(form.locationLabel || "").trim() || computedLabel;
+
+  return {
+    name: String(form.name || "").trim(),
+    sourceType: form.sourceType || "rss",
+    feedUrl: String(form.feedUrl || "").trim() || undefined,
+    websiteUrl: String(form.websiteUrl || "").trim() || undefined,
+    category: String(form.category || "").trim() || "General",
+    language: langInfo.name || "English",
+    location: {
+      country,
+      state,
+      stateCode,
+      district,
+      districtCode,
+      city,
+      label,
+    },
+    fetchIntervalMinutes: Number.parseInt(form.fetchIntervalMinutes, 10) || 60,
+    autoFetchEnabled: Boolean(form.autoFetchEnabled),
+    isActive: form.isActive !== undefined ? Boolean(form.isActive) : true,
+    description: String(form.description || "").trim(),
+  };
+};
+
+export const buildNewsSourcesQueryParams = ({
+  search = "",
+  sourceType = "",
+  reliabilityRating = "",
+  isActive = "",
+  sortBy = "",
+  sortOrder = "",
+  page = 1,
+  limit = 10,
+} = {}) => {
+  const params = { page, limit };
+  if (String(search || "").trim()) params.search = String(search).trim();
+  if (String(sourceType || "").trim()) params.sourceType = String(sourceType).trim();
+  if (String(reliabilityRating || "").trim()) {
+    params.reliabilityRating = String(reliabilityRating).trim();
+  }
+  if (isActive !== "" && isActive !== null && isActive !== undefined) {
+    params.isActive = isActive;
+  }
+  if (String(sortBy || "").trim()) params.sortBy = String(sortBy).trim();
+  if (String(sortOrder || "").trim()) params.sortOrder = String(sortOrder).trim();
+  return params;
+};
+
+export const buildCollectedNewsQueryParams = (filters = {}) => {
+  const allowedKeys = [
+    "search",
+    "sourceId",
+    "category",
+    "language",
+    "location",
+    "dateFrom",
+    "dateTo",
+    "verificationStatus",
+    "importStatus",
+    "duplicateStatus",
+    "sortBy",
+    "sortOrder",
+    "page",
+    "limit",
+  ];
+  const params = {};
+  for (const key of allowedKeys) {
+    const val = filters[key];
+    if (val !== "" && val !== null && val !== undefined) {
+      params[key] = typeof val === "string" ? val.trim() : val;
+    }
+  }
+  return params;
+};
+
+export const deriveSourceGeoContext = (source = {}) => {
+  const loc = source?.location || {};
+  const country = String(loc.country || "").trim();
+  const state = String(loc.state || "").trim();
+  const stateCode = String(loc.stateCode || "").trim().toUpperCase();
+  const district = String(loc.district || "").trim();
+  const districtCode = String(loc.districtCode || "").trim();
+  const city = String(loc.city || "").trim();
+  const explicitLabel = String(loc.label || "").trim();
+  const computed = buildSourceLocationLabel({ city, district, state, country });
+  const coverageSummary = explicitLabel || computed;
+
+  return {
+    country,
+    state,
+    stateCode,
+    district,
+    districtCode,
+    city,
+    label: explicitLabel || computed,
+    coverageSummary,
+  };
+};
+
+export const deriveCollectedNewsGeoContext = (
+  item = {},
+  sourcesById = {},
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const linkedSourceId =
+    typeof item?.source === "string"
+      ? item.source
+      : item?.source?._id || item?.source?.id || "";
+  const fallbackSource = (linkedSourceId && sourcesById[linkedSourceId]) || null;
+  const itemLoc = item?.location || {};
+  const srcLoc = item?.source?.location || fallbackSource?.location || {};
+
+  const country = String(itemLoc.country || srcLoc.country || "").trim();
+  const state = String(itemLoc.state || srcLoc.state || "").trim();
+  const stateCode = String(
+    itemLoc.stateCode || srcLoc.stateCode || ""
+  )
+    .trim()
+    .toUpperCase();
+  const district = String(itemLoc.district || srcLoc.district || "").trim();
+  const districtCode = String(
+    itemLoc.districtCode || srcLoc.districtCode || ""
+  ).trim();
+  const city = String(itemLoc.city || srcLoc.city || "").trim();
+  const explicitLabel = String(itemLoc.label || srcLoc.label || "").trim();
+  const computed = buildSourceLocationLabel({ city, district, state, country });
+  const coverageSummary = explicitLabel || computed;
+
+  const langInfo = resolveSourceLanguageInfo(
+    item?.language || item?.source?.language || fallbackSource?.language || "English",
+    languagesList
+  );
+
+  return {
+    sourceName:
+      item?.source?.name ||
+      fallbackSource?.name ||
+      item?.sourceNameSnapshot ||
+      "Desk Import",
+    language: langInfo.name,
+    languageCode: langInfo.code,
+    languageLabel: langInfo.label,
+    country,
+    state,
+    stateCode,
+    district,
+    districtCode,
+    city,
+    label: explicitLabel || computed,
+    coverageSummary,
+  };
+};
+
+export const filterNewsSourcesByBharatMeta = (
+  sources = [],
+  { language = "", state = "", district = "" } = {},
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const langNeedle = String(language || "").trim().toLowerCase();
+  const stateNeedle = String(state || "").trim().toLowerCase();
+  const distNeedle = String(district || "").trim().toLowerCase();
+
+  return (sources || []).filter((src) => {
+    if (langNeedle) {
+      const langInfo = resolveSourceLanguageInfo(src?.language || "English", languagesList);
+      const rawLang = String(src?.language || "").trim().toLowerCase();
+      const langMatch =
+        rawLang === langNeedle ||
+        langInfo.name.toLowerCase() === langNeedle ||
+        (langInfo.code && langInfo.code.toLowerCase() === langNeedle);
+      if (!langMatch) return false;
+    }
+
+    if (stateNeedle || distNeedle) {
+      const geo = deriveSourceGeoContext(src);
+      if (stateNeedle) {
+        const stateMatch =
+          geo.state.toLowerCase() === stateNeedle ||
+          geo.stateCode.toLowerCase() === stateNeedle;
+        if (!stateMatch) return false;
+      }
+      if (distNeedle) {
+        const distMatch =
+          geo.district.toLowerCase() === distNeedle ||
+          geo.districtCode.toLowerCase() === distNeedle;
+        if (!distMatch) return false;
+      }
+    }
+
+    return true;
+  });
+};
+
+export const filterCollectedNewsByBharatMeta = (
+  items = [],
+  { language = "", state = "", district = "", sourcesById = {} } = {},
+  languagesList = FALLBACK_LANGUAGES
+) => {
+  const langNeedle = String(language || "").trim().toLowerCase();
+  const stateNeedle = String(state || "").trim().toLowerCase();
+  const distNeedle = String(district || "").trim().toLowerCase();
+
+  return (items || []).filter((item) => {
+    const geo = deriveCollectedNewsGeoContext(item, sourcesById, languagesList);
+
+    if (langNeedle) {
+      const rawLang = String(item?.language || geo.language || "").trim().toLowerCase();
+      const langMatch =
+        rawLang === langNeedle ||
+        geo.language.toLowerCase() === langNeedle ||
+        (geo.languageCode && geo.languageCode.toLowerCase() === langNeedle);
+      if (!langMatch) return false;
+    }
+
+    if (stateNeedle) {
+      const stateMatch =
+        geo.state.toLowerCase() === stateNeedle ||
+        geo.stateCode.toLowerCase() === stateNeedle;
+      if (!stateMatch) return false;
+    }
+
+    if (distNeedle) {
+      const distMatch =
+        geo.district.toLowerCase() === distNeedle ||
+        geo.districtCode.toLowerCase() === distNeedle;
+      if (!distMatch) return false;
+    }
+
+    return true;
+  });
+};
+
 
 // --- Translation Studio Dynamic Language Helpers ---
 

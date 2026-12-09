@@ -9,11 +9,24 @@ import {
 } from "lucide-react";
 import { useOrganization } from "../hooks/useOrganization.js";
 import {
+  fetchIndiaDistricts,
+  fetchIndiaStates,
+  fetchLanguages,
+} from "../services/metaService.js";
+import {
   fetchNewsSources,
   importManualNews,
   importNewsFromRss,
   importNewsFromUrl,
 } from "../services/newsSourceService.js";
+import {
+  FALLBACK_LANGUAGES,
+  applySourceLocationDistrictChange,
+  applySourceLocationStateChange,
+  buildSourceLocationLabel,
+  languageLabel,
+  resolveSourceLanguageInfo,
+} from "../utils/bharatMeta.js";
 
 const CATEGORY_OPTIONS = [
   "General",
@@ -28,8 +41,6 @@ const CATEGORY_OPTIONS = [
   "World",
   "Culture",
 ];
-
-const LANGUAGE_OPTIONS = ["English", "Gujarati", "Hindi", "Marathi", "Other"];
 
 const isValidHttpUrl = (raw) => {
   try {
@@ -46,6 +57,9 @@ const NewsImportPage = () => {
 
   const [activeTab, setActiveTab] = useState("url");
   const [sources, setSources] = useState([]);
+  const [states, setStates] = useState([]);
+  const [manualDistricts, setManualDistricts] = useState([]);
+  const [languages, setLanguages] = useState(FALLBACK_LANGUAGES);
   const [submitting, setSubmitting] = useState(false);
   const [resultBanner, setResultBanner] = useState({ type: "", message: "" });
 
@@ -75,9 +89,55 @@ const NewsImportPage = () => {
     category: "General",
     language: "English",
     city: "",
+    district: "",
+    districtCode: "",
     state: "",
-    country: "",
+    stateCode: "",
+    country: "India",
   });
+
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([fetchIndiaStates(), fetchLanguages()]).then(
+      ([statesRes, langRes]) => {
+        if (!active) return;
+        const loadedStates = statesRes.value?.data?.states;
+        if (Array.isArray(loadedStates) && loadedStates.length > 0) {
+          setStates(loadedStates);
+        }
+        const loadedLanguages = langRes.value?.data?.languages;
+        if (Array.isArray(loadedLanguages) && loadedLanguages.length > 0) {
+          setLanguages(loadedLanguages);
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isManualIndiaCountry =
+    !manualForm.country.trim() ||
+    manualForm.country.trim().toLowerCase() === "india";
+
+  useEffect(() => {
+    const code = manualForm.stateCode?.trim();
+    if (!code || !isManualIndiaCountry) {
+      setManualDistricts([]);
+      return;
+    }
+    let active = true;
+    fetchIndiaDistricts(code)
+      .then((res) => {
+        if (active) setManualDistricts(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setManualDistricts([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [manualForm.stateCode, isManualIndiaCountry]);
 
   useEffect(() => {
     if (!orgId) return;
@@ -202,14 +262,12 @@ const NewsImportPage = () => {
     setSubmitting(true);
     setResultBanner({ type: "", message: "" });
     try {
-      const locationLabel = [
-        manualForm.city,
-        manualForm.state,
-        manualForm.country,
-      ]
-        .map((v) => v.trim())
-        .filter(Boolean)
-        .join(", ");
+      const locationLabel = buildSourceLocationLabel({
+        city: manualForm.city,
+        district: manualForm.district,
+        state: manualForm.state,
+        country: manualForm.country,
+      });
 
       const res = await importManualNews({
         headline: cleanHeadline,
@@ -221,10 +279,13 @@ const NewsImportPage = () => {
         }),
         ...(manualForm.sourceId && { sourceId: manualForm.sourceId }),
         category: manualForm.category,
-        language: manualForm.language,
+        language: resolveSourceLanguageInfo(manualForm.language, languages).name,
         location: {
           city: manualForm.city.trim(),
+          district: manualForm.district.trim(),
+          districtCode: manualForm.districtCode.trim(),
           state: manualForm.state.trim(),
+          stateCode: manualForm.stateCode.trim(),
           country: manualForm.country.trim(),
           label: locationLabel,
         },
@@ -243,8 +304,11 @@ const NewsImportPage = () => {
         category: "General",
         language: "English",
         city: "",
+        district: "",
+        districtCode: "",
         state: "",
-        country: "",
+        stateCode: "",
+        country: "India",
       });
     } catch (err) {
       setResultBanner({
@@ -395,15 +459,27 @@ const NewsImportPage = () => {
                 <select
                   id="import-url-source"
                   value={urlForm.sourceId}
-                  onChange={(e) =>
-                    setUrlForm((p) => ({ ...p, sourceId: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    const chosen = sources.find((s) => s._id === nextId);
+                    setUrlForm((p) => ({
+                      ...p,
+                      sourceId: nextId,
+                      ...(chosen?.language && {
+                        language: resolveSourceLanguageInfo(
+                          chosen.language,
+                          languages
+                        ).name,
+                      }),
+                    }));
+                  }}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
                   <option value="">Auto-detect hostname</option>
                   {sources.map((s) => (
                     <option key={s._id} value={s._id}>
                       {s.name}
+                      {s.location?.state ? ` (${s.location.state})` : ""}
                     </option>
                   ))}
                 </select>
@@ -441,9 +517,9 @@ const NewsImportPage = () => {
                   }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  {LANGUAGE_OPTIONS.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
+                  {languages.map((lang) => (
+                    <option key={lang.code || lang.name} value={lang.name}>
+                      {languageLabel(lang)}
                     </option>
                   ))}
                 </select>
@@ -561,9 +637,9 @@ const NewsImportPage = () => {
                   }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  {LANGUAGE_OPTIONS.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
+                  {languages.map((lang) => (
+                    <option key={lang.code || lang.name} value={lang.name}>
+                      {languageLabel(lang)}
                     </option>
                   ))}
                 </select>
@@ -721,15 +797,132 @@ const NewsImportPage = () => {
                   }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  {LANGUAGE_OPTIONS.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
+                  {languages.map((lang) => (
+                    <option key={lang.code || lang.name} value={lang.name}>
+                      {languageLabel(lang)}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="manual-country"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    Country
+                  </label>
+                  <input
+                    id="manual-country"
+                    type="text"
+                    maxLength={80}
+                    value={manualForm.country}
+                    onChange={(e) =>
+                      setManualForm((p) => ({ ...p, country: e.target.value }))
+                    }
+                    placeholder="India"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="manual-state"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    State / UT
+                  </label>
+                  {isManualIndiaCountry && states.length > 0 ? (
+                    <select
+                      id="manual-state"
+                      value={manualForm.stateCode || manualForm.state}
+                      onChange={(e) =>
+                        setManualForm((p) =>
+                          applySourceLocationStateChange(p, e.target.value, states)
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                    >
+                      <option value="">Select State / UT</option>
+                      {states.map((st) => (
+                        <option key={st.code} value={st.code}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id="manual-state"
+                      type="text"
+                      maxLength={80}
+                      value={manualForm.state}
+                      onChange={(e) =>
+                        setManualForm((p) =>
+                          applySourceLocationStateChange(p, e.target.value, states)
+                        )
+                      }
+                      placeholder="Gujarat"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                    />
+                  )}
+                </div>
+                <div>
+                  <label
+                    htmlFor="manual-district"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    District
+                  </label>
+                  {isManualIndiaCountry && states.length > 0 ? (
+                    <select
+                      id="manual-district"
+                      value={manualForm.districtCode || manualForm.district}
+                      disabled={!manualForm.stateCode}
+                      onChange={(e) =>
+                        setManualForm((p) =>
+                          applySourceLocationDistrictChange(
+                            p,
+                            e.target.value,
+                            manualDistricts
+                          )
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                    >
+                      <option value="">
+                        {manualForm.stateCode
+                          ? "Select District"
+                          : "Select state first"}
+                      </option>
+                      {manualDistricts.map((dist) => (
+                        <option
+                          key={dist.code || dist.name}
+                          value={dist.code || dist.name}
+                        >
+                          {dist.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id="manual-district"
+                      type="text"
+                      maxLength={120}
+                      value={manualForm.district}
+                      onChange={(e) =>
+                        setManualForm((p) =>
+                          applySourceLocationDistrictChange(
+                            p,
+                            e.target.value,
+                            manualDistricts
+                          )
+                        )
+                      }
+                      placeholder="District"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                    />
+                  )}
+                </div>
                 <div>
                   <label
                     htmlFor="manual-city"
@@ -746,44 +939,6 @@ const NewsImportPage = () => {
                       setManualForm((p) => ({ ...p, city: e.target.value }))
                     }
                     placeholder="Surat"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="manual-state"
-                    className="mb-1.5 block text-xs font-semibold text-slate-700"
-                  >
-                    State / Region (Optional)
-                  </label>
-                  <input
-                    id="manual-state"
-                    type="text"
-                    maxLength={80}
-                    value={manualForm.state}
-                    onChange={(e) =>
-                      setManualForm((p) => ({ ...p, state: e.target.value }))
-                    }
-                    placeholder="Gujarat"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="manual-country"
-                    className="mb-1.5 block text-xs font-semibold text-slate-700"
-                  >
-                    Country (Optional)
-                  </label>
-                  <input
-                    id="manual-country"
-                    type="text"
-                    maxLength={80}
-                    value={manualForm.country}
-                    onChange={(e) =>
-                      setManualForm((p) => ({ ...p, country: e.target.value }))
-                    }
-                    placeholder="India"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                   />
                 </div>

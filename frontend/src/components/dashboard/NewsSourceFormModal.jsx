@@ -1,5 +1,20 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
+import {
+  fetchIndiaDistricts,
+  fetchIndiaStates,
+  fetchLanguages,
+} from "../../services/metaService.js";
+import {
+  FALLBACK_LANGUAGES,
+  applySourceLocationDistrictChange,
+  applySourceLocationStateChange,
+  buildNewsSourcePayload,
+  buildSourceLocationLabel,
+  languageLabel,
+  mapNewsSourceToFormState,
+  resolveSourceLanguageInfo,
+} from "../../utils/bharatMeta.js";
 
 const SOURCE_TYPE_OPTIONS = [
   { value: "rss", label: "RSS Feed" },
@@ -19,51 +34,152 @@ const NewsSourceFormModal = ({
   error = "",
 }) => {
   const isEditing = Boolean(initialSource?._id);
-  const [form, setForm] = useState({
-    name: initialSource?.name || "",
-    sourceType: initialSource?.sourceType || "rss",
-    feedUrl: initialSource?.feedUrl || "",
-    websiteUrl: initialSource?.websiteUrl || "",
-    category: initialSource?.category || "General",
-    language: initialSource?.language || "English",
-    country: initialSource?.location?.country || "",
-    state: initialSource?.location?.state || "",
-    city: initialSource?.location?.city || "",
-    fetchIntervalMinutes: initialSource?.fetchIntervalMinutes || 60,
-    autoFetchEnabled:
-      initialSource?.autoFetchEnabled !== undefined
-        ? initialSource.autoFetchEnabled
-        : true,
-    isActive:
-      initialSource?.isActive !== undefined ? initialSource.isActive : true,
-    description: initialSource?.description || "",
-  });
+  const [states, setStates] = useState([]);
+  const [districts, setDistricts] = useState([]);
+  const [languages, setLanguages] = useState(FALLBACK_LANGUAGES);
+  const [loadingStates, setLoadingStates] = useState(true);
+  const [loadingDistricts, setLoadingDistricts] = useState(false);
+
+  const [form, setForm] = useState(() =>
+    mapNewsSourceToFormState(initialSource, FALLBACK_LANGUAGES)
+  );
+  const languagesRef = useRef(languages);
+  languagesRef.current = languages;
+
+  useEffect(() => {
+    setForm(mapNewsSourceToFormState(initialSource, languagesRef.current));
+  }, [initialSource]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingStates(true);
+    Promise.allSettled([fetchIndiaStates(), fetchLanguages()]).then(
+      ([statesRes, langRes]) => {
+        if (!active) return;
+        const loadedStates = statesRes.value?.data?.states;
+        if (Array.isArray(loadedStates) && loadedStates.length > 0) {
+          setStates(loadedStates);
+          setForm((prev) => {
+            if (prev.state && !prev.stateCode) {
+              const matched = loadedStates.find(
+                (s) =>
+                  String(s.name || "").toLowerCase() ===
+                  prev.state.toLowerCase()
+              );
+              if (matched?.code) {
+                return {
+                  ...prev,
+                  state: matched.name,
+                  stateCode: String(matched.code).toUpperCase(),
+                };
+              }
+            }
+            return prev;
+          });
+        }
+        const loadedLanguages = langRes.value?.data?.languages;
+        if (Array.isArray(loadedLanguages) && loadedLanguages.length > 0) {
+          setLanguages(loadedLanguages);
+        }
+        setLoadingStates(false);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isIndiaCountry =
+    !form.country.trim() || form.country.trim().toLowerCase() === "india";
+
+  useEffect(() => {
+    const code = form.stateCode?.trim();
+    if (!code || !isIndiaCountry) {
+      setDistricts([]);
+      return;
+    }
+    let active = true;
+    setLoadingDistricts(true);
+    fetchIndiaDistricts(code)
+      .then((res) => {
+        if (!active) return;
+        const list = res?.data?.districts || [];
+        setDistricts(list);
+        setForm((prev) => {
+          if (prev.district && !prev.districtCode) {
+            const matched = list.find(
+              (d) =>
+                String(d.name || "").toLowerCase() ===
+                prev.district.toLowerCase()
+            );
+            if (matched?.code) {
+              return { ...prev, districtCode: String(matched.code) };
+            }
+          }
+          return prev;
+        });
+      })
+      .catch(() => {
+        if (active) setDistricts([]);
+      })
+      .finally(() => {
+        if (active) setLoadingDistricts(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [form.stateCode, isIndiaCountry]);
+
+  const selectedLanguageInfo = useMemo(
+    () => resolveSourceLanguageInfo(form.language, languages),
+    [form.language, languages]
+  );
+
+  const hasLegacyLanguageOption = useMemo(
+    () =>
+      Boolean(form.language) &&
+      !languages.some(
+        (l) =>
+          String(l.name || "").toLowerCase() ===
+            form.language.toLowerCase() ||
+          String(l.code || "").toLowerCase() === form.language.toLowerCase()
+      ),
+    [form.language, languages]
+  );
+
+  const autoLocationLabel = useMemo(
+    () =>
+      buildSourceLocationLabel({
+        city: form.city,
+        district: form.district,
+        state: form.state,
+        country: form.country,
+      }),
+    [form.city, form.district, form.state, form.country]
+  );
+
+  const handleStateChange = (value) => {
+    setForm((prev) => applySourceLocationStateChange(prev, value, states));
+  };
+
+  const handleDistrictChange = (value) => {
+    setForm((prev) =>
+      applySourceLocationDistrictChange(prev, value, districts)
+    );
+  };
+
+  const handleLanguageChange = (value) => {
+    const info = resolveSourceLanguageInfo(value, languages);
+    setForm((prev) => ({
+      ...prev,
+      language: info.name,
+      languageCode: info.code,
+    }));
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    const locationLabel = [form.city, form.state, form.country]
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .join(", ");
-
-    onSubmit({
-      name: form.name.trim(),
-      sourceType: form.sourceType,
-      feedUrl: form.feedUrl.trim() || undefined,
-      websiteUrl: form.websiteUrl.trim() || undefined,
-      category: form.category.trim() || "General",
-      language: form.language.trim() || "English",
-      location: {
-        country: form.country.trim(),
-        state: form.state.trim(),
-        city: form.city.trim(),
-        label: locationLabel,
-      },
-      fetchIntervalMinutes: Number.parseInt(form.fetchIntervalMinutes, 10) || 60,
-      autoFetchEnabled: form.autoFetchEnabled,
-      isActive: form.isActive,
-      description: form.description.trim(),
-    });
+    onSubmit(buildNewsSourcePayload(form, languages));
   };
 
   return (
@@ -182,27 +298,45 @@ const NewsSourceFormModal = ({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Language
-              </label>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="source-language"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Source Language
+                </label>
+                {selectedLanguageInfo.code && (
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-slate-600">
+                    Code: {selectedLanguageInfo.code}
+                  </span>
+                )}
+              </div>
               <select
+                id="source-language"
                 value={form.language}
-                onChange={(e) => setForm({ ...form, language: e.target.value })}
+                onChange={(e) => handleLanguageChange(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
               >
-                <option value="English">English</option>
-                <option value="Gujarati">Gujarati</option>
-                <option value="Hindi">Hindi</option>
-                <option value="Marathi">Marathi</option>
-                <option value="Other">Other</option>
+                {hasLegacyLanguageOption && (
+                  <option value={form.language}>{form.language}</option>
+                )}
+                {languages.map((lang) => (
+                  <option key={lang.code || lang.name} value={lang.name}>
+                    {languageLabel(lang)}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              <label
+                htmlFor="source-fetch-interval"
+                className="mb-1.5 block text-xs font-semibold text-slate-700"
+              >
                 Fetch Interval (min)
               </label>
               <input
+                id="source-fetch-interval"
                 type="number"
                 min={5}
                 max={10080}
@@ -215,42 +349,193 @@ const NewsSourceFormModal = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                City
-              </label>
-              <input
-                type="text"
-                value={form.city}
-                onChange={(e) => setForm({ ...form, city: e.target.value })}
-                placeholder="Ahmedabad"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              />
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#0B132B]">
+                Geographic Coverage (India / Regional)
+              </p>
+              {(form.stateCode || form.districtCode) && (
+                <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-600">
+                  {form.stateCode && (
+                    <span className="rounded bg-white px-1.5 py-0.5 border border-slate-200">
+                      State Code: {form.stateCode}
+                    </span>
+                  )}
+                  {form.districtCode && (
+                    <span className="rounded bg-white px-1.5 py-0.5 border border-slate-200">
+                      District Code: {form.districtCode}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                State / Region
-              </label>
-              <input
-                type="text"
-                value={form.state}
-                onChange={(e) => setForm({ ...form, state: e.target.value })}
-                placeholder="Gujarat"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              />
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="source-country"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Country
+                </label>
+                <input
+                  id="source-country"
+                  type="text"
+                  value={form.country}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      country: e.target.value,
+                      district:
+                        e.target.value.trim().toLowerCase() !== "india" &&
+                        e.target.value.trim()
+                          ? ""
+                          : prev.district,
+                      districtCode:
+                        e.target.value.trim().toLowerCase() !== "india" &&
+                        e.target.value.trim()
+                          ? ""
+                          : prev.districtCode,
+                    }))
+                  }
+                  placeholder="India"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="source-state"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  State / UT
+                </label>
+                {isIndiaCountry && states.length > 0 ? (
+                  <select
+                    id="source-state"
+                    value={form.stateCode || form.state}
+                    disabled={loadingStates}
+                    onChange={(e) => handleStateChange(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100"
+                  >
+                    <option value="">
+                      {loadingStates ? "Loading states..." : "Select State / UT"}
+                    </option>
+                    {form.state &&
+                      !form.stateCode &&
+                      !states.some(
+                        (s) =>
+                          String(s.name || "").toLowerCase() ===
+                          form.state.toLowerCase()
+                      ) && (
+                        <option value={form.state}>{form.state}</option>
+                      )}
+                    {states.map((st) => (
+                      <option key={st.code} value={st.code}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="source-state"
+                    type="text"
+                    value={form.state}
+                    onChange={(e) => handleStateChange(e.target.value)}
+                    placeholder="Gujarat"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="source-district"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  District
+                </label>
+                {isIndiaCountry && states.length > 0 ? (
+                  <select
+                    id="source-district"
+                    value={form.districtCode || form.district}
+                    disabled={!form.stateCode || loadingDistricts}
+                    onChange={(e) => handleDistrictChange(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100"
+                  >
+                    <option value="">
+                      {!form.stateCode
+                        ? "Select state first"
+                        : loadingDistricts
+                          ? "Loading districts..."
+                          : "All / State-wide"}
+                    </option>
+                    {form.district &&
+                      !districts.some(
+                        (d) =>
+                          String(d.code || "").toLowerCase() ===
+                            String(form.districtCode || "").toLowerCase() ||
+                          String(d.name || "").toLowerCase() ===
+                            form.district.toLowerCase()
+                      ) && (
+                        <option value={form.district}>{form.district}</option>
+                      )}
+                    {districts.map((dist) => (
+                      <option key={dist.code || dist.name} value={dist.code || dist.name}>
+                        {dist.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="source-district"
+                    type="text"
+                    value={form.district}
+                    onChange={(e) => handleDistrictChange(e.target.value)}
+                    placeholder="District"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                  />
+                )}
+              </div>
             </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Country
-              </label>
-              <input
-                type="text"
-                value={form.country}
-                onChange={(e) => setForm({ ...form, country: e.target.value })}
-                placeholder="India"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              />
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="source-city"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  City / Town
+                </label>
+                <input
+                  id="source-city"
+                  type="text"
+                  value={form.city}
+                  onChange={(e) => setForm({ ...form, city: e.target.value })}
+                  placeholder="Ahmedabad"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="source-location-label"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Coverage Label (Optional)
+                </label>
+                <input
+                  id="source-location-label"
+                  type="text"
+                  maxLength={140}
+                  value={form.locationLabel}
+                  onChange={(e) =>
+                    setForm({ ...form, locationLabel: e.target.value })
+                  }
+                  placeholder={autoLocationLabel || "e.g., Ahmedabad, Gujarat, India"}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                />
+              </div>
             </div>
           </div>
 

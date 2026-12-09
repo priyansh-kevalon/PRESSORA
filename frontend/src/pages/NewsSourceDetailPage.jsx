@@ -18,6 +18,10 @@ import {
   testNewsSourceConnection,
   verifyNewsSourceReliability,
 } from "../services/newsSourceService.js";
+import {
+  deriveSourceGeoContext,
+  resolveSourceLanguageInfo,
+} from "../utils/bharatMeta.js";
 import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const NewsSourceDetailPage = () => {
@@ -153,8 +157,10 @@ const NewsSourceDetailPage = () => {
           </h1>
           <p className="mt-1 text-xs text-slate-500">
             {source.sourceType.toUpperCase()} · {source.category} ·{" "}
-            {source.language}
-            {source.location?.label ? ` · ${source.location.label}` : ""}
+            {resolveSourceLanguageInfo(source.language).label}
+            {deriveSourceGeoContext(source).coverageSummary
+              ? ` · ${deriveSourceGeoContext(source).coverageSummary}`
+              : ""}
           </p>
         </div>
 
@@ -250,6 +256,33 @@ const NewsSourceDetailPage = () => {
               <dd className="mt-1 text-slate-800">
                 {source.successCount} successes · {source.failureCount} failures ·{" "}
                 {source.totalCollectedCount} collected items
+              </dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-slate-500">Source Language</dt>
+              <dd className="mt-1 text-slate-800">
+                {resolveSourceLanguageInfo(source.language).label}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-slate-500">Geographic Coverage</dt>
+              <dd className="mt-1 text-slate-800">
+                {(() => {
+                  const geo = deriveSourceGeoContext(source);
+                  const parts = [
+                    geo.city,
+                    geo.district
+                      ? `${geo.district}${geo.districtCode ? ` (${geo.districtCode})` : ""}`
+                      : "",
+                    geo.state
+                      ? `${geo.state}${geo.stateCode ? ` (${geo.stateCode})` : ""}`
+                      : "",
+                    geo.country,
+                  ].filter(Boolean);
+                  return parts.length > 0
+                    ? parts.join(" · ")
+                    : geo.coverageSummary || "Global / Unspecified";
+                })()}
               </dd>
             </div>
           </dl>

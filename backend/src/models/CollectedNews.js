@@ -64,6 +64,9 @@ const locationSchema = new mongoose.Schema(
   {
     country: { type: String, default: "", trim: true, maxlength: 80 },
     state: { type: String, default: "", trim: true, maxlength: 80 },
+    stateCode: { type: String, default: "", trim: true, uppercase: true, maxlength: 20 },
+    district: { type: String, default: "", trim: true, maxlength: 120 },
+    districtCode: { type: String, default: "", trim: true, maxlength: 40 },
     city: { type: String, default: "", trim: true, maxlength: 80 },
     label: { type: String, default: "", trim: true, maxlength: 140 },
   },

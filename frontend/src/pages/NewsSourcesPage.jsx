@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
@@ -9,6 +9,7 @@ import {
   Edit3,
   ExternalLink,
   History,
+  MapPin,
   Newspaper,
   Play,
   Plus,
@@ -24,6 +25,11 @@ import NewsSourceFormModal from "../components/dashboard/NewsSourceFormModal.jsx
 import ReliabilityModal from "../components/dashboard/ReliabilityModal.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
 import {
+  fetchIndiaDistricts,
+  fetchIndiaStates,
+  fetchLanguages,
+} from "../services/metaService.js";
+import {
   createNewsSource,
   deleteNewsSource,
   fetchNewsSourceNow,
@@ -33,6 +39,14 @@ import {
   updateNewsSource,
   verifyNewsSourceReliability,
 } from "../services/newsSourceService.js";
+import {
+  FALLBACK_LANGUAGES,
+  buildNewsSourcesQueryParams,
+  deriveSourceGeoContext,
+  filterNewsSourcesByBharatMeta,
+  languageLabel,
+  resolveSourceLanguageInfo,
+} from "../utils/bharatMeta.js";
 import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const RELIABILITY_BADGES = {
@@ -81,6 +95,14 @@ const NewsSourcesPage = () => {
     isActive: "",
     page: 1,
   });
+  const [bharatFilters, setBharatFilters] = useState({
+    language: "",
+    state: "",
+    district: "",
+  });
+  const [states, setStates] = useState([]);
+  const [districts, setDistricts] = useState([]);
+  const [languages, setLanguages] = useState(FALLBACK_LANGUAGES);
 
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingSource, setEditingSource] = useState(null);
@@ -89,6 +111,49 @@ const NewsSourcesPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [busySourceId, setBusySourceId] = useState("");
 
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([fetchIndiaStates(), fetchLanguages()]).then(
+      ([statesRes, langRes]) => {
+        if (!active) return;
+        const loadedStates = statesRes.value?.data?.states;
+        if (Array.isArray(loadedStates) && loadedStates.length > 0) {
+          setStates(loadedStates);
+        }
+        const loadedLanguages = langRes.value?.data?.languages;
+        if (Array.isArray(loadedLanguages) && loadedLanguages.length > 0) {
+          setLanguages(loadedLanguages);
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const code = bharatFilters.state.trim();
+    if (!code) {
+      setDistricts([]);
+      return;
+    }
+    let active = true;
+    fetchIndiaDistricts(code)
+      .then((res) => {
+        if (active) setDistricts(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setDistricts([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [bharatFilters.state]);
+
+  const hasClientBharatFilter = Boolean(
+    bharatFilters.language || bharatFilters.state || bharatFilters.district
+  );
+
   const loadData = useCallback(async () => {
     if (!orgId) {
       setLoading(false);
@@ -96,12 +161,14 @@ const NewsSourcesPage = () => {
     }
     setLoading(true);
     try {
+      const queryParams = buildNewsSourcesQueryParams({
+        ...filters,
+        page: hasClientBharatFilter ? 1 : filters.page,
+        limit: hasClientBharatFilter ? 50 : 10,
+      });
       const [statsRes, listRes] = await Promise.all([
         fetchNewsSourcesStats(),
-        fetchNewsSources({
-          ...filters,
-          limit: 10,
-        }),
+        fetchNewsSources(queryParams),
       ]);
       setStats(statsRes?.data?.stats || null);
       setSources(listRes?.data?.sources || []);
@@ -114,7 +181,13 @@ const NewsSourcesPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [orgId, filters]);
+  }, [orgId, filters, hasClientBharatFilter]);
+
+  const visibleSources = useMemo(
+    () =>
+      filterNewsSourcesByBharatMeta(sources, bharatFilters, languages),
+    [sources, bharatFilters, languages]
+  );
 
   useEffect(() => {
     loadData();
@@ -464,6 +537,79 @@ const NewsSourcesPage = () => {
           <option value="true">Active Only</option>
           <option value="false">Inactive Only</option>
         </select>
+
+        <select
+          aria-label="Filter sources by language"
+          value={bharatFilters.language}
+          onChange={(e) =>
+            setBharatFilters((prev) => ({
+              ...prev,
+              language: e.target.value,
+            }))
+          }
+          className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+        >
+          <option value="">All Languages</option>
+          {languages.map((lang) => (
+            <option key={lang.code || lang.name} value={lang.name}>
+              {languageLabel(lang)}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filter sources by state"
+          value={bharatFilters.state}
+          onChange={(e) =>
+            setBharatFilters((prev) => ({
+              ...prev,
+              state: e.target.value,
+              district: "",
+            }))
+          }
+          className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+        >
+          <option value="">All States / UTs</option>
+          {states.map((st) => (
+            <option key={st.code} value={st.code}>
+              {st.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filter sources by district"
+          value={bharatFilters.district}
+          disabled={!bharatFilters.state}
+          onChange={(e) =>
+            setBharatFilters((prev) => ({
+              ...prev,
+              district: e.target.value,
+            }))
+          }
+          className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+        >
+          <option value="">
+            {bharatFilters.state ? "All Districts" : "Select State First"}
+          </option>
+          {districts.map((dist) => (
+            <option key={dist.code || dist.name} value={dist.name}>
+              {dist.name}
+            </option>
+          ))}
+        </select>
+
+        {hasClientBharatFilter && (
+          <button
+            type="button"
+            onClick={() =>
+              setBharatFilters({ language: "", state: "", district: "" })
+            }
+            className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Reset Geo / Language
+          </button>
+        )}
       </div>
 
       {/* Sources List */}
@@ -472,15 +618,16 @@ const NewsSourcesPage = () => {
           <div className="flex justify-center py-14">
             <LoadingSpinner />
           </div>
-        ) : sources.length === 0 ? (
+        ) : visibleSources.length === 0 ? (
           <div className="p-10 text-center">
             <Rss className="mx-auto h-10 w-10 text-slate-300" />
             <h3 className="mt-3 font-serif text-lg font-semibold text-[#0B132B]">
               No news sources found
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Add an RSS/Atom feed or regional wire to begin automated news
-              collection.
+              {hasClientBharatFilter
+                ? "No sources matched the selected language or regional filters."
+                : "Add an RSS/Atom feed or regional wire to begin automated news collection."}
             </p>
           </div>
         ) : (
@@ -489,7 +636,7 @@ const NewsSourcesPage = () => {
               <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-5 py-3.5">Source</th>
-                  <th className="px-4 py-3.5">Beat / Lang</th>
+                  <th className="px-4 py-3.5">Beat / Lang / Coverage</th>
                   <th className="px-4 py-3.5">Reliability</th>
                   <th className="px-4 py-3.5">Schedule</th>
                   <th className="px-4 py-3.5">Last Fetch</th>
@@ -498,8 +645,10 @@ const NewsSourcesPage = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {sources.map((src) => {
+                {visibleSources.map((src) => {
                   const isBusy = busySourceId === src._id;
+                  const langInfo = resolveSourceLanguageInfo(src.language, languages);
+                  const geo = deriveSourceGeoContext(src);
                   return (
                     <tr key={src._id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-4">
@@ -532,10 +681,22 @@ const NewsSourcesPage = () => {
                         <div className="font-medium text-slate-800">
                           {src.category}
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {src.language}
-                          {src.location?.label ? ` · ${src.location.label}` : ""}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-600">
+                          <span>{langInfo.name}</span>
+                          {langInfo.code && (
+                            <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] uppercase text-slate-500">
+                              {langInfo.code}
+                            </span>
+                          )}
                         </div>
+                        {geo.coverageSummary && (
+                          <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
+                            <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
+                            <span className="truncate max-w-[200px]" title={geo.coverageSummary}>
+                              {geo.coverageSummary}
+                            </span>
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-4 py-4">
