@@ -22,6 +22,7 @@ import newsImportRoutes from "./routes/newsImportRoutes.js";
 import verificationRoutes from "./routes/verificationRoutes.js";
 import articleRoutes from "./routes/articleRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
+import metaRoutes from "./routes/metaRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -98,6 +99,7 @@ const createApp = () => {
   app.use("/api/verification", verificationRoutes);
   app.use("/api/articles", articleRoutes);
   app.use("/api/notifications", notificationRoutes);
+  app.use("/api/meta", metaRoutes);
   app.use(env.apiPrefix, apiRoutes);
 
   app.use(notFound);
