@@ -8,6 +8,7 @@ import {
   Globe,
   LayoutGrid,
   List,
+  MapPin,
   Newspaper,
   PauseCircle,
   Plus,
@@ -21,6 +22,13 @@ import {
   deleteOrArchiveNewspaper,
   fetchNewspapers,
 } from "../services/newspaperService.js";
+import { fetchIndiaStates, fetchIndiaDistricts, fetchLanguages } from "../services/metaService.js";
+import {
+  buildNewspaperListParams,
+  extractNewspapersListResponse,
+  formatCoverageSummary,
+  formatSupportedLanguagesDisplay,
+} from "../utils/bharatMeta.js";
 import { hasRolePermission, PERMISSIONS } from "../utils/permissions.js";
 
 const STATUS_BADGE = {
@@ -58,6 +66,11 @@ const NewspapersPage = () => {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [languageFilter, setLanguageFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("");
+  const [statesMeta, setStatesMeta] = useState([]);
+  const [districtsMeta, setDistrictsMeta] = useState([]);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
   const [page, setPage] = useState(1);
 
   const [loading, setLoading] = useState(true);
@@ -80,41 +93,84 @@ const NewspapersPage = () => {
     setLoading(true);
     setError("");
     try {
-      const res = await fetchNewspapers({
-        search,
-        status: statusFilter,
-        language: languageFilter,
-        page,
-        limit: 9,
-      });
-      setNewspapers(res?.data?.newspapers || []);
-      setStats(
-        res?.data?.stats || {
-          totalNewspapers: 0,
-          activeNewspapers: 0,
-          inactiveNewspapers: 0,
-          archivedNewspapers: 0,
-          languages: [],
-        }
-      );
-      setPagination(
-        res?.data?.pagination || {
-          total: 0,
-          page: 1,
+      const res = await fetchNewspapers(
+        buildNewspaperListParams({
+          search,
+          status: statusFilter,
+          language: languageFilter,
+          state: stateFilter,
+          district: districtFilter,
+          page,
           limit: 9,
-          totalPages: 1,
-        }
+        })
       );
+      const parsed = extractNewspapersListResponse(res);
+      setNewspapers(parsed.newspapers);
+      setStats(parsed.stats);
+      setPagination(parsed.pagination);
     } catch (err) {
       setError(err.message || "Failed to load newspapers.");
     } finally {
       setLoading(false);
     }
-  }, [orgId, search, statusFilter, languageFilter, page]);
+  }, [orgId, search, statusFilter, languageFilter, stateFilter, districtFilter, page]);
 
   useEffect(() => {
     loadNewspapers();
   }, [loadNewspapers]);
+
+  useEffect(() => {
+    if (!orgId) return;
+    let cancelled = false;
+    const loadMeta = async () => {
+      try {
+        const [statesRes, languagesRes] = await Promise.all([
+          fetchIndiaStates(),
+          fetchLanguages(),
+        ]);
+        if (cancelled) return;
+        setStatesMeta(statesRes?.data?.states || []);
+        setLanguagesMeta(languagesRes?.data?.languages || []);
+      } catch {
+        if (!cancelled) {
+          setStatesMeta([]);
+          setLanguagesMeta([]);
+        }
+      }
+    };
+    loadMeta();
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId]);
+
+  useEffect(() => {
+    if (!stateFilter) {
+      setDistrictsMeta([]);
+      return;
+    }
+    const matchedState = statesMeta.find(
+      (s) => s.name === stateFilter || s.code === stateFilter
+    );
+    const stateKey = matchedState?.code || stateFilter;
+    let cancelled = false;
+    const loadDistricts = async () => {
+      try {
+        const res = await fetchIndiaDistricts(stateKey);
+        if (!cancelled) {
+          setDistrictsMeta(res?.data?.districts || []);
+        }
+      } catch {
+        if (!cancelled) {
+          setDistrictsMeta([]);
+        }
+      }
+    };
+    loadDistricts();
+    return () => {
+      cancelled = true;
+    };
+  }, [stateFilter, statesMeta]);
 
   useEffect(() => {
     if (searchParams.get("create") === "1" && canManageNewspapers) {
@@ -257,7 +313,7 @@ const NewspapersPage = () => {
 
       {/* Search, Filters & View Toggle */}
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="relative">
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <input
@@ -298,9 +354,54 @@ const NewspapersPage = () => {
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
           >
             <option value="">All Languages</option>
-            {(stats.languages || []).map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
+            {Array.from(
+              new Set([
+                ...(stats.languages || []),
+                ...languagesMeta.map((l) => l.name).filter(Boolean),
+              ])
+            )
+              .sort()
+              .map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+          </select>
+
+          <select
+            aria-label="Filter by state"
+            value={stateFilter}
+            onChange={(e) => {
+              setStateFilter(e.target.value);
+              setDistrictFilter("");
+              setPage(1);
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+          >
+            <option value="">All States / UTs</option>
+            {statesMeta.map((st) => (
+              <option key={st.code} value={st.name}>
+                {st.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by district"
+            value={districtFilter}
+            disabled={!stateFilter}
+            onChange={(e) => {
+              setDistrictFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B] disabled:bg-slate-100 disabled:text-slate-400"
+          >
+            <option value="">
+              {stateFilter ? "All Districts" : "Select State First"}
+            </option>
+            {districtsMeta.map((dist) => (
+              <option key={dist.code || dist.name} value={dist.name}>
+                {dist.name}
               </option>
             ))}
           </select>
@@ -346,7 +447,7 @@ const NewspapersPage = () => {
             No newspapers found
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {search || statusFilter || languageFilter
+            {search || statusFilter || languageFilter || stateFilter || districtFilter
               ? "Try adjusting your search or filter criteria."
               : "Create your first publication masthead to organize editions and sections."}
           </p>
@@ -403,7 +504,16 @@ const NewspapersPage = () => {
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
                       <Globe className="h-3 w-3" />
-                      {np.language}
+                      {np.language || "—"}
+                      {formatSupportedLanguagesDisplay(np).length > 0 && (
+                        <span className="text-[10px] text-slate-500">
+                          (+{formatSupportedLanguagesDisplay(np).length})
+                        </span>
+                      )}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
+                      <MapPin className="h-3 w-3 text-[#2A9D8F]" />
+                      {formatCoverageSummary(np)}
                     </span>
                     <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
                       {np.publicationFrequency}
@@ -477,11 +587,13 @@ const NewspapersPage = () => {
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-          <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[920px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500 uppercase">
                 <th className="px-4 py-3">Newspaper</th>
-                <th className="px-4 py-3">Language</th>
+                <th className="px-4 py-3">Primary Language</th>
+                <th className="px-4 py-3">State</th>
+                <th className="px-4 py-3">District</th>
                 <th className="px-4 py-3">Frequency</th>
                 <th className="px-4 py-3">Editions</th>
                 <th className="px-4 py-3">Categories</th>
@@ -490,7 +602,9 @@ const NewspapersPage = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {newspapers.map((np) => (
+              {newspapers.map((np) => {
+                const supportedNames = formatSupportedLanguagesDisplay(np);
+                return (
                 <tr key={np.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
                     <p className="font-semibold text-[#0B132B]">{np.name}</p>
@@ -498,7 +612,20 @@ const NewspapersPage = () => {
                       /{np.slug}
                     </p>
                   </td>
-                  <td className="px-4 py-3 text-slate-700">{np.language}</td>
+                  <td className="px-4 py-3 text-slate-700">
+                    <p className="font-medium text-[#0B132B]">{np.language || "—"}</p>
+                    {supportedNames.length > 0 && (
+                      <p className="text-[11px] text-slate-500">
+                        +{supportedNames.length} supported
+                      </p>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-slate-700">
+                    {np.distribution?.state || np.region || "—"}
+                  </td>
+                  <td className="px-4 py-3 text-slate-700">
+                    {np.distribution?.district || "—"}
+                  </td>
                   <td className="px-4 py-3 text-slate-700">
                     {np.publicationFrequency}
                   </td>
@@ -551,7 +678,8 @@ const NewspapersPage = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

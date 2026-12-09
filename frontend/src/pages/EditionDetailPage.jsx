@@ -8,7 +8,9 @@ import {
   CheckCircle2,
   Copy,
   Edit3,
+  Globe,
   LayoutTemplate,
+  MapPin,
   Plus,
   Printer,
   Search,
@@ -26,6 +28,16 @@ import {
   reorderEditionArticles,
   updateEdition,
 } from "../services/editionService.js";
+import { fetchIndiaStates, fetchIndiaDistricts, fetchLanguages } from "../services/metaService.js";
+import {
+  DEFAULT_EDITION_DISTRIBUTION,
+  FALLBACK_LANGUAGES,
+  applyEditionDistributionUpdate,
+  buildEditionPayload,
+  findMatchingLanguage,
+  languageLabel,
+  mapEditionToFormState,
+} from "../utils/bharatMeta.js";
 import { hasRolePermission, PERMISSIONS } from "../utils/permissions.js";
 
 const EditionDetailPage = () => {
@@ -60,14 +72,20 @@ const EditionDetailPage = () => {
 
   // Edit metadata modal state
   const [editOpen, setEditOpen] = useState(false);
+  const [statesMeta, setStatesMeta] = useState([]);
+  const [districtsMeta, setDistrictsMeta] = useState([]);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
+  const [districtsLoading, setDistrictsLoading] = useState(false);
   const [editForm, setEditForm] = useState({
     name: "",
     editionCode: "",
     publicationDate: "",
     language: "",
+    languageCode: "",
     region: "",
     timezone: "",
     pageCount: 8,
+    distribution: { ...DEFAULT_EDITION_DISTRIBUTION },
   });
 
   const [archiveConfirm, setArchiveConfirm] = useState(false);
@@ -86,17 +104,7 @@ const EditionDetailPage = () => {
       setWorkspace(data);
       const ed = data?.edition;
       if (ed) {
-        setEditForm({
-          name: ed.name || "",
-          editionCode: ed.editionCode || "",
-          publicationDate: ed.publicationDate
-            ? new Date(ed.publicationDate).toISOString().slice(0, 10)
-            : "",
-          language: ed.language || "",
-          region: ed.region || "",
-          timezone: ed.timezone || "",
-          pageCount: ed.pageCount || 8,
-        });
+        setEditForm(mapEditionToFormState(ed));
       }
     } catch (err) {
       setError(err.message || "Unable to load edition details.");
@@ -108,6 +116,63 @@ const EditionDetailPage = () => {
   useEffect(() => {
     loadWorkspace();
   }, [loadWorkspace, activeOrganization?.id]);
+
+  useEffect(() => {
+    if (!editOpen) return;
+    let active = true;
+    Promise.all([fetchIndiaStates(), fetchLanguages()])
+      .then(([statesRes, languagesRes]) => {
+        if (!active) return;
+        const loadedStates = statesRes?.data?.states || [];
+        const loadedLangs = languagesRes?.data?.languages || [];
+        setStatesMeta(loadedStates);
+        setLanguagesMeta(loadedLangs);
+        setEditForm((prev) => {
+          if (prev.languageCode || !prev.language) return prev;
+          const match = findMatchingLanguage(prev.language, loadedLangs);
+          return match ? { ...prev, languageCode: match.code, language: match.name } : prev;
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setStatesMeta([]);
+        setLanguagesMeta([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [editOpen]);
+
+  useEffect(() => {
+    if (!editOpen) return;
+    const stateVal = (editForm.distribution?.state || "").trim();
+    if (!stateVal) {
+      setDistrictsMeta([]);
+      return;
+    }
+    const matchedState = statesMeta.find(
+      (s) =>
+        s.name === stateVal ||
+        s.code === stateVal ||
+        String(s.name || "").toLowerCase() === stateVal.toLowerCase()
+    );
+    const stateCode = matchedState?.code || stateVal;
+    let active = true;
+    setDistrictsLoading(true);
+    fetchIndiaDistricts(stateCode)
+      .then((res) => {
+        if (active) setDistrictsMeta(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setDistrictsMeta([]);
+      })
+      .finally(() => {
+        if (active) setDistrictsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [editOpen, editForm.distribution?.state, statesMeta]);
 
   const handleStatusChange = async (nextStatus) => {
     setBusy(true);
@@ -126,14 +191,20 @@ const EditionDetailPage = () => {
 
   const handleSaveEdit = async (e) => {
     e.preventDefault();
+    if (editForm.distribution?.district && !editForm.distribution?.state) {
+      setError("Select a state before selecting a district.");
+      return;
+    }
     setBusy(true);
     setError("");
     setBanner("");
     try {
-      await updateEdition(editionId, {
-        ...editForm,
-        pageCount: Number(editForm.pageCount) || 8,
+      const payload = buildEditionPayload(editForm, {
+        states: statesMeta,
+        districts: districtsMeta,
+        languages: languagesMeta,
       });
+      await updateEdition(editionId, payload);
       setEditOpen(false);
       setBanner("Edition details updated.");
       await loadWorkspace();
@@ -289,7 +360,9 @@ const EditionDetailPage = () => {
                 {edition.publicationDate
                   ? new Date(edition.publicationDate).toLocaleDateString()
                   : "—"}{" "}
-                · {edition.language} · {edition.region} ({edition.timezone})
+                · {edition.language || "English"}
+                {edition.languageCode ? ` (${edition.languageCode})` : ""} ·{" "}
+                {edition.region || "National"} ({edition.timezone})
               </p>
             </div>
 
@@ -354,6 +427,55 @@ const EditionDetailPage = () => {
                   </button>
                 )}
             </div>
+          </div>
+        </div>
+
+        {/* Multilingual & Geographic Metadata Bar */}
+        <div className="grid grid-cols-2 gap-3 border-t border-slate-200 bg-white px-6 py-3.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
+          <div>
+            <p className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+              <Globe className="h-3 w-3 text-[#2A9D8F]" /> Language
+            </p>
+            <p className="mt-0.5 font-semibold text-[#0B132B]">
+              {edition.language || "—"}
+              {edition.languageCode ? (
+                <span className="ml-1 font-mono text-[11px] uppercase text-slate-500">
+                  ({edition.languageCode})
+                </span>
+              ) : null}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-slate-500">State / UT</p>
+            <p className="mt-0.5 font-semibold text-[#0B132B]">
+              {edition.distribution?.state || "Not specified"}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-slate-500">District</p>
+            <p className="mt-0.5 font-semibold text-[#0B132B]">
+              {edition.distribution?.district || "Not specified"}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-slate-500">City</p>
+            <p className="mt-0.5 font-semibold text-[#0B132B]">
+              {edition.distribution?.city || "Not specified"}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-slate-500">Area Label</p>
+            <p className="mt-0.5 font-semibold text-[#0B132B]">
+              {edition.distribution?.areaLabel || "Not specified"}
+            </p>
+          </div>
+          <div>
+            <p className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+              <MapPin className="h-3 w-3 text-slate-400" /> Legacy Region
+            </p>
+            <p className="mt-0.5 font-semibold text-slate-700">
+              {edition.region || "National"}
+            </p>
           </div>
         </div>
 
@@ -628,7 +750,7 @@ const EditionDetailPage = () => {
         >
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="max-h-[92vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
           >
             <h2 className="font-serif text-lg font-bold text-[#0B132B]">
               Edit Edition Metadata
@@ -699,14 +821,149 @@ const EditionDetailPage = () => {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  Language
+                  Edition Language
+                </label>
+                <select
+                  value={editForm.languageCode || ""}
+                  onChange={(e) => {
+                    const catalog = languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES;
+                    const matched = findMatchingLanguage(e.target.value, catalog);
+                    setEditForm((p) => ({
+                      ...p,
+                      languageCode: matched?.code || e.target.value,
+                      language: matched?.name || p.language,
+                    }));
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">Select language</option>
+                  {(languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES).map((lang) => (
+                    <option key={lang.code || lang.name} value={lang.code || lang.name}>
+                      {languageLabel(lang) || lang.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Language Code
                 </label>
                 <input
                   type="text"
-                  required
-                  value={editForm.language}
+                  value={editForm.languageCode}
                   onChange={(e) =>
-                    setEditForm((p) => ({ ...p, language: e.target.value }))
+                    setEditForm((p) => ({
+                      ...p,
+                      languageCode: e.target.value.toLowerCase(),
+                    }))
+                  }
+                  placeholder="e.g. hi, gu, mr, en"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  State / UT
+                </label>
+                <select
+                  value={editForm.distribution?.state || ""}
+                  onChange={(e) =>
+                    setEditForm((p) => ({
+                      ...p,
+                      distribution: applyEditionDistributionUpdate(
+                        p.distribution,
+                        "state",
+                        e.target.value,
+                        statesMeta,
+                        districtsMeta
+                      ),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">All / Not Specified</option>
+                  {statesMeta.map((st) => (
+                    <option key={st.code} value={st.name}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  District
+                </label>
+                <select
+                  value={editForm.distribution?.district || ""}
+                  disabled={!editForm.distribution?.state || districtsLoading}
+                  onChange={(e) =>
+                    setEditForm((p) => ({
+                      ...p,
+                      distribution: applyEditionDistributionUpdate(
+                        p.distribution,
+                        "district",
+                        e.target.value,
+                        statesMeta,
+                        districtsMeta
+                      ),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
+                >
+                  <option value="">
+                    {districtsLoading
+                      ? "Loading districts..."
+                      : editForm.distribution?.state
+                        ? "All Districts / Not Specified"
+                        : "Select State First"}
+                  </option>
+                  {districtsMeta.map((dist) => (
+                    <option key={dist.code || dist.name} value={dist.name}>
+                      {dist.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  City
+                </label>
+                <input
+                  type="text"
+                  value={editForm.distribution?.city || ""}
+                  onChange={(e) =>
+                    setEditForm((p) => ({
+                      ...p,
+                      distribution: applyEditionDistributionUpdate(
+                        p.distribution,
+                        "city",
+                        e.target.value,
+                        statesMeta,
+                        districtsMeta
+                      ),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Area Label
+                </label>
+                <input
+                  type="text"
+                  value={editForm.distribution?.areaLabel || ""}
+                  onChange={(e) =>
+                    setEditForm((p) => ({
+                      ...p,
+                      distribution: applyEditionDistributionUpdate(
+                        p.distribution,
+                        "areaLabel",
+                        e.target.value,
+                        statesMeta,
+                        districtsMeta
+                      ),
+                    }))
                   }
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
@@ -720,6 +977,20 @@ const EditionDetailPage = () => {
                   value={editForm.region}
                   onChange={(e) =>
                     setEditForm((p) => ({ ...p, region: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Timezone
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.timezone}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, timezone: e.target.value }))
                   }
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />

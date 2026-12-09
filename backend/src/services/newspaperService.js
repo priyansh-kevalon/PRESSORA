@@ -5,6 +5,8 @@ import Edition, { EDITION_STATUSES } from "../models/Edition.js";
 import Article from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { runWithOptionalTransaction } from "../utils/transactionHelper.js";
+import { normalizeLanguageCode, getLanguageByCode } from "../utils/languageUtils.js";
+import { findIndiaState, validateStateDistrict } from "../utils/indiaGeoUtils.js";
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -14,6 +16,86 @@ export const slugifyText = (value = "") =>
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+
+const normalizeSupportedLanguages = (langs) => {
+  if (!Array.isArray(langs)) return undefined;
+  const out = [];
+  const seen = new Set();
+  for (const item of langs) {
+    if (!item) continue;
+    const rawCode = typeof item === "string" ? item : item.code || item.name || "";
+    const code = normalizeLanguageCode(rawCode);
+    const lang = code ? getLanguageByCode(code) : null;
+    const name = (lang?.name || (typeof item === "object" ? item.name : "") || "").trim();
+    const script = (lang?.script || (typeof item === "object" ? item.script : "") || "").trim();
+    const finalCode = (lang?.code || code || "").trim().toLowerCase();
+    const key = finalCode || name.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ code: finalCode, name, script });
+  }
+  return out;
+};
+
+const normalizeDistribution = (input, { partial = false } = {}) => {
+  if (input === undefined) return undefined;
+  const src = input && typeof input === "object" ? input : {};
+  const stateRaw = (src.state || "").trim();
+  const stateCodeRaw = (src.stateCode || "").trim();
+  const districtRaw = (src.district || "").trim();
+  const stateObj = (stateRaw || stateCodeRaw)
+    ? findIndiaState({ code: stateCodeRaw, name: stateRaw, slug: stateRaw })
+    : null;
+
+  if ((stateRaw || stateCodeRaw) && !stateObj) {
+    throw new ApiError(400, "Invalid state/UT in distribution.");
+  }
+  if (districtRaw && !stateObj) {
+    throw new ApiError(400, "State is required when district is provided.");
+  }
+  if (districtRaw && stateObj) {
+    const v = validateStateDistrict({ stateCode: stateObj.code, districtName: districtRaw });
+    if (!v.valid) {
+      throw new ApiError(400, "District does not belong to the selected state/UT.");
+    }
+  }
+
+  const districtObj = (districtRaw && stateObj)
+    ? validateStateDistrict({ stateCode: stateObj.code, districtName: districtRaw }).district
+    : null;
+
+  const normalized = {
+    country: (src.country || "").trim(),
+    state: stateObj?.name || (partial ? undefined : ""),
+    stateCode: stateObj?.code || (partial ? undefined : ""),
+    district: districtObj?.name || (districtRaw ? districtRaw : (partial ? undefined : "")),
+    districtCode: (src.districtCode || "").trim() || (partial ? undefined : ""),
+    city: (src.city || "").trim(),
+    coverageType: (src.coverageType || "").trim(),
+    areaLabel: (src.areaLabel || "").trim(),
+  };
+
+  // For partial updates, drop undefined keys; for full create, keep empty strings.
+  if (partial) {
+    Object.keys(normalized).forEach((k) => normalized[k] === undefined && delete normalized[k]);
+  }
+  return normalized;
+};
+
+const resolveLanguageFields = ({ language, languageCode }) => {
+  const explicitCode = (languageCode || "").trim();
+  const normalizedCode = explicitCode
+    ? normalizeLanguageCode(explicitCode)
+    : normalizeLanguageCode(language || "");
+  const lang = normalizedCode ? getLanguageByCode(normalizedCode) : null;
+  if (explicitCode && !lang) {
+    throw new ApiError(400, "Unsupported language code.");
+  }
+  return {
+    language: (language || lang?.name || "English").trim() || "English",
+    languageCode: lang?.code || "",
+  };
+};
 
 export const ensureNewspaperInOrganization = async (
   newspaperId,
@@ -43,6 +125,9 @@ export const listNewspapersInOrganization = async ({
   search = "",
   status = "",
   language = "",
+  languageCode = "",
+  state = "",
+  district = "",
   sortBy = "createdAt",
   sortOrder = "desc",
   page = 1,
@@ -73,6 +158,15 @@ export const listNewspapersInOrganization = async ({
   }
   if (language && language.trim()) {
     query.language = new RegExp(`^${escapeRegex(language.trim())}$`, "i");
+  }
+  if (languageCode && languageCode.trim()) {
+    query.languageCode = normalizeLanguageCode(languageCode.trim()) || languageCode.trim().toLowerCase();
+  }
+  if (state && state.trim()) {
+    query["distribution.state"] = new RegExp(`^${escapeRegex(state.trim())}$`, "i");
+  }
+  if (district && district.trim()) {
+    query["distribution.district"] = new RegExp(`^${escapeRegex(district.trim())}$`, "i");
   }
   if (search && search.trim()) {
     const pattern = new RegExp(escapeRegex(search.trim()), "i");
@@ -185,6 +279,13 @@ export const createNewspaperInOrganization = async ({
     );
   }
 
+  const languageFields = resolveLanguageFields({
+    language: payload.language,
+    languageCode: payload.languageCode,
+  });
+  const supportedLanguages = normalizeSupportedLanguages(payload.supportedLanguages);
+  const distribution = normalizeDistribution(payload.distribution);
+
   const created = await runWithOptionalTransaction(async (session) => {
     const [newspaper] = await Newspaper.create(
       [
@@ -195,7 +296,10 @@ export const createNewspaperInOrganization = async ({
           description: (payload.description || "").trim(),
           logo: (payload.logo || "").trim(),
           coverImage: (payload.coverImage || "").trim(),
-          language: (payload.language || "English").trim(),
+          language: languageFields.language,
+          languageCode: languageFields.languageCode,
+          supportedLanguages: supportedLanguages ?? [],
+          distribution: distribution ?? undefined,
           timezone: (payload.timezone || "UTC").trim(),
           publicationFrequency: payload.publicationFrequency || "Daily",
           publicationDays: Array.isArray(payload.publicationDays)
@@ -355,7 +459,6 @@ export const updateNewspaperInOrganization = async ({
     "description",
     "logo",
     "coverImage",
-    "language",
     "timezone",
     "publisherName",
     "editorName",
@@ -369,6 +472,27 @@ export const updateNewspaperInOrganization = async ({
     if (updates[field] !== undefined) {
       newspaper[field] = String(updates[field]).trim();
     }
+  }
+
+  if (updates.language !== undefined || updates.languageCode !== undefined) {
+    const resolved = resolveLanguageFields({
+      language: updates.language !== undefined ? updates.language : newspaper.language,
+      languageCode: updates.languageCode !== undefined ? updates.languageCode : newspaper.languageCode,
+    });
+    newspaper.language = resolved.language;
+    newspaper.languageCode = resolved.languageCode;
+  }
+
+  if (updates.supportedLanguages !== undefined) {
+    newspaper.supportedLanguages = normalizeSupportedLanguages(updates.supportedLanguages) || [];
+  }
+
+  if (updates.distribution !== undefined) {
+    const normalized = normalizeDistribution(updates.distribution, { partial: false });
+    newspaper.distribution = {
+      ...(newspaper.distribution?.toObject?.() || newspaper.distribution || {}),
+      ...(normalized || {}),
+    };
   }
 
   if (updates.contactEmail !== undefined) {

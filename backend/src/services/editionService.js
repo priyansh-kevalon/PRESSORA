@@ -7,8 +7,49 @@ import EditorialActivity from "../models/EditorialActivity.js";
 import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
 import { ensureNewspaperInOrganization } from "./newspaperService.js";
 import { runWithOptionalTransaction } from "../utils/transactionHelper.js";
+import { normalizeLanguageCode, getLanguageByCode } from "../utils/languageUtils.js";
+import { findIndiaState, validateStateDistrict } from "../utils/indiaGeoUtils.js";
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const resolveEditionLanguageFields = ({ language, languageCode, fallbackLanguage }) => {
+  const baseLanguage = (language || fallbackLanguage || "English").trim() || "English";
+  const explicitCode = (languageCode || "").trim();
+  const normalizedCode = explicitCode
+    ? normalizeLanguageCode(explicitCode)
+    : normalizeLanguageCode(baseLanguage);
+  const lang = normalizedCode ? getLanguageByCode(normalizedCode) : null;
+  if (explicitCode && !lang) throw new ApiError(400, "Unsupported language code.");
+  return {
+    language: lang?.name || baseLanguage,
+    languageCode: lang?.code || "",
+  };
+};
+
+const normalizeEditionDistribution = (input, { partial = false } = {}) => {
+  if (input === undefined) return undefined;
+  const src = input && typeof input === "object" ? input : {};
+  const stateRaw = (src.state || "").trim();
+  const districtRaw = (src.district || "").trim();
+  const stateObj = stateRaw ? findIndiaState({ name: stateRaw, code: stateRaw, slug: stateRaw }) : null;
+  if (stateRaw && !stateObj) throw new ApiError(400, "Invalid state/UT in distribution.");
+  if (districtRaw && !stateObj) throw new ApiError(400, "State is required when district is provided.");
+  if (districtRaw && stateObj) {
+    const v = validateStateDistrict({ stateCode: stateObj.code, districtName: districtRaw });
+    if (!v.valid) throw new ApiError(400, "District does not belong to the selected state/UT.");
+  }
+  const districtObj = (districtRaw && stateObj)
+    ? validateStateDistrict({ stateCode: stateObj.code, districtName: districtRaw }).district
+    : null;
+  const out = {
+    state: stateObj?.name || (partial ? undefined : ""),
+    district: districtObj?.name || (districtRaw ? districtRaw : (partial ? undefined : "")),
+    city: (src.city || "").trim(),
+    areaLabel: (src.areaLabel || "").trim(),
+  };
+  if (partial) Object.keys(out).forEach((k) => out[k] === undefined && delete out[k]);
+  return out;
+};
 
 const ADMIN_WORKFLOW_TARGET_STATUSES = new Set([
   EDITION_STATUSES.APPROVED,
@@ -42,7 +83,14 @@ const formatEditionSummary = (doc) => ({
   editionCode: doc.editionCode,
   publicationDate: doc.publicationDate,
   language: doc.language,
+  languageCode: doc.languageCode || "",
   region: doc.region || "National",
+  distribution: {
+    state: doc.distribution?.state || "",
+    district: doc.distribution?.district || "",
+    city: doc.distribution?.city || "",
+    areaLabel: doc.distribution?.areaLabel || "",
+  },
   timezone: doc.timezone,
   status: doc.status,
   pageCount: doc.pageCount,
@@ -226,6 +274,9 @@ export const listEditionsInOrganization = async ({
   newspaperId = "",
   status = "",
   language = "",
+  languageCode = "",
+  state = "",
+  district = "",
   search = "",
   dateFrom = "",
   dateTo = "",
@@ -273,6 +324,15 @@ export const listEditionsInOrganization = async ({
   }
   if (language && language.trim()) {
     query.language = new RegExp(`^${escapeRegex(language.trim())}$`, "i");
+  }
+  if (languageCode && languageCode.trim()) {
+    query.languageCode = normalizeLanguageCode(languageCode.trim()) || languageCode.trim().toLowerCase();
+  }
+  if (state && state.trim()) {
+    query["distribution.state"] = new RegExp(`^${escapeRegex(state.trim())}$`, "i");
+  }
+  if (district && district.trim()) {
+    query["distribution.district"] = new RegExp(`^${escapeRegex(district.trim())}$`, "i");
   }
   if (dateFrom || dateTo) {
     query.publicationDate = {};
@@ -387,6 +447,13 @@ export const createEditionInOrganization = async ({
     });
   }
 
+  const languageFields = resolveEditionLanguageFields({
+    language: payload.language,
+    languageCode: payload.languageCode,
+    fallbackLanguage: newspaper.language || "English",
+  });
+  const distribution = normalizeEditionDistribution(payload.distribution);
+
   const created = await runWithOptionalTransaction(async (session) => {
     const [edition] = await Edition.create(
       [
@@ -396,8 +463,10 @@ export const createEditionInOrganization = async ({
           name: payload.name.trim(),
           editionCode: normalizedCode,
           publicationDate: new Date(payload.publicationDate),
-          language: (payload.language || newspaper.language || "English").trim(),
+          language: languageFields.language,
+          languageCode: languageFields.languageCode,
           region: (payload.region || "National").trim(),
+          distribution: distribution ?? undefined,
           timezone: (payload.timezone || newspaper.timezone || "UTC").trim(),
           categories: validCategoryIds,
           status: EDITION_STATUSES.DRAFT,
@@ -474,11 +543,29 @@ export const updateEditionInOrganization = async ({
   if (updates.publicationDate !== undefined) {
     edition.publicationDate = new Date(updates.publicationDate);
   }
-  if (updates.language !== undefined) {
-    edition.language = updates.language.trim();
+  if (updates.language !== undefined || updates.languageCode !== undefined) {
+    const resolved = resolveEditionLanguageFields({
+      language: updates.language !== undefined ? updates.language : edition.language,
+      languageCode: updates.languageCode !== undefined ? updates.languageCode : edition.languageCode,
+      fallbackLanguage: edition.language,
+    });
+    edition.language = resolved.language;
+    edition.languageCode = resolved.languageCode;
   }
   if (updates.region !== undefined) {
     edition.region = updates.region.trim();
+  }
+  if (updates.distribution !== undefined) {
+    const normalized = normalizeEditionDistribution(updates.distribution, { partial: false });
+    edition.distribution = {
+      ...(edition.distribution?.toObject?.() || edition.distribution || {}),
+      ...(normalized || {}),
+    };
+    // Keep legacy region in sync when areaLabel/state provided and region not explicitly set
+    if (updates.region === undefined) {
+      const label = (normalized?.areaLabel || normalized?.district || normalized?.state || "").trim();
+      if (label) edition.region = label;
+    }
   }
   if (updates.timezone !== undefined) {
     edition.timezone = updates.timezone.trim();

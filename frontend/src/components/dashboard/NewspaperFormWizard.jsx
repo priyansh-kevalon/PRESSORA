@@ -14,25 +14,24 @@ import {
   updateNewspaper,
 } from "../../services/newspaperService.js";
 import { uploadMediaImage } from "../../services/mediaService.js";
+import { fetchIndiaStates, fetchIndiaDistricts, fetchLanguages } from "../../services/metaService.js";
+import {
+  FALLBACK_LANGUAGES,
+  applyDistributionUpdate,
+  buildNewspaperPayload,
+  coverageTypeOptions,
+  findMatchingLanguage,
+  languageLabel,
+  mapNewspaperToFormState,
+  slugifyNewspaper,
+} from "../../utils/bharatMeta.js";
 
 const STEPS = [
   { id: 1, label: "Basic Information" },
-  { id: 2, label: "Publication Details" },
+  { id: 2, label: "Publication & Coverage" },
   { id: 3, label: "Branding" },
   { id: 4, label: "Contact Information" },
   { id: 5, label: "Review & Save" },
-];
-
-const LANGUAGES = [
-  "English",
-  "Spanish",
-  "French",
-  "German",
-  "Hindi",
-  "Arabic",
-  "Portuguese",
-  "Japanese",
-  "Mandarin",
 ];
 
 const TIMEZONES = [
@@ -67,12 +66,7 @@ const DAYS = [
   "Sunday",
 ];
 
-const slugify = (val = "") =>
-  val
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+const slugify = slugifyNewspaper;
 
 const INITIAL_FORM = {
   name: "",
@@ -81,6 +75,8 @@ const INITIAL_FORM = {
   logo: "",
   coverImage: "",
   language: "English",
+  languageCode: "en",
+  supportedLanguages: [],
   timezone: "UTC",
   publicationFrequency: "Daily",
   publicationDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
@@ -92,6 +88,16 @@ const INITIAL_FORM = {
   website: "",
   address: "",
   status: "Active",
+  distribution: {
+    country: "India",
+    state: "",
+    stateCode: "",
+    district: "",
+    districtCode: "",
+    city: "",
+    coverageType: "",
+    areaLabel: "",
+  },
 };
 
 const NewspaperFormWizard = ({
@@ -100,46 +106,132 @@ const NewspaperFormWizard = ({
   onClose,
   onSaved,
 }) => {
-  const isEditing = Boolean(initialNewspaper?.id);
+  const editingId = initialNewspaper?.id || initialNewspaper?._id || "";
+  const isEditing = Boolean(editingId);
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(INITIAL_FORM);
   const [slugTouched, setSlugTouched] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [uploadingField, setUploadingField] = useState("");
+  const [states, setStates] = useState([]);
+  const [districts, setDistricts] = useState([]);
+  const [languages, setLanguages] = useState([]);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [districtsLoading, setDistrictsLoading] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setStep(1);
     setError("");
     if (initialNewspaper) {
-      setForm({
-        name: initialNewspaper.name || "",
-        slug: initialNewspaper.slug || "",
-        description: initialNewspaper.description || "",
-        logo: initialNewspaper.logo || "",
-        coverImage: initialNewspaper.coverImage || "",
-        language: initialNewspaper.language || "English",
-        timezone: initialNewspaper.timezone || "UTC",
-        publicationFrequency: initialNewspaper.publicationFrequency || "Daily",
-        publicationDays: Array.isArray(initialNewspaper.publicationDays)
-          ? initialNewspaper.publicationDays
-          : [],
-        primaryColor: initialNewspaper.primaryColor || "#0B132B",
-        secondaryColor: initialNewspaper.secondaryColor || "#1D4ED8",
-        publisherName: initialNewspaper.publisherName || "",
-        editorName: initialNewspaper.editorName || "",
-        contactEmail: initialNewspaper.contactEmail || "",
-        website: initialNewspaper.website || "",
-        address: initialNewspaper.address || "",
-        status: initialNewspaper.status || "Active",
-      });
+      setForm(mapNewspaperToFormState(initialNewspaper, INITIAL_FORM));
       setSlugTouched(true);
     } else {
-      setForm(INITIAL_FORM);
+      setForm(mapNewspaperToFormState(null, INITIAL_FORM));
       setSlugTouched(false);
     }
   }, [open, initialNewspaper]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const loadMeta = async () => {
+      setMetaLoading(true);
+      try {
+        const [statesRes, languagesRes] = await Promise.all([
+          fetchIndiaStates(),
+          fetchLanguages(),
+        ]);
+        if (cancelled) return;
+        setStates(statesRes?.data?.states || []);
+        setLanguages(languagesRes?.data?.languages || []);
+      } catch {
+        if (!cancelled) {
+          // keep fallback; do not block existing workflow
+          setStates([]);
+          setLanguages([]);
+        }
+      } finally {
+        if (!cancelled) setMetaLoading(false);
+      }
+    };
+    loadMeta();
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  // Resolve stateCode from state name when editing legacy/partial records after states load
+  useEffect(() => {
+    if (!open || !states.length) return;
+    setForm((prev) => {
+      const dist = prev.distribution || {};
+      if (dist.stateCode || !dist.state) return prev;
+      const matched = states.find(
+        (s) => String(s.name || "").toLowerCase() === String(dist.state).trim().toLowerCase()
+      );
+      if (!matched) return prev;
+      return {
+        ...prev,
+        distribution: {
+          ...dist,
+          state: matched.name,
+          stateCode: matched.code,
+        },
+      };
+    });
+  }, [open, states]);
+
+  // Resolve languageCode and supportedLanguages codes after languages load
+  useEffect(() => {
+    if (!open || !languages.length) return;
+    setForm((prev) => {
+      let next = prev;
+      if (!prev.languageCode && prev.language) {
+        const match = findMatchingLanguage(prev.language, languages);
+        if (match) {
+          next = { ...next, languageCode: match.code || "", language: match.name || prev.language };
+        }
+      }
+      if (Array.isArray(prev.supportedLanguages) && prev.supportedLanguages.length > 0) {
+        const normalizedSupported = prev.supportedLanguages.map((entry) => {
+          const matched = findMatchingLanguage(entry, languages);
+          return matched?.code || entry;
+        });
+        const uniqueSupported = Array.from(new Set(normalizedSupported));
+        if (uniqueSupported.join("|") !== prev.supportedLanguages.join("|")) {
+          next = { ...next, supportedLanguages: uniqueSupported };
+        }
+      }
+      return next;
+    });
+  }, [open, languages]);
+
+  useEffect(() => {
+    if (!open) return;
+    const stateCode = form.distribution?.stateCode;
+    if (!stateCode) {
+      setDistricts([]);
+      return;
+    }
+    let cancelled = false;
+    const loadDistricts = async () => {
+      setDistrictsLoading(true);
+      try {
+        const res = await fetchIndiaDistricts(stateCode);
+        if (!cancelled) setDistricts(res?.data?.districts || []);
+      } catch {
+        if (!cancelled) setDistricts([]);
+      } finally {
+        if (!cancelled) setDistrictsLoading(false);
+      }
+    };
+    loadDistricts();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, form.distribution?.stateCode]);
 
   if (!open) return null;
 
@@ -150,6 +242,36 @@ const NewspaperFormWizard = ({
         next.slug = slugify(value);
       }
       return next;
+    });
+    if (error) setError("");
+  };
+
+  const updateDistribution = (field, value) => {
+    setForm((prev) => ({
+      ...prev,
+      distribution: applyDistributionUpdate(prev.distribution, field, value, states, districts),
+    }));
+    if (error) setError("");
+  };
+
+  const handlePrimaryLanguageChange = (code) => {
+    const catalog = languages.length ? languages : FALLBACK_LANGUAGES;
+    const selected = findMatchingLanguage(code, catalog);
+    setForm((prev) => ({
+      ...prev,
+      languageCode: selected?.code || code,
+      language: selected?.name || prev.language || "",
+    }));
+    if (error) setError("");
+  };
+
+  const toggleSupportedLanguage = (code) => {
+    setForm((prev) => {
+      const exists = prev.supportedLanguages.includes(code);
+      const supportedLanguages = exists
+        ? prev.supportedLanguages.filter((c) => c !== code)
+        : [...prev.supportedLanguages, code];
+      return { ...prev, supportedLanguages };
     });
     if (error) setError("");
   };
@@ -208,6 +330,9 @@ const NewspaperFormWizard = ({
     if (currentStep === 2) {
       if (!form.language.trim()) return "Publication language is required.";
       if (!form.timezone.trim()) return "Timezone is required.";
+      if (form.distribution?.district && !form.distribution?.state) {
+        return "Select a state before selecting a district.";
+      }
     }
 
     if (currentStep === 3) {
@@ -259,27 +384,17 @@ const NewspaperFormWizard = ({
 
     setSubmitting(true);
     setError("");
-    const payload = {
-      ...form,
-      name: form.name.trim(),
-      slug: slugify(form.slug || form.name),
-      description: form.description.trim(),
-      logo: form.logo.trim(),
-      coverImage: form.coverImage.trim(),
-      language: form.language.trim(),
-      timezone: form.timezone.trim(),
-      publisherName: form.publisherName.trim(),
-      editorName: form.editorName.trim(),
-      contactEmail: form.contactEmail.trim(),
-      website: form.website.trim(),
-      address: form.address.trim(),
-    };
+    const payload = buildNewspaperPayload(form, {
+      states,
+      districts,
+      languages,
+    });
 
     try {
       const res = isEditing
-        ? await updateNewspaper(initialNewspaper.id, payload)
+        ? await updateNewspaper(editingId, payload)
         : await createNewspaper(payload);
-      onSaved?.(res?.data?.newspaper);
+      onSaved?.(res?.data?.newspaper || res?.newspaper);
       onClose();
     } catch (err) {
       setError(err.message || "Unable to save newspaper.");
@@ -506,102 +621,87 @@ const NewspaperFormWizard = ({
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <label
-                    htmlFor="np-language"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Language *
-                  </label>
-                  <select
-                    id="np-language"
-                    value={form.language}
-                    onChange={(e) => updateField("language", e.target.value)}
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]"
-                  >
-                    {LANGUAGES.map((lang) => (
-                      <option key={lang} value={lang}>
-                        {lang}
-                      </option>
-                    ))}
+                  <label htmlFor="np-country" className="block text-xs font-semibold text-slate-700">Country</label>
+                  <input id="np-country" type="text" value={form.distribution.country || "India"} onChange={(e) => updateDistribution("country", e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-[#0B132B]" />
+                </div>
+                <div>
+                  <label htmlFor="np-state" className="block text-xs font-semibold text-slate-700">State / UT</label>
+                  <select id="np-state" value={form.distribution.stateCode || ""} onChange={(e) => updateDistribution("stateCode", e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]">
+                    <option value="">Select state / UT</option>
+                    {states.map((s) => (<option key={s.code} value={s.code}>{s.name}</option>))}
                   </select>
                 </div>
-
                 <div>
-                  <label
-                    htmlFor="np-timezone"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Timezone *
-                  </label>
-                  <select
-                    id="np-timezone"
-                    value={form.timezone}
-                    onChange={(e) => updateField("timezone", e.target.value)}
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]"
-                  >
-                    {TIMEZONES.map((tz) => (
-                      <option key={tz} value={tz}>
-                        {tz}
-                      </option>
-                    ))}
+                  <label htmlFor="np-district" className="block text-xs font-semibold text-slate-700">District</label>
+                  <select id="np-district" value={form.distribution.district || ""} onChange={(e) => updateDistribution("district", e.target.value)} disabled={!form.distribution.stateCode || districtsLoading} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B] disabled:bg-slate-100">
+                    <option value="">{districtsLoading ? "Loading districts..." : "Select district"}</option>
+                    {districts.map((d) => (<option key={d.code} value={d.name}>{d.name}</option>))}
                   </select>
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <label
-                    htmlFor="np-frequency"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Publication Frequency
-                  </label>
-                  <select
-                    id="np-frequency"
-                    value={form.publicationFrequency}
-                    onChange={(e) =>
-                      updateField("publicationFrequency", e.target.value)
-                    }
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]"
-                  >
-                    {FREQUENCIES.map((freq) => (
-                      <option key={freq} value={freq}>
-                        {freq}
-                      </option>
+                  <label htmlFor="np-city" className="block text-xs font-semibold text-slate-700">City</label>
+                  <input id="np-city" type="text" value={form.distribution.city || ""} onChange={(e) => updateDistribution("city", e.target.value)} placeholder="e.g. Ahmedabad" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none" />
+                </div>
+                <div>
+                  <label htmlFor="np-area" className="block text-xs font-semibold text-slate-700">Area / Locality</label>
+                  <input id="np-area" type="text" value={form.distribution.areaLabel || ""} onChange={(e) => updateDistribution("areaLabel", e.target.value)} placeholder="e.g. Satellite" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none" />
+                </div>
+                <div>
+                  <label htmlFor="np-coverage" className="block text-xs font-semibold text-slate-700">Coverage Type</label>
+                  <select id="np-coverage" value={form.distribution.coverageType || ""} onChange={(e) => updateDistribution("coverageType", e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]">
+                    {coverageTypeOptions.map((opt) => (<option key={opt.value || "blank"} value={opt.value}>{opt.label}</option>))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="np-language" className="block text-xs font-semibold text-slate-700">Primary Language *</label>
+                  <select id="np-language" value={form.languageCode || ""} onChange={(e) => handlePrimaryLanguageChange(e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]">
+                    <option value="">{metaLoading ? "Loading languages..." : "Select language"}</option>
+                    {(languages.length ? languages : FALLBACK_LANGUAGES).map((lang) => (
+                      <option key={lang.code || lang.name} value={lang.code || ""}>{languageLabel(lang) || lang.name}</option>
                     ))}
+                  </select>
+                  {!languages.length && !metaLoading && <p className="mt-1 text-[11px] text-slate-500">Using fallback language list.</p>}
+                </div>
+                <div>
+                  <label htmlFor="np-timezone" className="block text-xs font-semibold text-slate-700">Timezone *</label>
+                  <select id="np-timezone" value={form.timezone} onChange={(e) => updateField("timezone", e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]">
+                    {TIMEZONES.map((tz) => (<option key={tz} value={tz}>{tz}</option>))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="np-frequency" className="block text-xs font-semibold text-slate-700">Publication Frequency</label>
+                  <select id="np-frequency" value={form.publicationFrequency} onChange={(e) => updateField("publicationFrequency", e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B]">
+                    {FREQUENCIES.map((fq) => (<option key={fq} value={fq}>{fq}</option>))}
                   </select>
                 </div>
               </div>
 
               <div>
-                <p className="text-xs font-semibold text-slate-700">
-                  Publication Days
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {DAYS.map((day) => {
-                    const active = form.publicationDays.includes(day);
+                <p className="text-xs font-semibold text-slate-700">Supported Languages (multi-select)</p>
+                <div className="mt-2 grid max-h-40 grid-cols-2 gap-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+                  {(languages.length ? languages : FALLBACK_LANGUAGES).map((lang) => {
+                    const code = lang.code || "";
+                    const checked = form.supportedLanguages.includes(code);
                     return (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => toggleDay(day)}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                          active
-                            ? "border-[#0B132B] bg-[#0B132B] text-white"
-                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {day}
-                      </button>
+                      <label key={code || lang.name} className="inline-flex items-center gap-2 text-[11px] text-slate-700">
+                        <input type="checkbox" checked={checked} onChange={() => toggleSupportedLanguage(code)} disabled={!code} className="h-3.5 w-3.5 rounded border-slate-300 text-[#0B132B]" />
+                        <span className="truncate">{languageLabel(lang) || lang.name}</span>
+                      </label>
                     );
                   })}
                 </div>
+                <p className="mt-1 text-[11px] text-slate-500">Selected: {form.supportedLanguages.length || 0}</p>
               </div>
 
               {isEditing && (
                 <div>
-                  <label
-                    htmlFor="np-status"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
+                  <label htmlFor="np-status" className="block text-xs font-semibold text-slate-700">
                     Publication Status
                   </label>
                   <select
@@ -616,6 +716,21 @@ const NewspaperFormWizard = ({
                   </select>
                 </div>
               )}
+
+              <div>
+                <p className="text-xs font-semibold text-slate-700">Publishing Days</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {DAYS.map((day) => {
+                    const checked = form.publicationDays.includes(day);
+                    return (
+                      <label key={day} className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-medium ${checked ? 'border-[#0B132B] bg-[#0B132B] text-white' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}>
+                        <input type="checkbox" checked={checked} onChange={() => toggleDay(day)} className="sr-only" />
+                        {day.slice(0, 3)}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 
@@ -815,22 +930,17 @@ const NewspaperFormWizard = ({
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 p-3.5">
-                  <p className="font-semibold text-slate-500 uppercase">
-                    Publication Schedule
-                  </p>
-                  <p className="mt-1.5 font-medium text-[#0B132B]">
-                    {form.language} · {form.publicationFrequency}
-                  </p>
-                  <p className="mt-0.5 text-slate-600">
-                    Timezone: {form.timezone}
-                  </p>
-                  <p className="mt-0.5 text-slate-600">
-                    Days: {form.publicationDays.join(", ") || "None selected"}
-                  </p>
+                                <div className="rounded-xl border border-slate-200 p-3.5">
+                  <p className="font-semibold text-slate-500 uppercase">Publication &amp; Coverage</p>
+                  <p className="mt-1.5 font-medium text-[#0B132B]">{form.language || "—"} • {form.publicationFrequency}</p>
+                  <p className="mt-0.5 text-slate-600">Timezone: {form.timezone}</p>
+                  <p className="mt-0.5 text-slate-600">Days: {form.publicationDays.join(", ") || "None selected"}</p>
+                  <p className="mt-0.5 text-slate-600">Coverage: {[form.distribution?.city, form.distribution?.district, form.distribution?.state, form.distribution?.country || "India"].filter(Boolean).join(", ") || "—"}</p>
+                  <p className="mt-0.5 text-slate-600">Type: {form.distribution?.coverageType || "—"}{form.distribution?.areaLabel ? ` • Area: ${form.distribution.areaLabel}` : ""}</p>
+                  <p className="mt-0.5 text-slate-600">Supported: {(form.supportedLanguages || []).map((code) => (languages.length ? languages : FALLBACK_LANGUAGES).find((l) => l.code === code)?.name || code).join(", ") || "—"}</p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 p-3.5">
+<div className="rounded-xl border border-slate-200 p-3.5">
                   <p className="font-semibold text-slate-500 uppercase">
                     Branding & Masthead
                   </p>

@@ -80,11 +80,24 @@ const editionSchema = new mongoose.Schema(
       trim: true,
       maxlength: [60, "Language cannot exceed 60 characters"],
     },
+    languageCode: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+      maxlength: [20, "Language code cannot exceed 20 characters"],
+    },
     region: {
       type: String,
       default: "National",
       trim: true,
       maxlength: [100, "Region cannot exceed 100 characters"],
+    },
+    distribution: {
+      state: { type: String, default: "", trim: true, maxlength: 120 },
+      district: { type: String, default: "", trim: true, maxlength: 120 },
+      city: { type: String, default: "", trim: true, maxlength: 120 },
+      areaLabel: { type: String, default: "", trim: true, maxlength: 160 },
     },
     timezone: {
       type: String,

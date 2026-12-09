@@ -17,6 +17,16 @@ import {
 } from "../services/newspaperService.js";
 import { createEdition } from "../services/editionService.js";
 import { fetchRecentArticles } from "../services/dashboardService.js";
+import { fetchIndiaStates, fetchIndiaDistricts, fetchLanguages } from "../services/metaService.js";
+import {
+  DEFAULT_EDITION_DISTRIBUTION,
+  FALLBACK_LANGUAGES,
+  applyEditionDistributionUpdate,
+  buildEditionPayload,
+  findMatchingLanguage,
+  formatEditionCoverageDisplay,
+  languageLabel,
+} from "../utils/bharatMeta.js";
 
 const STEPS = [
   { id: 1, label: "Select Newspaper" },
@@ -49,12 +59,19 @@ const CreateEditionPage = () => {
     new Date().toISOString().slice(0, 10)
   );
   const [language, setLanguage] = useState("English");
+  const [languageCode, setLanguageCode] = useState("en");
   const [region, setRegion] = useState("National");
+  const [distribution, setDistribution] = useState({ ...DEFAULT_EDITION_DISTRIBUTION });
   const [timezone, setTimezone] = useState("UTC");
   const [pageCount, setPageCount] = useState(8);
   const [selectedCategories, setSelectedCategories] = useState([]);
   const [selectedArticleIds, setSelectedArticleIds] = useState([]);
   const [articleSearch, setArticleSearch] = useState("");
+
+  const [statesMeta, setStatesMeta] = useState([]);
+  const [districtsMeta, setDistrictsMeta] = useState([]);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
+  const [districtsLoading, setDistrictsLoading] = useState(false);
 
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -125,12 +142,74 @@ const CreateEditionPage = () => {
 
   useEffect(() => {
     if (selectedNewspaper) {
-      setLanguage(selectedNewspaper.language || "English");
+      const matchedLang = findMatchingLanguage(
+        selectedNewspaper.languageCode || selectedNewspaper.language || "English",
+        languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES
+      );
+      setLanguage(selectedNewspaper.language || matchedLang?.name || "English");
+      setLanguageCode(selectedNewspaper.languageCode || matchedLang?.code || "en");
       setTimezone(selectedNewspaper.timezone || "UTC");
+      const npDist = selectedNewspaper.distribution || {};
+      setRegion(selectedNewspaper.region || npDist.state || "National");
+      setDistribution({
+        state: npDist.state || "",
+        district: npDist.district || "",
+        city: npDist.city || "",
+        areaLabel: npDist.areaLabel || "",
+      });
       loadCategoriesForNewspaper(selectedNewspaper.id);
       setSelectedArticleIds([]);
     }
-  }, [selectedNewspaper, loadCategoriesForNewspaper]);
+  }, [selectedNewspaper, loadCategoriesForNewspaper, languagesMeta]);
+
+  useEffect(() => {
+    if (!orgId) return;
+    let active = true;
+    Promise.all([fetchIndiaStates(), fetchLanguages()])
+      .then(([statesRes, languagesRes]) => {
+        if (!active) return;
+        setStatesMeta(statesRes?.data?.states || []);
+        setLanguagesMeta(languagesRes?.data?.languages || []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setStatesMeta([]);
+        setLanguagesMeta([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [orgId]);
+
+  useEffect(() => {
+    const stateVal = (distribution.state || "").trim();
+    if (!stateVal) {
+      setDistrictsMeta([]);
+      return;
+    }
+    const matchedState = statesMeta.find(
+      (s) =>
+        s.name === stateVal ||
+        s.code === stateVal ||
+        String(s.name || "").toLowerCase() === stateVal.toLowerCase()
+    );
+    const stateCode = matchedState?.code || stateVal;
+    let active = true;
+    setDistrictsLoading(true);
+    fetchIndiaDistricts(stateCode)
+      .then((res) => {
+        if (active) setDistrictsMeta(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setDistrictsMeta([]);
+      })
+      .finally(() => {
+        if (active) setDistrictsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [distribution.state, statesMeta]);
 
   const eligibleArticles = useMemo(() => {
     if (!selectedNewspaper) return [];
@@ -191,8 +270,30 @@ const CreateEditionPage = () => {
       if (!publicationDate) return "Publication date is required.";
       if (!language.trim()) return "Language is required.";
       if (!timezone.trim()) return "Timezone is required.";
+      if (distribution.district && !distribution.state) {
+        return "Select a state before selecting a district.";
+      }
     }
     return "";
+  };
+
+  const handleLanguageChange = (codeOrName) => {
+    const catalog = languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES;
+    const matched = findMatchingLanguage(codeOrName, catalog);
+    if (matched) {
+      setLanguageCode(matched.code);
+      setLanguage(matched.name);
+    } else {
+      setLanguageCode(codeOrName);
+    }
+    if (error) setError("");
+  };
+
+  const handleDistributionChange = (field, value) => {
+    setDistribution((prev) =>
+      applyEditionDistributionUpdate(prev, field, value, statesMeta, districtsMeta)
+    );
+    if (error) setError("");
   };
 
   const handleNext = () => {
@@ -209,19 +310,25 @@ const CreateEditionPage = () => {
     setSubmitting(true);
     setError("");
     try {
-      const res = await createEdition({
-        newspaperId: selectedNewspaperId,
-        name: name.trim(),
-        editionCode: editionCode.trim().toUpperCase(),
-        publicationDate,
-        language: language.trim(),
-        region: region.trim() || "National",
-        timezone: timezone.trim(),
-        pageCount: Number(pageCount) || 8,
-        categories: selectedCategories,
-        selectedArticleIds,
-      });
-      const created = res?.data?.edition;
+      const payload = buildEditionPayload(
+        {
+          newspaperId: selectedNewspaperId,
+          name,
+          editionCode,
+          publicationDate,
+          language,
+          languageCode,
+          region,
+          distribution,
+          timezone,
+          pageCount,
+          categories: selectedCategories,
+          selectedArticleIds,
+        },
+        { states: statesMeta, districts: districtsMeta, languages: languagesMeta }
+      );
+      const res = await createEdition(payload);
+      const created = res?.data?.edition || res?.edition;
       navigate(`/dashboard/editions/${created.id}`, { replace: true });
     } catch (err) {
       setError(err.message || "Unable to create edition.");
@@ -443,13 +550,116 @@ const CreateEditionPage = () => {
                     htmlFor="ed-lang"
                     className="block text-xs font-semibold text-slate-700"
                   >
-                    Language *
+                    Edition Language *
+                  </label>
+                  <select
+                    id="ed-lang"
+                    value={languageCode || ""}
+                    onChange={(e) => handleLanguageChange(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#0B132B]"
+                  >
+                    <option value="">Select edition language</option>
+                    {(languagesMeta.length ? languagesMeta : FALLBACK_LANGUAGES).map((lang) => (
+                      <option key={lang.code || lang.name} value={lang.code || lang.name}>
+                        {languageLabel(lang) || lang.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="ed-lang-code"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Language Code
                   </label>
                   <input
-                    id="ed-lang"
+                    id="ed-lang-code"
                     type="text"
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
+                    value={languageCode}
+                    onChange={(e) => setLanguageCode(e.target.value.toLowerCase())}
+                    placeholder="e.g. hi, gu, mr, en"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2 font-mono text-sm text-[#0B132B]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="ed-state"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    State / UT
+                  </label>
+                  <select
+                    id="ed-state"
+                    value={distribution.state}
+                    onChange={(e) => handleDistributionChange("state", e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#0B132B]"
+                  >
+                    <option value="">All / Not Specified</option>
+                    {statesMeta.map((st) => (
+                      <option key={st.code} value={st.name}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="ed-district"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    District
+                  </label>
+                  <select
+                    id="ed-district"
+                    value={distribution.district}
+                    disabled={!distribution.state || districtsLoading}
+                    onChange={(e) => handleDistributionChange("district", e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#0B132B] disabled:bg-slate-100 disabled:text-slate-400"
+                  >
+                    <option value="">
+                      {districtsLoading
+                        ? "Loading districts..."
+                        : distribution.state
+                          ? "All Districts / Not Specified"
+                          : "Select State First"}
+                    </option>
+                    {districtsMeta.map((dist) => (
+                      <option key={dist.code || dist.name} value={dist.name}>
+                        {dist.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="ed-city"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    City
+                  </label>
+                  <input
+                    id="ed-city"
+                    type="text"
+                    value={distribution.city}
+                    onChange={(e) => handleDistributionChange("city", e.target.value)}
+                    placeholder="e.g. Surat"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="ed-area"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Area / Locality Label
+                  </label>
+                  <input
+                    id="ed-area"
+                    type="text"
+                    value={distribution.areaLabel}
+                    onChange={(e) => handleDistributionChange("areaLabel", e.target.value)}
+                    placeholder="e.g. South Zone & Coastal"
                     className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B]"
                   />
                 </div>
@@ -469,7 +679,7 @@ const CreateEditionPage = () => {
                     className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B]"
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label
                     htmlFor="ed-tz"
                     className="block text-xs font-semibold text-slate-700"
@@ -623,9 +833,13 @@ const CreateEditionPage = () => {
                   </p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Schedule & Region</p>
+                  <p className="text-slate-500">Schedule, Language &amp; Coverage</p>
                   <p className="font-semibold text-[#0B132B]">
-                    {publicationDate} · {region} · {language} ({timezone})
+                    {publicationDate} · {language}
+                    {languageCode ? ` (${languageCode})` : ""} · {timezone}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    Coverage: {formatEditionCoverageDisplay({ distribution, region })} · Region: {region}
                   </p>
                 </div>
                 <div>

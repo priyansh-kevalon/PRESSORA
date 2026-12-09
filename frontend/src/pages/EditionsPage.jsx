@@ -8,6 +8,7 @@ import {
   Eye,
   FileText,
   Layers,
+  MapPin,
   Plus,
   Search,
 } from "lucide-react";
@@ -20,6 +21,12 @@ import {
   duplicateEdition,
   fetchEditions,
 } from "../services/editionService.js";
+import { fetchIndiaStates, fetchIndiaDistricts, fetchLanguages } from "../services/metaService.js";
+import {
+  buildEditionListParams,
+  extractEditionsListResponse,
+  formatEditionCoverageDisplay,
+} from "../utils/bharatMeta.js";
 import { hasRolePermission, PERMISSIONS } from "../utils/permissions.js";
 
 const STATUS_BADGE = {
@@ -75,6 +82,11 @@ const EditionsPage = () => {
   const [newspaperFilter, setNewspaperFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [languageFilter, setLanguageFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("");
+  const [statesMeta, setStatesMeta] = useState([]);
+  const [districtsMeta, setDistrictsMeta] = useState([]);
+  const [languagesMeta, setLanguagesMeta] = useState([]);
   const [page, setPage] = useState(1);
 
   const [loading, setLoading] = useState(true);
@@ -92,37 +104,76 @@ const EditionsPage = () => {
     setError("");
     try {
       const [edRes, npRes] = await Promise.all([
-        fetchEditions({
-          search,
-          newspaperId: newspaperFilter,
-          status: statusFilter,
-          language: languageFilter,
-          page,
-          limit: 10,
-        }),
+        fetchEditions(
+          buildEditionListParams({
+            search,
+            newspaperId: newspaperFilter,
+            status: statusFilter,
+            language: languageFilter,
+            state: stateFilter,
+            district: districtFilter,
+            page,
+            limit: 10,
+          })
+        ),
         fetchNewspapers({ limit: 50 }),
       ]);
-      setEditions(edRes?.data?.editions || []);
-      setStats(edRes?.data?.stats || {});
-      setPagination(
-        edRes?.data?.pagination || {
-          total: 0,
-          page: 1,
-          limit: 10,
-          totalPages: 1,
-        }
-      );
+      const parsed = extractEditionsListResponse(edRes);
+      setEditions(parsed.editions);
+      setStats(parsed.stats);
+      setPagination(parsed.pagination);
       setNewspapers(npRes?.data?.newspapers || []);
     } catch (err) {
       setError(err.message || "Failed to load editions.");
     } finally {
       setLoading(false);
     }
-  }, [orgId, search, newspaperFilter, statusFilter, languageFilter, page]);
+  }, [orgId, search, newspaperFilter, statusFilter, languageFilter, stateFilter, districtFilter, page]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!orgId) return;
+    let active = true;
+    Promise.all([fetchIndiaStates(), fetchLanguages()])
+      .then(([statesRes, languagesRes]) => {
+        if (!active) return;
+        setStatesMeta(statesRes?.data?.states || []);
+        setLanguagesMeta(languagesRes?.data?.languages || []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setStatesMeta([]);
+        setLanguagesMeta([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [orgId]);
+
+  useEffect(() => {
+    if (!stateFilter) {
+      setDistrictsMeta([]);
+      return;
+    }
+    const matchedState = statesMeta.find(
+      (s) => s.name === stateFilter || s.code === stateFilter
+    );
+    const stateCode = matchedState?.code || stateFilter;
+    let active = true;
+    fetchIndiaDistricts(stateCode)
+      .then((res) => {
+        if (active) setDistrictsMeta(res?.data?.districts || []);
+      })
+      .catch(() => {
+        if (active) setDistrictsMeta([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [stateFilter, statesMeta]);
 
   const handleDuplicate = async (edition) => {
     setBusyId(edition.id);
@@ -268,7 +319,7 @@ const EditionsPage = () => {
       )}
 
       {/* Search & Filters */}
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative">
           <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
           <input
@@ -328,9 +379,54 @@ const EditionsPage = () => {
           className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
         >
           <option value="">All Languages</option>
-          {(stats.languages || []).map((lang) => (
-            <option key={lang} value={lang}>
-              {lang}
+          {Array.from(
+            new Set([
+              ...(stats.languages || []),
+              ...languagesMeta.map((l) => l.name).filter(Boolean),
+            ])
+          )
+            .sort()
+            .map((lang) => (
+              <option key={lang} value={lang}>
+                {lang}
+              </option>
+            ))}
+        </select>
+
+        <select
+          aria-label="Filter by state"
+          value={stateFilter}
+          onChange={(e) => {
+            setStateFilter(e.target.value);
+            setDistrictFilter("");
+            setPage(1);
+          }}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B]"
+        >
+          <option value="">All States / UTs</option>
+          {statesMeta.map((st) => (
+            <option key={st.code} value={st.name}>
+              {st.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filter by district"
+          value={districtFilter}
+          disabled={!stateFilter}
+          onChange={(e) => {
+            setDistrictFilter(e.target.value);
+            setPage(1);
+          }}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B132B] disabled:bg-slate-100 disabled:text-slate-400"
+        >
+          <option value="">
+            {stateFilter ? "All Districts" : "Select State First"}
+          </option>
+          {districtsMeta.map((dist) => (
+            <option key={dist.code || dist.name} value={dist.name}>
+              {dist.name}
             </option>
           ))}
         </select>
@@ -353,12 +449,13 @@ const EditionsPage = () => {
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-          <table className="w-full min-w-[820px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[960px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500 uppercase">
                 <th className="px-4 py-3">Edition</th>
-                <th className="px-4 py-3">Newspaper</th>
-                <th className="px-4 py-3">Date & Region</th>
+                <th className="px-4 py-3">Newspaper &amp; Language</th>
+                <th className="px-4 py-3">Coverage (State / District)</th>
+                <th className="px-4 py-3">Date &amp; Timezone</th>
                 <th className="px-4 py-3">Articles</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
@@ -387,14 +484,30 @@ const EditionsPage = () => {
                     </td>
                     <td className="px-4 py-3.5 font-medium text-slate-700">
                       {ed.newspaper?.name || "—"}
-                      <p className="text-[11px] text-slate-500">{ed.language}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {ed.language || "English"}
+                        {ed.languageCode ? (
+                          <span className="ml-1 font-mono uppercase text-slate-400">
+                            ({ed.languageCode})
+                          </span>
+                        ) : null}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3.5 text-slate-600">
+                      <p className="inline-flex items-center gap-1 font-medium text-[#0B132B]">
+                        <MapPin className="h-3 w-3 shrink-0 text-[#2A9D8F]" />
+                        <span>{formatEditionCoverageDisplay(ed)}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {ed.region || "National"}
+                      </p>
                     </td>
                     <td className="px-4 py-3.5 text-slate-600">
                       <p className="font-mono">
                         {new Date(ed.publicationDate).toLocaleDateString()}
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        {ed.region} · {ed.timezone}
+                        {ed.timezone}
                       </p>
                     </td>
                     <td className="px-4 py-3.5 font-semibold text-[#0B132B]">

@@ -9,6 +9,7 @@ import {
   Globe,
   Layers,
   Mail,
+  MapPin,
   Palette,
   Plus,
   Settings,
@@ -24,6 +25,7 @@ import {
   updateNewspaper,
 } from "../services/newspaperService.js";
 import { hasRolePermission, PERMISSIONS } from "../utils/permissions.js";
+import { formatSupportedLanguagesDisplay } from "../utils/bharatMeta.js";
 
 const TABS = [
   { id: "overview", label: "Overview", icon: Layers },
@@ -87,7 +89,9 @@ const NewspaperDetailsPage = () => {
     setError("");
     try {
       const res = await fetchNewspaperDetails(newspaperId);
-      const data = res?.data;
+      const data = res?.data && typeof res.data === "object" && !res.data.newspaper
+        ? res.data.data || res.data
+        : res?.data || res;
       setDetails(data);
       const np = data?.newspaper;
       if (np) {
@@ -345,15 +349,20 @@ const NewspaperDetailsPage = () => {
 
               <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
                 <div>
-                  <dt className="text-slate-500">Language</dt>
+                  <dt className="text-slate-500">Primary Language</dt>
                   <dd className="mt-0.5 font-semibold text-[#0B132B]">
-                    {np.language}
+                    {np.language || "—"}
+                    {np.languageCode ? (
+                      <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500 uppercase">
+                        ({np.languageCode})
+                      </span>
+                    ) : null}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-slate-500">Frequency</dt>
                   <dd className="mt-0.5 font-semibold text-[#0B132B]">
-                    {np.publicationFrequency}
+                    {np.publicationFrequency || "—"}
                   </dd>
                 </div>
                 <div>
@@ -389,6 +398,73 @@ const NewspaperDetailsPage = () => {
                   )}
                 </div>
               </dl>
+
+              {/* Coverage & Multilingual Details */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-500 uppercase">
+                  <MapPin className="h-3.5 w-3.5 text-[#2A9D8F]" />
+                  <span>Geographic Coverage &amp; Multilingual Support</span>
+                </h3>
+                <dl className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <dt className="text-slate-500">Country</dt>
+                    <dd className="mt-0.5 font-semibold text-[#0B132B]">
+                      {np.distribution?.country || "Not specified"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">State / UT</dt>
+                    <dd className="mt-0.5 font-semibold text-[#0B132B]">
+                      {np.distribution?.state || np.region || "Not specified"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">District</dt>
+                    <dd className="mt-0.5 font-semibold text-[#0B132B]">
+                      {np.distribution?.district || "Not specified"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">City</dt>
+                    <dd className="mt-0.5 font-semibold text-[#0B132B]">
+                      {np.distribution?.city || "Not specified"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">Area Label</dt>
+                    <dd className="mt-0.5 font-semibold text-[#0B132B]">
+                      {np.distribution?.areaLabel || "Not specified"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">Coverage Type</dt>
+                    <dd className="mt-0.5 font-semibold capitalize text-[#0B132B]">
+                      {np.distribution?.coverageType || "Not specified"}
+                    </dd>
+                  </div>
+                  <div className="col-span-2 sm:col-span-3">
+                    <dt className="text-slate-500">Supported Languages</dt>
+                    <dd className="mt-1">
+                      {formatSupportedLanguagesDisplay(np).length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {formatSupportedLanguagesDisplay(np).map((langName) => (
+                            <span
+                              key={langName}
+                              className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#0B132B]"
+                            >
+                              {langName}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="font-semibold text-slate-600">
+                          {np.language ? `${np.language} (Primary only)` : "Not specified"}
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
             </div>
 
             <div className="space-y-4 lg:col-span-6">

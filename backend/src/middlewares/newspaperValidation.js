@@ -7,6 +7,58 @@ import {
 } from "../models/Newspaper.js";
 import { CATEGORY_STATUSES } from "../models/NewspaperCategory.js";
 import { EDITION_STATUSES } from "../models/Edition.js";
+import { normalizeLanguageCode, getLanguageByCode } from "../utils/languageUtils.js";
+import { validateStateDistrict, findIndiaState } from "../utils/indiaGeoUtils.js";
+
+const COVERAGE_TYPES = ["", "national", "state", "district", "city", "local"];
+
+const optionalLanguageCodeField = (path) =>
+  body(path)
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ max: 20 })
+    .withMessage("Language code cannot exceed 20 characters")
+    .bail()
+    .custom((value) => {
+      const normalized = normalizeLanguageCode(value);
+      if (!normalized || !getLanguageByCode(normalized)) {
+        throw new Error("Language code is not supported");
+      }
+      return true;
+    });
+
+const validateDistributionFields = (prefix = "distribution") => [
+  body(prefix).optional().isObject().withMessage(`${prefix} must be an object`),
+  body(`${prefix}.country`).optional({ checkFalsy: true }).trim().isLength({ max: 80 }).withMessage("Country cannot exceed 80 characters"),
+  body(`${prefix}.state`).optional({ checkFalsy: true }).trim().isLength({ max: 120 }).withMessage("State cannot exceed 120 characters"),
+  body(`${prefix}.stateCode`).optional({ checkFalsy: true }).trim().isLength({ max: 20 }).withMessage("State code cannot exceed 20 characters"),
+  body(`${prefix}.district`).optional({ checkFalsy: true }).trim().isLength({ max: 120 }).withMessage("District cannot exceed 120 characters"),
+  body(`${prefix}.districtCode`).optional({ checkFalsy: true }).trim().isLength({ max: 40 }).withMessage("District code cannot exceed 40 characters"),
+  body(`${prefix}.city`).optional({ checkFalsy: true }).trim().isLength({ max: 120 }).withMessage("City cannot exceed 120 characters"),
+  body(`${prefix}.coverageType`).optional({ checkFalsy: true }).trim().isIn(COVERAGE_TYPES).withMessage(`coverageType must be one of: ${COVERAGE_TYPES.filter(Boolean).join(", ")}`),
+  body(`${prefix}.areaLabel`).optional({ checkFalsy: true }).trim().isLength({ max: 160 }).withMessage("Area label cannot exceed 160 characters"),
+  body(prefix).optional().custom((dist) => {
+    if (!dist || typeof dist !== "object") return true;
+    const state = (dist.state || dist.stateCode || "").trim();
+    const district = (dist.district || "").trim();
+    if (district && !state) {
+      throw new Error("State is required when district is provided");
+    }
+    if (state) {
+      const stateObj = findIndiaState({ code: dist.stateCode, name: dist.state, slug: dist.state });
+      if (!stateObj) {
+        throw new Error("Invalid state/UT");
+      }
+      if (district) {
+        const result = validateStateDistrict({ stateCode: stateObj.code, districtName: district });
+        if (!result.valid) {
+          throw new Error("District does not belong to the selected state/UT");
+        }
+      }
+    }
+    return true;
+  }),
+];
 
 const isValidMediaPathOrUrl = (value) => {
   if (!value) return true;
@@ -134,6 +186,12 @@ export const validateCreateNewspaper = [
     .optional()
     .isIn(Object.values(NEWSPAPER_STATUSES))
     .withMessage(`Status must be one of: ${Object.values(NEWSPAPER_STATUSES).join(", ")}`),
+  optionalLanguageCodeField("languageCode"),
+  body("supportedLanguages").optional().isArray().withMessage("supportedLanguages must be an array"),
+  body("supportedLanguages.*.code").optional({ checkFalsy: true }).trim().isLength({ max: 20 }).withMessage("supportedLanguages code cannot exceed 20 characters"),
+  body("supportedLanguages.*.name").optional({ checkFalsy: true }).trim().isLength({ max: 60 }).withMessage("supportedLanguages name cannot exceed 60 characters"),
+  body("supportedLanguages.*.script").optional({ checkFalsy: true }).trim().isLength({ max: 60 }).withMessage("supportedLanguages script cannot exceed 60 characters"),
+  ...validateDistributionFields("distribution"),
   handleValidationErrors,
 ];
 
@@ -186,6 +244,12 @@ export const validateUpdateNewspaper = [
   body("primaryColor").optional().trim().matches(/^#[0-9A-Fa-f]{6}$/),
   body("secondaryColor").optional().trim().matches(/^#[0-9A-Fa-f]{6}$/),
   body("status").optional().isIn(Object.values(NEWSPAPER_STATUSES)),
+  optionalLanguageCodeField("languageCode"),
+  body("supportedLanguages").optional().isArray().withMessage("supportedLanguages must be an array"),
+  body("supportedLanguages.*.code").optional({ checkFalsy: true }).trim().isLength({ max: 20 }).withMessage("supportedLanguages code cannot exceed 20 characters"),
+  body("supportedLanguages.*.name").optional({ checkFalsy: true }).trim().isLength({ max: 60 }).withMessage("supportedLanguages name cannot exceed 60 characters"),
+  body("supportedLanguages.*.script").optional({ checkFalsy: true }).trim().isLength({ max: 60 }).withMessage("supportedLanguages script cannot exceed 60 characters"),
+  ...validateDistributionFields("distribution"),
   handleValidationErrors,
 ];
 
@@ -289,6 +353,27 @@ export const validateCreateEdition = [
     .optional()
     .isInt({ min: 1, max: 500 })
     .withMessage("Page count must be between 1 and 500"),
+  optionalLanguageCodeField("languageCode"),
+  body("distribution").optional().isObject().withMessage("distribution must be an object"),
+  body("distribution.state").optional({ checkFalsy: true }).trim().isLength({ max: 120 }),
+  body("distribution.district").optional({ checkFalsy: true }).trim().isLength({ max: 120 }),
+  body("distribution.city").optional({ checkFalsy: true }).trim().isLength({ max: 120 }),
+  body("distribution.areaLabel").optional({ checkFalsy: true }).trim().isLength({ max: 160 }),
+  body("distribution").optional().custom((dist) => {
+    if (!dist || typeof dist !== "object") return true;
+    const state = (dist.state || "").trim();
+    const district = (dist.district || "").trim();
+    if (district && !state) throw new Error("State is required when district is provided");
+    if (state) {
+      const stateObj = findIndiaState({ name: state, code: state, slug: state });
+      if (!stateObj) throw new Error("Invalid state/UT");
+      if (district) {
+        const result = validateStateDistrict({ stateCode: stateObj.code, districtName: district });
+        if (!result.valid) throw new Error("District does not belong to the selected state/UT");
+      }
+    }
+    return true;
+  }),
   handleValidationErrors,
 ];
 
@@ -313,6 +398,27 @@ export const validateUpdateEdition = [
     .optional()
     .isIn(Object.values(EDITION_STATUSES))
     .withMessage(`Status must be one of: ${Object.values(EDITION_STATUSES).join(", ")}`),
+  optionalLanguageCodeField("languageCode"),
+  body("distribution").optional().isObject().withMessage("distribution must be an object"),
+  body("distribution.state").optional({ checkFalsy: true }).trim().isLength({ max: 120 }),
+  body("distribution.district").optional({ checkFalsy: true }).trim().isLength({ max: 120 }),
+  body("distribution.city").optional({ checkFalsy: true }).trim().isLength({ max: 120 }),
+  body("distribution.areaLabel").optional({ checkFalsy: true }).trim().isLength({ max: 160 }),
+  body("distribution").optional().custom((dist) => {
+    if (!dist || typeof dist !== "object") return true;
+    const state = (dist.state || "").trim();
+    const district = (dist.district || "").trim();
+    if (district && !state) throw new Error("State is required when district is provided");
+    if (state) {
+      const stateObj = findIndiaState({ name: state, code: state, slug: state });
+      if (!stateObj) throw new Error("Invalid state/UT");
+      if (district) {
+        const result = validateStateDistrict({ stateCode: stateObj.code, districtName: district });
+        if (!result.valid) throw new Error("District does not belong to the selected state/UT");
+      }
+    }
+    return true;
+  }),
   handleValidationErrors,
 ];
 

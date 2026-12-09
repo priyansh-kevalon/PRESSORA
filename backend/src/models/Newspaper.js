@@ -75,6 +75,38 @@ const newspaperSchema = new mongoose.Schema(
       trim: true,
       maxlength: [60, "Language cannot exceed 60 characters"],
     },
+    languageCode: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+      maxlength: [20, "Language code cannot exceed 20 characters"],
+    },
+    supportedLanguages: {
+      type: [
+        {
+          code: { type: String, default: "", trim: true, lowercase: true, maxlength: 20 },
+          name: { type: String, default: "", trim: true, maxlength: 60 },
+          script: { type: String, default: "", trim: true, maxlength: 60 },
+        },
+      ],
+      default: [],
+    },
+    distribution: {
+      country: { type: String, default: "", trim: true, maxlength: 80 },
+      state: { type: String, default: "", trim: true, maxlength: 120 },
+      stateCode: { type: String, default: "", trim: true, uppercase: true, maxlength: 20 },
+      district: { type: String, default: "", trim: true, maxlength: 120 },
+      districtCode: { type: String, default: "", trim: true, maxlength: 40 },
+      city: { type: String, default: "", trim: true, maxlength: 120 },
+      coverageType: {
+        type: String,
+        enum: ["", "national", "state", "district", "city", "local"],
+        default: "",
+        trim: true,
+      },
+      areaLabel: { type: String, default: "", trim: true, maxlength: 160 },
+    },
     timezone: {
       type: String,
       required: [true, "Timezone is required"],
@@ -172,6 +204,24 @@ newspaperSchema.methods.toSafeObject = function toSafeObject() {
     logo: this.logo || "",
     coverImage: this.coverImage || "",
     language: this.language,
+    languageCode: this.languageCode || "",
+    supportedLanguages: Array.isArray(this.supportedLanguages)
+      ? this.supportedLanguages.map((l) => ({
+          code: l?.code || "",
+          name: l?.name || "",
+          script: l?.script || "",
+        }))
+      : [],
+    distribution: {
+      country: this.distribution?.country || "",
+      state: this.distribution?.state || "",
+      stateCode: this.distribution?.stateCode || "",
+      district: this.distribution?.district || "",
+      districtCode: this.distribution?.districtCode || "",
+      city: this.distribution?.city || "",
+      coverageType: this.distribution?.coverageType || "",
+      areaLabel: this.distribution?.areaLabel || "",
+    },
     timezone: this.timezone,
     publicationFrequency: this.publicationFrequency,
     publicationDays: Array.isArray(this.publicationDays) ? this.publicationDays : [],
