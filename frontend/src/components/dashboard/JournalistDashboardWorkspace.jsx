@@ -632,6 +632,7 @@ const JournalistDashboardWorkspace = ({
         articles={filteredMyRecentArticles}
         role="Journalist"
         currentUserId={currentUserId}
+        newspapersById={newspapersById}
         hasOrganization={hasOrganization}
         onWorkflowAction={onWorkflowAction}
         busyArticleId={busyArticleId}

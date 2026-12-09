@@ -332,3 +332,105 @@ test("4. RecentArticlesTable & AiArticleEditorPanel render Bharat languages, geo
   assert.match(htmlAiEditor, /value="Tamil"/);
 });
 
+test("5. AiArticleEditorPanel applies dir='rtl' for Arabic/Urdu and dir='ltr' for English/Gujarati, while RecentArticlesTable shows populated newspaper region without newspapersById", () => {
+  for (const rtlLang of ["Arabic", "Urdu"]) {
+    const rtlHtml = renderToStaticMarkup(
+      React.createElement(AiArticleEditorPanel, {
+        draft: {
+          title: "RTL Headline",
+          summary: "RTL Summary",
+          content: "RTL Content",
+          language: rtlLang,
+          section: "World",
+          seoMetadata: {},
+          featuredImage: {},
+          aiMetadata: {},
+          translations: [],
+        },
+        onChangeDraft: () => {},
+        newspapers: [],
+        categories: [],
+      })
+    );
+    const rtlMatches = rtlHtml.match(/dir="rtl"/g) || [];
+    assert.ok(
+      rtlMatches.length >= 3,
+      `Expected Headline, Summary, and Body inputs to have dir="rtl" for ${rtlLang}`
+    );
+  }
+
+  for (const ltrLang of ["English", "Gujarati"]) {
+    const ltrHtml = renderToStaticMarkup(
+      React.createElement(AiArticleEditorPanel, {
+        draft: {
+          title: "LTR Headline",
+          summary: "LTR Summary",
+          content: "LTR Content",
+          language: ltrLang,
+          section: "General",
+          seoMetadata: {},
+          featuredImage: {},
+          aiMetadata: {},
+          translations: [],
+        },
+        onChangeDraft: () => {},
+        newspapers: [],
+        categories: [],
+      })
+    );
+    assert.doesNotMatch(ltrHtml, /dir="rtl"/);
+    assert.match(ltrHtml, /dir="ltr"/);
+  }
+
+  // Review Queue style: RecentArticlesTable called WITHOUT newspapersById relies on populated article.newspaper.distribution
+  const queueHtml = renderToStaticMarkup(
+    React.createElement(RecentArticlesTable, {
+      articles: [
+        {
+          id: "art-gj-populated",
+          title: "Gujarat Tech Corridor",
+          section: "Technology",
+          language: "English",
+          newspaper: {
+            id: "np-gj-1",
+            name: "Gujarat Daily Samachar",
+            slug: "gujarat-daily-samachar",
+            region: "",
+            distribution: { state: "Gujarat", district: "Ahmedabad", districtCode: "ahmedabad" },
+          },
+          status: "Submitted",
+          workflowVersion: 1,
+          revisionNumber: 1,
+          author: { id: "u-admin", fullName: "Admin User" },
+          updatedAt: "2026-12-09T00:00:00Z",
+        },
+        {
+          id: "art-unassigned-region",
+          title: "Unregionalized Paper Story",
+          section: "General",
+          language: "English",
+          newspaper: {
+            id: "np-plain",
+            name: "Plain Daily",
+            slug: "plain-daily",
+            region: "",
+            distribution: {},
+          },
+          status: "Submitted",
+          workflowVersion: 1,
+          revisionNumber: 1,
+          author: { id: "u-admin", fullName: "Admin User" },
+          updatedAt: "2026-12-09T00:00:00Z",
+        },
+      ],
+      role: "Editor",
+      currentUserId: "u-editor",
+      hasOrganization: true,
+      onWorkflowAction: () => {},
+    })
+  );
+
+  assert.match(queueHtml, /Ahmedabad, Gujarat/);
+  assert.match(queueHtml, /Plain Daily \(All Regions\)/);
+  assert.doesNotMatch(queueHtml, /Gujarat Daily Samachar \(All Regions\)/);
+});

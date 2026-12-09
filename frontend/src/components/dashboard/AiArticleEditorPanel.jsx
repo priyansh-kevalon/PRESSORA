@@ -25,6 +25,7 @@ import {
   FALLBACK_LANGUAGES,
   buildDynamicLanguageOptions,
   languageLabel,
+  resolveLanguageMetadata,
   resolveLanguageSelection,
 } from "../../utils/bharatMeta.js";
 
@@ -42,6 +43,10 @@ const AiArticleEditorPanel = ({
         includeLegacy: [draft.language],
       }),
     [languages, draft.language]
+  );
+  const activeLangMeta = useMemo(
+    () => resolveLanguageMetadata(draft.language || "English", languageOptions),
+    [draft.language, languageOptions]
   );
   const [saving, setSaving] = useState(false);
   const [dupChecking, setDupChecking] = useState(false);
@@ -244,8 +249,11 @@ const AiArticleEditorPanel = ({
       )}
 
       {previewMode ? (
-        <article className="mt-4 space-y-4 rounded-xl border border-slate-200 bg-slate-50/50 p-5">
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        <article
+          dir={activeLangMeta.direction}
+          className="mt-4 space-y-4 rounded-xl border border-slate-200 bg-slate-50/50 p-5"
+        >
+          <div dir="ltr" className="flex flex-wrap items-center gap-2 text-[11px]">
             <span className="rounded bg-[#0B132B] px-2 py-0.5 font-semibold text-white">
               {draft.section || "General"}
             </span>
@@ -283,7 +291,10 @@ const AiArticleEditorPanel = ({
             {draft.content || "No article body content drafted yet."}
           </div>
           {draft.sourceInfo?.attribution && (
-            <p className="border-t border-slate-200 pt-3 text-xs text-slate-500">
+            <p
+              dir="ltr"
+              className="border-t border-slate-200 pt-3 text-xs text-slate-500"
+            >
               Attribution: {draft.sourceInfo.attribution}
               {draft.sourceInfo.url ? ` (${draft.sourceInfo.url})` : ""}
             </p>
@@ -301,6 +312,7 @@ const AiArticleEditorPanel = ({
             <input
               id="editor-headline"
               type="text"
+              dir={activeLangMeta.direction}
               value={draft.title || ""}
               onChange={(e) => updateField("title", e.target.value)}
               placeholder="Enter or generate headline..."
@@ -380,6 +392,7 @@ const AiArticleEditorPanel = ({
             </label>
             <textarea
               rows={2}
+              dir={activeLangMeta.direction}
               value={draft.summary || ""}
               onChange={(e) => updateField("summary", e.target.value)}
               placeholder="Concise editorial summary..."
@@ -393,6 +406,7 @@ const AiArticleEditorPanel = ({
             </label>
             <textarea
               rows={8}
+              dir={activeLangMeta.direction}
               value={draft.content || ""}
               onChange={(e) => updateField("content", e.target.value)}
               placeholder="Article paragraphs..."

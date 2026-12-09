@@ -1274,3 +1274,91 @@ test("9. Article language and languageCode persistence, normalization, update & 
   assert.equal(persistedAfterInvalid.languageCode, "hi");
 });
 
+test("10. Newspaper distribution persists districtCode ('ahmedabad') and article/dashboard lists return populated newspaper region & distribution", async () => {
+  const createPaperRes = await adminAClient.request(
+    "POST",
+    "/api/newspapers",
+    {
+      name: "Gujarat Daily Samachar Polish",
+      language: "Gujarati",
+      languageCode: "gu",
+      supportedLanguages: [{ code: "gu", name: "Gujarati", script: "Gujarati" }],
+      timezone: "Asia/Kolkata",
+      distribution: {
+        country: "India",
+        state: "Gujarat",
+        stateCode: "GJ",
+        district: "Ahmedabad",
+        districtCode: "",
+        city: "Ahmedabad",
+        coverageType: "district",
+      },
+    },
+    hOrgA()
+  );
+  assert.equal(createPaperRes.status, 201);
+  const createdPaper = createPaperRes.body.data.newspaper;
+  assert.equal(createdPaper.distribution.district, "Ahmedabad");
+  assert.equal(createdPaper.distribution.districtCode, "ahmedabad");
+
+  const dbPaper = await Newspaper.findById(createdPaper.id).lean();
+  assert.equal(dbPaper.distribution.districtCode, "ahmedabad");
+
+  const createArtRes = await j1Client.request(
+    "POST",
+    "/api/articles",
+    {
+      title: "Ahmedabad Region Populated Story",
+      summary: "Verifies newspaper distribution in Review Queue and Dashboard.",
+      content: "Full story copy for Ahmedabad regional display verification.",
+      newspaperId: createdPaper.id,
+      language: "English",
+      languageCode: "en",
+      status: ARTICLE_STATUSES.SUBMITTED,
+    },
+    hOrgA()
+  );
+  assert.equal(createArtRes.status, 201);
+  const artId = createArtRes.body.data.article.id;
+
+  // Editor Review Queue / GET /api/articles includes populated newspaper distribution
+  const editorListRes = await editorA1Client.request(
+    "GET",
+    "/api/articles?status=Submitted",
+    null,
+    hOrgA()
+  );
+  assert.equal(editorListRes.status, 200);
+  const listed = editorListRes.body.data.articles.find((a) => a.id === artId);
+  assert.ok(listed, "Submitted article should appear in editor article list");
+  assert.equal(listed.newspaper.name, "Gujarat Daily Samachar Polish");
+  assert.equal(listed.newspaper.distribution.state, "Gujarat");
+  assert.equal(listed.newspaper.distribution.district, "Ahmedabad");
+  assert.equal(listed.newspaper.distribution.districtCode, "ahmedabad");
+
+  // Dashboard recent articles also includes populated newspaper distribution while maintaining Journalist author scoping
+  const j1RecentRes = await j1Client.request(
+    "GET",
+    "/api/dashboard/recent-articles?limit=20",
+    null,
+    hOrgA()
+  );
+  assert.equal(j1RecentRes.status, 200);
+  const j1RecentItem = j1RecentRes.body.data.articles.find((a) => a.id === artId);
+  assert.ok(j1RecentItem);
+  assert.equal(j1RecentItem.newspaper.distribution.state, "Gujarat");
+  assert.equal(j1RecentItem.newspaper.distribution.district, "Ahmedabad");
+
+  const j2RecentRes = await j2Client.request(
+    "GET",
+    "/api/dashboard/recent-articles?limit=20",
+    null,
+    hOrgA()
+  );
+  assert.equal(j2RecentRes.status, 200);
+  assert.equal(
+    j2RecentRes.body.data.articles.some((a) => a.id === artId),
+    false,
+    "Journalist 2 must not see Journalist 1 recent article"
+  );
+});

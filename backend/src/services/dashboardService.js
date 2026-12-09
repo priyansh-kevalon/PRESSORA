@@ -260,7 +260,7 @@ export const fetchRecentArticles = async ({
     .populate("author", "fullName email")
     .populate("reviewedBy", "fullName")
     .populate("assignedReviewer", "fullName email")
-    .populate("newspaper", "name slug")
+    .populate("newspaper", "name slug region distribution")
     .populate("category", "name slug")
     .sort({ updatedAt: -1 })
     .limit(safeLimit);
@@ -277,7 +277,26 @@ export const fetchRecentArticles = async ({
       workflowVersion: doc.workflowVersion ?? 0,
       revisionNumber: doc.revisionNumber ?? 1,
       newspaper: doc.newspaper
-        ? { id: doc.newspaper._id.toString(), name: doc.newspaper.name, slug: doc.newspaper.slug }
+        ? {
+            id: doc.newspaper._id.toString(),
+            name: doc.newspaper.name,
+            slug: doc.newspaper.slug,
+            ...(doc.newspaper.region !== undefined ? { region: doc.newspaper.region || "" } : {}),
+            ...(doc.newspaper.distribution
+              ? {
+                  distribution: {
+                    country: doc.newspaper.distribution.country || "",
+                    state: doc.newspaper.distribution.state || "",
+                    stateCode: doc.newspaper.distribution.stateCode || "",
+                    district: doc.newspaper.distribution.district || "",
+                    districtCode: doc.newspaper.distribution.districtCode || "",
+                    city: doc.newspaper.distribution.city || "",
+                    coverageType: doc.newspaper.distribution.coverageType || "",
+                    areaLabel: doc.newspaper.distribution.areaLabel || "",
+                  },
+                }
+              : {}),
+          }
         : null,
       category: doc.category
         ? { id: doc.category._id.toString(), name: doc.category.name, slug: doc.category.slug }

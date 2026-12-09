@@ -370,3 +370,62 @@ test("6. NewspaperFormWizard renders create and edit dialogs cleanly without run
   assert.match(editHtml, /Edit Gujarat Samachar/);
 });
 
+test("7. Slug-only district metadata persists districtCode ('ahmedabad') and wizard options avoid undefined React keys", async () => {
+  const states = [{ code: "GJ", name: "Gujarat", slug: "gujarat" }];
+  const slugOnlyDistricts = [
+    { name: "Ahmedabad", slug: "ahmedabad" },
+    { name: "Surat", slug: "surat" },
+  ];
+
+  let dist = applyDistributionUpdate(
+    { country: "India", state: "Gujarat", stateCode: "GJ", district: "", districtCode: "" },
+    "district",
+    "Ahmedabad",
+    states,
+    slugOnlyDistricts
+  );
+  assert.equal(dist.district, "Ahmedabad");
+  assert.equal(dist.districtCode, "ahmedabad");
+
+  const payload = buildNewspaperPayload(
+    {
+      name: "Ahmedabad Mirror Test",
+      language: "Gujarati",
+      languageCode: "gu",
+      supportedLanguages: ["gu"],
+      timezone: "Asia/Kolkata",
+      distribution: { ...dist, districtCode: "" },
+    },
+    { states, districts: slugOnlyDistricts, languages: FALLBACK_LANGUAGES }
+  );
+  assert.equal(payload.distribution.district, "Ahmedabad");
+  assert.equal(payload.distribution.districtCode, "ahmedabad");
+
+  // Matching by slug stored in districtCode also resolves district name cleanly
+  const matchedBySlugPayload = buildNewspaperPayload(
+    {
+      name: "Ahmedabad Slug Match",
+      language: "Gujarati",
+      languageCode: "gu",
+      supportedLanguages: ["gu"],
+      timezone: "Asia/Kolkata",
+      distribution: {
+        country: "India",
+        state: "Gujarat",
+        stateCode: "GJ",
+        district: "",
+        districtCode: "ahmedabad",
+      },
+    },
+    { states, districts: slugOnlyDistricts, languages: FALLBACK_LANGUAGES }
+  );
+  assert.equal(matchedBySlugPayload.distribution.district, "Ahmedabad");
+  assert.equal(matchedBySlugPayload.distribution.districtCode, "ahmedabad");
+
+  const fs = await import("node:fs");
+  const wizardSource = fs.readFileSync(
+    path.join(frontendRoot, "src/components/dashboard/NewspaperFormWizard.jsx"),
+    "utf8"
+  );
+  assert.match(wizardSource, /key=\{d\.code \|\| d\.slug \|\| d\.name\}/);
+});

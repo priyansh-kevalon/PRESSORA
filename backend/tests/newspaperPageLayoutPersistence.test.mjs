@@ -11,7 +11,9 @@ import Edition from "../src/models/Edition.js";
 import Article from "../src/models/Article.js";
 import NewspaperPage from "../src/models/NewspaperPage.js";
 
-const TEST_DB_URI = "mongodb://127.0.0.1:27017/pressora_page_layout_persist_test";
+const TEST_DB_URI =
+  process.env.TEST_MONGODB_URI ||
+  "mongodb://127.0.0.1:27017/pressora_page_layout_persist_test";
 const TEST_PASS = "PagePersistTest#2026!";
 
 let server;

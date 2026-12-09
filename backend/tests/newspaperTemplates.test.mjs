@@ -12,7 +12,9 @@ import Article from "../src/models/Article.js";
 import NewspaperTemplate from "../src/models/NewspaperTemplate.js";
 import { BUILT_IN_NEWSPAPER_TEMPLATES } from "../src/data/builtInNewspaperTemplates.js";
 
-const TEST_DB_URI = "mongodb://127.0.0.1:27017/pressora_templates_test";
+const TEST_DB_URI =
+  process.env.TEST_MONGODB_URI ||
+  "mongodb://127.0.0.1:27017/pressora_templates_test";
 const TEST_PASS = "TemplatesTest#2026!";
 
 let server;

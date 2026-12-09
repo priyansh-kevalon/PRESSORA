@@ -69,7 +69,9 @@ const normalizeDistribution = (input, { partial = false } = {}) => {
     state: stateObj?.name || (partial ? undefined : ""),
     stateCode: stateObj?.code || (partial ? undefined : ""),
     district: districtObj?.name || (districtRaw ? districtRaw : (partial ? undefined : "")),
-    districtCode: (src.districtCode || "").trim() || (partial ? undefined : ""),
+    districtCode:
+      (src.districtCode || districtObj?.code || districtObj?.slug || "").trim() ||
+      (partial ? undefined : ""),
     city: (src.city || "").trim(),
     coverageType: (src.coverageType || "").trim(),
     areaLabel: (src.areaLabel || "").trim(),

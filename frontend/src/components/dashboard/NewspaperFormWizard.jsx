@@ -635,7 +635,7 @@ const NewspaperFormWizard = ({
                   <label htmlFor="np-district" className="block text-xs font-semibold text-slate-700">District</label>
                   <select id="np-district" value={form.distribution.district || ""} onChange={(e) => updateDistribution("district", e.target.value)} disabled={!form.distribution.stateCode || districtsLoading} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B] disabled:bg-slate-100">
                     <option value="">{districtsLoading ? "Loading districts..." : "Select district"}</option>
-                    {districts.map((d) => (<option key={d.code} value={d.name}>{d.name}</option>))}
+                    {districts.map((d) => (<option key={d.code || d.slug || d.name} value={d.name}>{d.name}</option>))}
                   </select>
                 </div>
               </div>

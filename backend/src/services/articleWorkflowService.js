@@ -101,7 +101,7 @@ const POPULATE_WORKFLOW_ARTICLE_FIELDS = [
   { path: "rejectedBy", select: "fullName email" },
   { path: "publishedBy", select: "fullName email" },
   { path: "latestEditorialFeedback.actor", select: "fullName email" },
-  { path: "newspaper", select: "name slug language" },
+  { path: "newspaper", select: "name slug language languageCode region distribution" },
   { path: "category", select: "name slug" },
 ];
 
@@ -144,6 +144,23 @@ export const formatWorkflowArticleSummary = (doc) => ({
         id: doc.newspaper._id.toString(),
         name: doc.newspaper.name,
         slug: doc.newspaper.slug,
+        ...(doc.newspaper.language ? { language: doc.newspaper.language } : {}),
+        ...(doc.newspaper.languageCode ? { languageCode: doc.newspaper.languageCode } : {}),
+        ...(doc.newspaper.region !== undefined ? { region: doc.newspaper.region || "" } : {}),
+        ...(doc.newspaper.distribution
+          ? {
+              distribution: {
+                country: doc.newspaper.distribution.country || "",
+                state: doc.newspaper.distribution.state || "",
+                stateCode: doc.newspaper.distribution.stateCode || "",
+                district: doc.newspaper.distribution.district || "",
+                districtCode: doc.newspaper.distribution.districtCode || "",
+                city: doc.newspaper.distribution.city || "",
+                coverageType: doc.newspaper.distribution.coverageType || "",
+                areaLabel: doc.newspaper.distribution.areaLabel || "",
+              },
+            }
+          : {}),
       }
     : doc.newspaper?.toString() || null,
   category: doc.category?._id

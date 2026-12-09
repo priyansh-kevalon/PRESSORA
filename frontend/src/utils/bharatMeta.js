@@ -209,10 +209,11 @@ export const applyDistributionUpdate = (
       (x) =>
         x.name === value ||
         x.code === value ||
+        x.slug === value ||
         String(x.name || "").toLowerCase() === String(value || "").toLowerCase()
     );
     nextDist.district = d?.name || value;
-    nextDist.districtCode = d?.code || "";
+    nextDist.districtCode = d?.code || d?.slug || "";
   }
 
   return nextDist;
@@ -254,7 +255,8 @@ export const buildNewspaperPayload = (
   const selectedDistrict = districts.find(
     (d) =>
       d.name === dist.district ||
-      d.code === dist.districtCode ||
+      (dist.districtCode &&
+        (d.code === dist.districtCode || d.slug === dist.districtCode)) ||
       String(d.name || "").toLowerCase() === String(dist.district || "").trim().toLowerCase()
   );
 
@@ -279,7 +281,9 @@ export const buildNewspaperPayload = (
       state: String(selectedState?.name || dist.state || "").trim(),
       stateCode: String(selectedState?.code || dist.stateCode || "").trim(),
       district: String(selectedDistrict?.name || dist.district || "").trim(),
-      districtCode: String(selectedDistrict?.code || dist.districtCode || "").trim(),
+      districtCode: String(
+        selectedDistrict?.code || selectedDistrict?.slug || dist.districtCode || ""
+      ).trim(),
       city: String(dist.city || "").trim(),
       coverageType: String(dist.coverageType || "").trim(),
       areaLabel: String(dist.areaLabel || "").trim(),
