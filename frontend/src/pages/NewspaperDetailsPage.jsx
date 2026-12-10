@@ -16,6 +16,7 @@ import {
   Tag,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
+import SafeMediaImage from "../components/common/SafeMediaImage.jsx";
 import ConfirmDialog from "../components/common/ConfirmDialog.jsx";
 import NewspaperCategoriesTab from "../components/dashboard/NewspaperCategoriesTab.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
@@ -228,17 +229,16 @@ const NewspaperDetailsPage = () => {
         >
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-center gap-4">
-              {np.logo ? (
-                <img
-                  src={np.logo}
-                  alt={np.name}
-                  className="h-14 w-14 rounded-xl border border-white/30 bg-white object-cover"
-                />
-              ) : (
-                <span className="flex h-14 w-14 items-center justify-center rounded-xl border border-white/25 bg-white/10 font-serif text-xl font-bold">
-                  {(np.name || "NP").slice(0, 2).toUpperCase()}
-                </span>
-              )}
+              <SafeMediaImage
+                src={np.logo}
+                alt={np.name}
+                className="h-14 w-14 rounded-xl border border-white/30 bg-white object-cover"
+                fallback={
+                  <span className="flex h-14 w-14 items-center justify-center rounded-xl border border-white/25 bg-white/10 font-serif text-xl font-bold">
+                    {(np.name || "NP").slice(0, 2).toUpperCase()}
+                  </span>
+                }
+              />
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="font-serif text-2xl font-bold sm:text-3xl">

@@ -20,6 +20,7 @@ import {
   getPrintableBounds,
   wouldCollide,
 } from "../../utils/newspaperLayoutPresets.js";
+import SafeMediaImage from "../common/SafeMediaImage.jsx";
 
 const DEFAULT_TYPO = {
   fontFamily: "Arial",
@@ -432,7 +433,7 @@ const NewspaperDesignerCanvas = ({
                   innerContent = (
                     <>
                       {el.image?.url ? (
-                        <img
+                        <SafeMediaImage
                           src={el.image.url}
                           alt={el.image?.altText || "Page image"}
                           className="h-full w-full pointer-events-none"
@@ -440,9 +441,14 @@ const NewspaperDesignerCanvas = ({
                             objectFit: el.image?.fit || "cover",
                             objectPosition: el.image?.cropPosition || "center",
                           }}
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
+                          fallback={
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-50 text-slate-400">
+                              <ImageIcon className="h-5 w-5" />
+                              <span className="text-[10px] font-medium">
+                                Image unavailable
+                              </span>
+                            </div>
+                          }
                         />
                       ) : (
                         <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400">

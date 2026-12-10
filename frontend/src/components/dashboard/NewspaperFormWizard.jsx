@@ -14,6 +14,7 @@ import {
   updateNewspaper,
 } from "../../services/newspaperService.js";
 import { uploadMediaImage } from "../../services/mediaService.js";
+import SafeMediaImage from "../common/SafeMediaImage.jsx";
 import { fetchIndiaStates, fetchIndiaDistricts, fetchLanguages } from "../../services/metaService.js";
 import {
   FALLBACK_LANGUAGES,
@@ -579,6 +580,22 @@ const NewspaperFormWizard = ({
                       />
                     </label>
                   </div>
+                  {form.logo && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                        <SafeMediaImage
+                          src={form.logo}
+                          alt="Masthead logo preview"
+                          className="h-full w-full object-cover"
+                          fallbackClassName="flex h-full w-full items-center justify-center bg-slate-100 text-[10px] text-slate-400"
+                          fallbackLabel="Unavailable"
+                        />
+                      </div>
+                      <span className="truncate text-[11px] text-slate-500">
+                        Logo preview
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -612,6 +629,17 @@ const NewspaperFormWizard = ({
                       />
                     </label>
                   </div>
+                  {form.coverImage && (
+                    <div className="mt-2 h-14 w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                      <SafeMediaImage
+                        src={form.coverImage}
+                        alt="Cover banner preview"
+                        className="h-full w-full object-cover"
+                        fallbackClassName="flex h-full w-full items-center justify-center gap-1 bg-slate-100 text-[11px] text-slate-400"
+                        fallbackLabel="Cover preview unavailable"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

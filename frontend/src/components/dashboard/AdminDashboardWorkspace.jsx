@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import OverviewStatCards from "./OverviewStatCards.jsx";
+import SafeMediaImage from "../common/SafeMediaImage.jsx";
 import QuickActionsBar from "./QuickActionsBar.jsx";
 import TeamActivityAnalyticsCard from "./TeamActivityAnalyticsCard.jsx";
 import ArticleActivityChart from "./ArticleActivityChart.jsx";
@@ -436,18 +437,17 @@ const AdminDashboardWorkspace = ({
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                          {asset.url ? (
-                            <img
-                              src={asset.url}
-                              alt={asset.altText || label}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <FileImage
-                              className="h-4 w-4 text-slate-400"
-                              aria-hidden="true"
-                            />
-                          )}
+                          <SafeMediaImage
+                            src={asset.url}
+                            alt={asset.altText || label}
+                            className="h-full w-full object-cover"
+                            fallback={
+                              <FileImage
+                                className="h-4 w-4 text-slate-400"
+                                aria-hidden="true"
+                              />
+                            }
+                          />
                         </div>
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-[#0B132B]">

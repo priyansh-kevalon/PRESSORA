@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, FileDown, Printer, AlertTriangle, LayoutTemplate } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import { fetchEditionPrintExportData } from "../services/newspaperPageService.js";
+import { resolveMediaUrl } from "../utils/mediaUrl.js";
 import {
   MM,
   extractArticleContent,
@@ -71,26 +72,32 @@ const ArticleBlock = ({ el, sliceInfo }) => {
 };
 
 const ImageBlock = ({ el }) => {
-  const [broken, setBroken] = useState(false);
-  const url = safeText(el?.image?.url).trim();
+  const [failedUrl, setFailedUrl] = useState(null);
+  const rawUrl = safeText(el?.image?.url).trim();
+  const resolvedUrl = resolveMediaUrl(rawUrl);
+  const broken = !resolvedUrl || failedUrl === resolvedUrl;
   const fit = ["cover", "contain", "fill"].includes(el?.image?.fit) ? el.image.fit : "cover";
   const cropPos = ["center", "top", "bottom", "left", "right"].includes(el?.image?.cropPosition)
     ? el.image.cropPosition
     : "center";
   return (
     <div className="pp-el pp-image">
-      {url && !broken ? (
+      {!broken ? (
         <img
-          src={url}
+          src={resolvedUrl}
           alt={safeText(el?.image?.altText || el?.image?.caption || "Newspaper image")}
           className="pp-image-img"
           style={{ objectFit: fit, objectPosition: cropPos }}
-          onError={() => setBroken(true)}
+          onError={() => {
+            if (failedUrl !== resolvedUrl) {
+              setFailedUrl(resolvedUrl);
+            }
+          }}
         />
       ) : (
         <div className="pp-image-fallback">
           <div className="pp-image-fallback-title">Image unavailable</div>
-          <div className="pp-image-fallback-sub">{url ? "The image could not be loaded for export." : "No image URL provided."}</div>
+          <div className="pp-image-fallback-sub">{rawUrl ? "The image could not be loaded for export." : "No image URL provided."}</div>
         </div>
       )}
       {safeText(el?.image?.caption).trim() ? <div className="pp-image-caption">{el.image.caption}</div> : null}

@@ -13,9 +13,9 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
+import SafeMediaImage from "../components/common/SafeMediaImage.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
 import { getMediaAssets, uploadMediaImage } from "../services/mediaService.js";
-import env from "../config/env.js";
 import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
@@ -33,14 +33,6 @@ const formatDate = (value) => {
     month: "short",
     year: "numeric",
   });
-};
-
-const resolveMediaUrl = (url = "") => {
-  if (!url) return "";
-  if (/^https?:\/\//i.test(url)) return url;
-
-  const origin = env.backendOrigin || "";
-  return `${origin}${url.startsWith("/") ? url : `/${url}`}`;
 };
 
 const MediaLibraryPage = () => {
@@ -422,14 +414,12 @@ const MediaLibraryPage = () => {
                   className="relative block aspect-[4/3] w-full overflow-hidden bg-slate-100"
                   title="Preview image"
                 >
-                  <img
-                    src={resolveMediaUrl(asset.url)}
+                  <SafeMediaImage
+                    src={asset.url}
                     alt={asset.altText || asset.originalName || "Media asset"}
                     loading="lazy"
                     className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                    onError={(event) => {
-                      event.currentTarget.style.display = "none";
-                    }}
+                    fallbackLabel="Image unavailable"
                   />
                   <span className="absolute bottom-2 right-2 rounded-md bg-black/65 px-2 py-1 text-[10px] font-semibold text-white">
                     {asset.mimeType?.split("/")[1]?.toUpperCase() || "IMAGE"}
@@ -531,10 +521,12 @@ const MediaLibraryPage = () => {
             </div>
 
             <div className="flex max-h-[65vh] items-center justify-center bg-slate-100 p-4">
-              <img
-                src={resolveMediaUrl(previewAsset.url)}
+              <SafeMediaImage
+                src={previewAsset.url}
                 alt={previewAsset.altText || previewAsset.originalName}
                 className="max-h-[60vh] max-w-full rounded-lg object-contain"
+                fallbackClassName="flex h-56 w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-white text-slate-400"
+                fallbackLabel="Image unavailable"
               />
             </div>
 

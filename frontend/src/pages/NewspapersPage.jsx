@@ -15,6 +15,7 @@ import {
   Search,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
+import SafeMediaImage from "../components/common/SafeMediaImage.jsx";
 import ConfirmDialog from "../components/common/ConfirmDialog.jsx";
 import NewspaperFormWizard from "../components/dashboard/NewspaperFormWizard.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
@@ -469,17 +470,16 @@ const NewspapersPage = () => {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    {np.logo ? (
-                      <img
-                        src={np.logo}
-                        alt={np.name}
-                        className="h-10 w-10 rounded-lg border border-white/30 bg-white object-cover"
-                      />
-                    ) : (
-                      <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/20 bg-white/10 font-serif text-sm font-bold">
-                        {np.name.slice(0, 2).toUpperCase()}
-                      </span>
-                    )}
+                    <SafeMediaImage
+                      src={np.logo}
+                      alt={np.name}
+                      className="h-10 w-10 rounded-lg border border-white/30 bg-white object-cover"
+                      fallback={
+                        <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/20 bg-white/10 font-serif text-sm font-bold">
+                          {(np.name || "NP").slice(0, 2).toUpperCase()}
+                        </span>
+                      }
+                    />
                     <div className="min-w-0">
                       <p className="truncate font-serif text-lg font-bold">
                         {np.name}

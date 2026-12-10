@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { FilePlus2, Globe, ImagePlus, Loader2, MapPin, X } from "lucide-react";
 import MediaAssetPicker from "./MediaAssetPicker.jsx";
-import env from "../../config/env.js";
+import SafeMediaImage from "../common/SafeMediaImage.jsx";
 import { createDashboardArticle } from "../../services/dashboardService.js";
 import {
   fetchNewspaperCategories,
@@ -499,14 +499,12 @@ const CreateArticleModal = ({ open, onClose, onCreated }) => {
 
             {featuredImage.url && (
               <div className="space-y-2">
-                <img
-                  src={
-                    /^https?:\/\//i.test(featuredImage.url)
-                      ? featuredImage.url
-                      : `${env.backendOrigin || ""}${featuredImage.url.startsWith("/") ? featuredImage.url : `/${featuredImage.url}`}`
-                  }
+                <SafeMediaImage
+                  src={featuredImage.url}
                   alt={featuredImage.altText || "Article featured image"}
                   className="max-h-48 w-full rounded-lg border border-slate-200 object-cover"
+                  fallbackClassName="flex h-36 w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50 text-slate-400"
+                  fallbackLabel="Featured image unavailable"
                 />
                 <button
                   type="button"

@@ -20,6 +20,7 @@ import {
   updateAiArticle,
 } from "../../services/aiService.js";
 import { uploadMediaImage } from "../../services/mediaService.js";
+import SafeMediaImage from "../common/SafeMediaImage.jsx";
 import MediaAssetPicker from "./MediaAssetPicker.jsx";
 import {
   FALLBACK_LANGUAGES,
@@ -275,10 +276,12 @@ const AiArticleEditorPanel = ({
           )}
           {draft.featuredImage?.url && (
             <figure className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <img
+              <SafeMediaImage
                 src={draft.featuredImage.url}
                 alt={draft.featuredImage.altText || draft.title}
                 className="max-h-56 w-full object-cover"
+                fallbackClassName="flex h-40 w-full flex-col items-center justify-center gap-1.5 bg-slate-50 text-slate-400"
+                fallbackLabel="Featured image unavailable"
               />
               {draft.featuredImage.caption && (
                 <figcaption className="px-3 py-2 text-[11px] text-slate-500">
@@ -534,9 +537,20 @@ const AiArticleEditorPanel = ({
             </div>
 
             {draft.featuredImage?.url && (
-              <div className="mt-2 flex items-center gap-2 text-[11px] text-emerald-700">
-                <ImagePlus className="h-3.5 w-3.5" />
-                <span className="truncate">{draft.featuredImage.url}</span>
+              <div className="mt-2 space-y-2">
+                <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                  <SafeMediaImage
+                    src={draft.featuredImage.url}
+                    alt={draft.featuredImage.altText || draft.title || "Featured image"}
+                    className="max-h-36 w-full object-cover"
+                    fallbackClassName="flex h-24 w-full flex-col items-center justify-center gap-1 bg-slate-50 text-slate-400"
+                    fallbackLabel="Featured image unavailable"
+                  />
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-emerald-700">
+                  <ImagePlus className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{draft.featuredImage.url}</span>
+                </div>
               </div>
             )}
 

@@ -8,15 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { getMediaAssets } from "../../services/mediaService.js";
-import env from "../../config/env.js";
-
-const resolveMediaUrl = (url = "") => {
-  if (!url) return "";
-  if (/^https?:\/\//i.test(url)) return url;
-
-  const origin = env.backendOrigin || "";
-  return `${origin}${url.startsWith("/") ? url : `/${url}`}`;
-};
+import SafeMediaImage from "../common/SafeMediaImage.jsx";
 
 export default function MediaAssetPicker({ onSelect, onClose }) {
   const [assets, setAssets] = useState([]);
@@ -159,10 +151,11 @@ export default function MediaAssetPicker({ onSelect, onClose }) {
                   className="group overflow-hidden rounded-xl border border-slate-200 text-left transition hover:border-blue-500 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <div className="aspect-square overflow-hidden bg-slate-100">
-                    <img
-                      src={resolveMediaUrl(asset.url)}
+                    <SafeMediaImage
+                      src={asset.url}
                       alt={asset.altText || asset.originalName || "Media image"}
                       className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
+                      fallbackLabel="Image unavailable"
                     />
                   </div>
 

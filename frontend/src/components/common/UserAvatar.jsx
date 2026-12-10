@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { resolveMediaUrl } from "../../utils/mediaUrl.js";
 
 const getInitials = (name = "") => {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -14,15 +15,20 @@ const SIZE_CLASSES = {
 };
 
 const UserAvatar = ({ name = "", src = "", size = "md" }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState(null);
   const sizeClass = SIZE_CLASSES[size] || SIZE_CLASSES.md;
+  const resolvedSrc = resolveMediaUrl(src);
 
-  if (src && !imgFailed) {
+  if (resolvedSrc && failedSrc !== resolvedSrc) {
     return (
       <img
-        src={src}
+        src={resolvedSrc}
         alt={name || "User avatar"}
-        onError={() => setImgFailed(true)}
+        onError={() => {
+          if (failedSrc !== resolvedSrc) {
+            setFailedSrc(resolvedSrc);
+          }
+        }}
         className={`${sizeClass} shrink-0 rounded-full border border-slate-200 object-cover`}
       />
     );

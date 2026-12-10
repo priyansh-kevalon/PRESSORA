@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { Building2, Globe, MapPin, Plus, Settings, UserPlus } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
+import SafeMediaImage from "../components/common/SafeMediaImage.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 import { useOrganization } from "../hooks/useOrganization.js";
 import { fetchLanguages } from "../services/metaService.js";
@@ -284,15 +285,30 @@ const OrganizationSettingsPage = () => {
                 >
                   Logo URL
                 </label>
-                <input
-                  id="edit-org-logo"
-                  type="url"
-                  disabled={!isOrgAdmin}
-                  value={logo}
-                  onChange={(e) => setLogo(e.target.value)}
-                  placeholder="https://example.org/logo.png"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B] disabled:bg-slate-50"
-                />
+                <div className="mt-1.5 flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                    <SafeMediaImage
+                      src={logo}
+                      alt={`${name || "Organization"} logo`}
+                      className="h-full w-full object-cover"
+                      fallback={
+                        <Building2
+                          className="h-4 w-4 text-slate-400"
+                          aria-hidden="true"
+                        />
+                      }
+                    />
+                  </div>
+                  <input
+                    id="edit-org-logo"
+                    type="text"
+                    disabled={!isOrgAdmin}
+                    value={logo}
+                    onChange={(e) => setLogo(e.target.value)}
+                    placeholder="/api/media/files/... or https://..."
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0B132B] disabled:bg-slate-50"
+                  />
+                </div>
               </div>
 
               <div>
