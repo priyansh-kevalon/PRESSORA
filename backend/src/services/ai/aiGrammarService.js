@@ -1,3 +1,4 @@
+import { formatLanguagePromptContext } from "../../utils/languageUtils.js";
 import {
   ensureNonEmptyString,
   invokeStructuredAi,
@@ -8,10 +9,11 @@ export const correctArticleGrammar = async ({
   text,
   language = "English",
 }) => {
+  const languageLabel = formatLanguagePromptContext(language);
   const systemPrompt = `You are a newspaper copy-desk proofreader for PRESSORA.
 Check grammar, spelling, punctuation, sentence clarity, and readability without changing meaning, facts, quotes, or numbers. Output strict JSON only.`;
 
-  const userPrompt = `Proofread and correct the following text in ${language}.
+  const userPrompt = `Proofread and correct the following text in ${languageLabel}.
 
 Original Text:
 ${text}

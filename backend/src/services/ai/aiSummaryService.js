@@ -1,3 +1,4 @@
+import { formatLanguagePromptContext } from "../../utils/languageUtils.js";
 import {
   ensureNonEmptyString,
   ensureStringArray,
@@ -9,10 +10,11 @@ export const summarizeNewsArticle = async ({
   targetLanguage = "English",
   summaryLength = "Medium",
 }) => {
+  const languageLabel = formatLanguagePromptContext(targetLanguage);
   const systemPrompt = `You are an editorial precision summarizer for PRESSORA.
 Preserve the original meaning strictly. Never introduce any external fact, quote, date, or assumption not directly present in the article text. Output strict JSON only.`;
 
-  const userPrompt = `Summarize the following article in ${targetLanguage} (depth preference: ${summaryLength}).
+  const userPrompt = `Summarize the following article in ${languageLabel} (depth preference: ${summaryLength}).
 
 Article Content:
 ${content}

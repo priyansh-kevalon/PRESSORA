@@ -1,9 +1,63 @@
+import crypto from "node:crypto";
+import {
+  formatLanguagePromptContext,
+  resolveLanguage,
+} from "../../utils/languageUtils.js";
 import {
   ensureNonEmptyString,
   ensureStringArray,
   invokeStructuredAi,
   stripUnsafeHtmlAndCode,
 } from "./aiProvider.js";
+
+const toAsciiSlug = (text = "") =>
+  String(text || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-")
+    .slice(0, 160);
+
+/**
+ * Produces a guaranteed non-empty lowercase ASCII slug even when
+ * titles, keywords, and raw model slugs use non-Latin scripts
+ * (Gujarati, Hindi, Marathi, Arabic, Urdu, etc.).
+ */
+export const buildAsciiSeoSlug = ({
+  rawSlug = "",
+  seoTitle = "",
+  title = "",
+  focusKeyword = "",
+  secondaryKeywords = [],
+  languageCode = "",
+} = {}) => {
+  const candidates = [
+    rawSlug,
+    seoTitle,
+    focusKeyword,
+    Array.isArray(secondaryKeywords) ? secondaryKeywords.join("-") : "",
+    title,
+  ];
+
+  for (const candidate of candidates) {
+    const ascii = toAsciiSlug(candidate);
+    if (ascii) {
+      return ascii;
+    }
+  }
+
+  const prefix = toAsciiSlug(languageCode) || "news";
+  const seed = `${title}|${seoTitle}|${focusKeyword}|${rawSlug}`;
+  const hash = crypto
+    .createHash("sha256")
+    .update(seed || "pressora-article")
+    .digest("hex")
+    .slice(0, 8);
+
+  return `${prefix}-story-${hash}`;
+};
 
 const buildSeoRubric = ({ seoTitle, metaDescription, focusKeyword, content }) => {
   const titleLen = seoTitle.length;
@@ -51,10 +105,15 @@ export const optimizeArticleSeo = async ({
   language = "English",
   targetKeyword = "",
 }) => {
-  const systemPrompt = `You are a digital newsroom SEO strategist for PRESSORA.
-Optimize editorial headlines, meta descriptions, slugs, and readability strictly from article content without clickbait or ranking guarantees. Output strict JSON only.`;
+  const langMeta = resolveLanguage(language);
+  const languageLabel = formatLanguagePromptContext(language);
 
-  const userPrompt = `Optimize SEO metadata in ${language}.
+  const systemPrompt = `You are a digital newsroom SEO strategist for PRESSORA.
+Optimize editorial headlines, meta descriptions, slugs, and readability strictly from article content without clickbait or ranking guarantees.
+Keep "seoTitle", "metaDescription", "focusKeyword", "secondaryKeywords", "readabilitySuggestions", and "headlineSuggestions" in ${languageLabel}.
+CRITICAL SLUG RULE: "suggestedSlug" MUST ALWAYS be a lowercase ASCII URL slug containing only a-z, 0-9, and hyphens (romanize/transliterate or concisely translate non-Latin scripts such as Gujarati, Hindi, Arabic, or Urdu into ASCII). Output strict JSON only.`;
+
+  const userPrompt = `Optimize SEO metadata in ${languageLabel}.
 Current Headline: ${title}
 Current Summary: ${summary || "None"}
 Target Keyword Hint: ${targetKeyword || "Derive best topic keyword from text"}
@@ -64,11 +123,11 @@ ${content}
 
 Return strict JSON:
 {
-  "seoTitle": "50-65 char descriptive SEO title",
-  "metaDescription": "130-158 char informative meta summary",
+  "seoTitle": "50-65 char descriptive SEO title in ${langMeta.name || language}",
+  "metaDescription": "130-158 char informative meta summary in ${langMeta.name || language}",
   "focusKeyword": "primary search phrase",
   "secondaryKeywords": ["4-6 related topic keywords"],
-  "suggestedSlug": "lowercase-hyphenated-url-slug",
+  "suggestedSlug": "lowercase-ascii-hyphenated-url-slug",
   "readabilitySuggestions": ["actionable structure/clarity tips"],
   "headlineSuggestions": ["alternative high-clarity headlines"]
 }`;
@@ -88,23 +147,22 @@ Return strict JSON:
         stripUnsafeHtmlAndCode(raw.focusKeyword) ||
         stripUnsafeHtmlAndCode(targetKeyword) ||
         "news";
-      const rawSlug =
-        stripUnsafeHtmlAndCode(raw.suggestedSlug) ||
-        seoTitle
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "");
+      const secondaryKeywords = ensureStringArray(raw.secondaryKeywords, [], 10);
+      const suggestedSlug = buildAsciiSeoSlug({
+        rawSlug: stripUnsafeHtmlAndCode(raw.suggestedSlug),
+        seoTitle,
+        title,
+        focusKeyword,
+        secondaryKeywords,
+        languageCode: langMeta.code || "news",
+      });
 
       return {
         seoTitle,
         metaDescription,
         focusKeyword,
-        secondaryKeywords: ensureStringArray(raw.secondaryKeywords, [], 10),
-        suggestedSlug: rawSlug
-          .toLowerCase()
-          .replace(/[^a-z0-9-]+/g, "-")
-          .replace(/^-+|-+$/g, "")
-          .slice(0, 160),
+        secondaryKeywords,
+        suggestedSlug,
         readabilitySuggestions: ensureStringArray(
           raw.readabilitySuggestions,
           [],

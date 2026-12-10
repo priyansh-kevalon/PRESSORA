@@ -1,3 +1,4 @@
+import { formatLanguagePromptContext } from "../../utils/languageUtils.js";
 import {
   ensureNonEmptyString,
   ensureStringArray,
@@ -12,10 +13,11 @@ export const rewriteNewsArticle = async ({
   writingTone = "Professional",
   instructions = "",
 }) => {
+  const languageLabel = formatLanguagePromptContext(language);
   const systemPrompt = `You are a senior copy editor for PRESSORA.
 Rewrite articles for clarity, structure, flow, and tone while strictly preserving ALL names, dates, numbers, quotations, attributions, and factual claims from the original text. Output strict JSON only.`;
 
-  const userPrompt = `Rewrite this article in ${language} using a ${writingTone} journalistic tone.
+  const userPrompt = `Rewrite this article in ${languageLabel} using a ${writingTone} journalistic tone.
 Additional editorial instructions: ${instructions || "Improve clarity, simplify dense sentences, improve paragraph structure, and reduce repetition."}
 Original Title: ${title || "Untitled"}
 

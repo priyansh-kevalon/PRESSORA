@@ -1,3 +1,4 @@
+import { formatLanguagePromptContext } from "../../utils/languageUtils.js";
 import {
   ensureStringArray,
   invokeStructuredAi,
@@ -9,11 +10,12 @@ export const generateAiHeadlines = async ({
   headlineStyle = "Newspaper Front-Page",
   targetAudience = "General readership",
 }) => {
+  const languageLabel = formatLanguagePromptContext(language);
   const systemPrompt = `You are a veteran print and digital copy chief at PRESSORA.
 Generate truthful, accurate headlines grounded strictly in the provided article content.
 Never exaggerate, sensationalize unsupported claims, or invent facts. Output strict JSON only.`;
 
-  const userPrompt = `Create headline sets in ${language} tailored for "${targetAudience}" with preferred style "${headlineStyle}".
+  const userPrompt = `Create headline sets in ${languageLabel} tailored for "${targetAudience}" with preferred style "${headlineStyle}".
 
 Article Content:
 ${content}

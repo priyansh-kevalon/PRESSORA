@@ -7,9 +7,142 @@ import ApiError from "../../utils/ApiError.js";
 import { USER_ROLES } from "../../models/User.js";
 import { PERMISSIONS, roleHasPermission } from "../../config/permissions.js";
 import {
+  normalizeLanguageCode,
+  resolveArticleLanguageFields,
+} from "../../utils/languageUtils.js";
+import {
   postAiArticleUpdateSync,
   syncAiArticleEditWorkflowCheck,
 } from "../articleWorkflowService.js";
+
+const ALLOWED_TRANSLATION_STATUSES = new Set(["draft", "reviewed", "approved"]);
+
+const translationKeyFor = (language = "", languageCode = "") => {
+  const code = normalizeLanguageCode(languageCode || language);
+  return code || String(language || "").trim().toLowerCase();
+};
+
+const normalizeTranslationEntry = (
+  raw = {},
+  { userId, fallbackProvider = "", fallbackModel = "", existingEntry = null }
+) => {
+  const rawLang = String(raw?.language || existingEntry?.language || "").trim();
+  const rawTitle = String(raw?.title || "").trim();
+  if (!rawLang || !rawTitle) {
+    throw new ApiError(
+      400,
+      "Each translation entry requires a valid language and title."
+    );
+  }
+
+  const resolvedLang = resolveArticleLanguageFields({
+    language: rawLang,
+    languageCode: raw?.languageCode ?? existingEntry?.languageCode,
+    fallbackLanguage: rawLang,
+  });
+
+  const nextTitle = rawTitle.slice(0, 240);
+  const nextSummary = String(raw?.summary || "").trim().slice(0, 800);
+  const nextContent = String(raw?.content || "");
+  const nextSeoTitle = String(raw?.seoTitle || "").trim().slice(0, 120);
+  const nextSeoDescription = String(raw?.seoDescription || "").trim().slice(0, 320);
+  const nextStatus = ALLOWED_TRANSLATION_STATUSES.has(raw?.status)
+    ? raw.status
+    : existingEntry?.status && ALLOWED_TRANSLATION_STATUSES.has(existingEntry.status)
+      ? existingEntry.status
+      : "draft";
+
+  const unchanged =
+    existingEntry &&
+    existingEntry.title === nextTitle &&
+    String(existingEntry.summary || "") === nextSummary &&
+    String(existingEntry.content || "") === nextContent &&
+    String(existingEntry.seoTitle || "") === nextSeoTitle &&
+    String(existingEntry.seoDescription || "") === nextSeoDescription &&
+    existingEntry.status === nextStatus;
+
+  return {
+    language: resolvedLang.language,
+    languageCode: resolvedLang.languageCode,
+    title: nextTitle,
+    summary: nextSummary,
+    content: nextContent,
+    seoTitle: nextSeoTitle,
+    seoDescription: nextSeoDescription,
+    status: nextStatus,
+    provider: String(
+      raw?.provider || existingEntry?.provider || fallbackProvider || ""
+    ).trim(),
+    model: String(
+      raw?.model || existingEntry?.model || fallbackModel || ""
+    ).trim(),
+    translatedBy: unchanged
+      ? existingEntry.translatedBy || userId
+      : userId,
+    updatedAt: unchanged && existingEntry.updatedAt ? existingEntry.updatedAt : new Date(),
+  };
+};
+
+const mergeAndNormalizeTranslations = ({
+  existingTranslations = [],
+  incomingTranslations = undefined,
+  incomingTranslation = undefined,
+  userId,
+  fallbackProvider = "",
+  fallbackModel = "",
+}) => {
+  const merged = new Map();
+
+  for (const rawExisting of existingTranslations || []) {
+    const plain = rawExisting?.toObject ? rawExisting.toObject() : { ...rawExisting };
+    if (!plain?.language || !plain?.title) continue;
+    const key = translationKeyFor(plain.language, plain.languageCode);
+    merged.set(key, {
+      ...plain,
+      languageCode:
+        plain.languageCode || normalizeLanguageCode(plain.language) || "",
+      translatedBy: plain.translatedBy || userId,
+      updatedAt: plain.updatedAt || new Date(),
+    });
+  }
+
+  if (Array.isArray(incomingTranslations)) {
+    for (const item of incomingTranslations) {
+      const key = translationKeyFor(item?.language, item?.languageCode);
+      const existingEntry = key ? merged.get(key) || null : null;
+      const normalized = normalizeTranslationEntry(item, {
+        userId,
+        fallbackProvider,
+        fallbackModel,
+        existingEntry,
+      });
+      merged.set(
+        translationKeyFor(normalized.language, normalized.languageCode),
+        normalized
+      );
+    }
+  }
+
+  if (incomingTranslation && typeof incomingTranslation === "object") {
+    const key = translationKeyFor(
+      incomingTranslation.language,
+      incomingTranslation.languageCode
+    );
+    const existingEntry = key ? merged.get(key) || null : null;
+    const normalized = normalizeTranslationEntry(incomingTranslation, {
+      userId,
+      fallbackProvider,
+      fallbackModel,
+      existingEntry,
+    });
+    merged.set(
+      translationKeyFor(normalized.language, normalized.languageCode),
+      normalized
+    );
+  }
+
+  return Array.from(merged.values());
+};
 
 
 export const recordAiGeneration = async ({
@@ -229,6 +362,8 @@ const formatSavedAiArticle = (article) => ({
   title: article.title,
   section: article.section,
   language: article.language,
+  languageCode:
+    article.languageCode || normalizeLanguageCode(article.language) || "",
   summary: article.summary,
   content: article.content,
   status: article.status,
@@ -240,7 +375,16 @@ const formatSavedAiArticle = (article) => ({
   aiMetadata: article.aiMetadata || {},
   seoMetadata: article.seoMetadata || {},
   featuredImage: article.featuredImage || {},
-  translations: article.translations || [],
+  translations: Array.isArray(article.translations)
+    ? article.translations.map((entry) => {
+        const plain = entry?.toObject ? entry.toObject() : { ...entry };
+        return {
+          ...plain,
+          languageCode:
+            plain.languageCode || normalizeLanguageCode(plain.language) || "",
+        };
+      })
+    : [],
   createdAt: article.createdAt,
   updatedAt: article.updatedAt,
 });
@@ -295,20 +439,20 @@ export const saveAiArticleToOrganization = async ({
     resolvedSection = cat.name;
   }
 
+  const resolvedLanguage = resolveArticleLanguageFields({
+    language: payload.language,
+    languageCode: payload.languageCode,
+    fallbackLanguage: "English",
+  });
+
   const translations = Array.isArray(payload.translations)
-    ? payload.translations.map((t) => ({
-        language: t.language,
-        title: t.title,
-        summary: t.summary || "",
-        content: t.content || "",
-        seoTitle: t.seoTitle || "",
-        seoDescription: t.seoDescription || "",
-        status: "draft",
-        provider: t.provider || payload.aiMetadata?.provider || "",
-        model: t.model || payload.aiMetadata?.model || "",
-        translatedBy: user._id,
-        updatedAt: new Date(),
-      }))
+    ? mergeAndNormalizeTranslations({
+        existingTranslations: [],
+        incomingTranslations: payload.translations,
+        userId: user._id,
+        fallbackProvider: payload.aiMetadata?.provider || "",
+        fallbackModel: payload.aiMetadata?.model || "",
+      })
     : [];
 
   const now = new Date();
@@ -320,7 +464,8 @@ export const saveAiArticleToOrganization = async ({
     section: resolvedSection,
     newspaper: resolvedNewspaperId,
     category: resolvedCategoryId,
-    language: (payload.language || "English").trim(),
+    language: resolvedLanguage.language,
+    languageCode: resolvedLanguage.languageCode,
     summary: (payload.summary || "").trim(),
     content: payload.content || "",
     status: targetStatus,
@@ -435,8 +580,35 @@ export const updateAiArticleInOrganization = async ({
   if (updates.title !== undefined) setFields.title = updates.title.trim();
   if (updates.summary !== undefined) setFields.summary = updates.summary.trim();
   if (updates.content !== undefined) setFields.content = updates.content;
-  if (updates.language !== undefined) {
-    setFields.language = updates.language.trim();
+  const hasLanguageUpdate = updates.language !== undefined;
+  const hasLanguageCodeUpdate = updates.languageCode !== undefined;
+
+  if (hasLanguageCodeUpdate) {
+    const explicitCode = String(updates.languageCode || "").trim();
+    if (explicitCode) {
+      const resolvedLanguage = resolveArticleLanguageFields({
+        language: hasLanguageUpdate ? updates.language : existing.language,
+        languageCode: explicitCode,
+        fallbackLanguage: existing.language || "English",
+      });
+      setFields.language = resolvedLanguage.language;
+      setFields.languageCode = resolvedLanguage.languageCode;
+    } else if (hasLanguageUpdate) {
+      const resolvedLanguage = resolveArticleLanguageFields({
+        language: updates.language,
+        fallbackLanguage: existing.language || "English",
+      });
+      setFields.language = resolvedLanguage.language;
+      setFields.languageCode = resolvedLanguage.languageCode;
+    }
+  } else if (hasLanguageUpdate) {
+    const nextLanguage = updates.language.trim() || existing.language;
+    const resolvedLanguage = resolveArticleLanguageFields({
+      language: nextLanguage,
+      fallbackLanguage: existing.language || "English",
+    });
+    setFields.language = resolvedLanguage.language;
+    setFields.languageCode = resolvedLanguage.languageCode;
   }
   if (updates.section !== undefined) setFields.section = updates.section.trim();
 
@@ -508,33 +680,17 @@ export const updateAiArticleInOrganization = async ({
     };
   }
 
-  if (updates.translation) {
-    const tr = updates.translation;
-    const nextTranslations = Array.isArray(existing.translations)
-      ? existing.translations.map((t) => (t?.toObject ? t.toObject() : { ...t }))
-      : [];
-    const existingIdx = nextTranslations.findIndex(
-      (item) => item.language.toLowerCase() === tr.language.toLowerCase()
-    );
-    const nextEntry = {
-      language: tr.language,
-      title: tr.title,
-      summary: tr.summary || "",
-      content: tr.content || "",
-      seoTitle: tr.seoTitle || "",
-      seoDescription: tr.seoDescription || "",
-      status: tr.status || "draft",
-      provider: tr.provider || "",
-      model: tr.model || "",
-      translatedBy: user._id,
-      updatedAt: new Date(),
-    };
-    if (existingIdx !== -1) {
-      nextTranslations[existingIdx] = nextEntry;
-    } else {
-      nextTranslations.push(nextEntry);
-    }
-    setFields.translations = nextTranslations;
+  if (updates.translation !== undefined || updates.translations !== undefined) {
+    setFields.translations = mergeAndNormalizeTranslations({
+      existingTranslations: existing.translations,
+      incomingTranslations: updates.translations,
+      incomingTranslation: updates.translation,
+      userId: user._id,
+      fallbackProvider:
+        updates.aiMetadata?.provider || existing.aiMetadata?.provider || "",
+      fallbackModel:
+        updates.aiMetadata?.model || existing.aiMetadata?.model || "",
+    });
   }
 
   const updated = await Article.findOneAndUpdate(

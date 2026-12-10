@@ -1,6 +1,10 @@
 import Newspaper from "../../models/Newspaper.js";
 import NewspaperCategory from "../../models/NewspaperCategory.js";
 import ApiError from "../../utils/ApiError.js";
+import {
+  formatLanguagePromptContext,
+  resolveLanguage,
+} from "../../utils/languageUtils.js";
 import { fetchSafeSourceContent } from "./urlFetcher.js";
 import {
   ensureNonEmptyString,
@@ -74,15 +78,19 @@ export const generateAiNewsArticle = async ({
     }
   }
 
+  const langMeta = resolveLanguage(language);
+  const languageLabel = formatLanguagePromptContext(language);
+
   const systemPrompt = `You are a senior newsroom journalist for PRESSORA.
 STRICT FACTUAL ACCURACY RULES:
 1. Rely ONLY on supplied source material and facts explicitly provided by the user.
 2. NEVER invent quotes, statistics, dates, locations, official titles, organizations, or factual claims.
 3. If supplied source material lacks key context needed for a complete article, explicitly list those gaps inside "missingInformation" instead of fabricating details.
 4. Distinguish clearly between supplied facts ("suppliedFacts"), AI-composed prose, and any claims requiring verification ("unverifiedClaims").
-5. Output ONLY valid JSON matching the exact schema requested.`;
+5. Write headline, summary, content, SEO title, SEO description, and keywords naturally in ${languageLabel}, using proper ${langMeta.script || "target"} script and ${langMeta.direction === "rtl" ? "right-to-left (RTL)" : "left-to-right (LTR)"} newsroom conventions.
+6. Output ONLY valid JSON matching the exact schema requested.`;
 
-  const userPrompt = `Draft a news article in ${language}.
+  const userPrompt = `Draft a news article in ${languageLabel}.
 Topic: ${topic}
 Newspaper Context: ${newspaperName || "Organization Desk"}
 Requested Category: ${categoryName || "Suggest best fit"}

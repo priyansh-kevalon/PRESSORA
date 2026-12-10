@@ -28,7 +28,7 @@ const STOP_WORDS = new Set([
 export const normalizeWords = (text = "") =>
   String(text)
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
     .split(/\s+/)
     .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
 

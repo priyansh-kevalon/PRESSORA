@@ -227,6 +227,13 @@ const articleSchema = new mongoose.Schema(
       type: [
         {
           language: { type: String, required: true, trim: true, maxlength: 60 },
+          languageCode: {
+            type: String,
+            default: "",
+            trim: true,
+            lowercase: true,
+            maxlength: 20,
+          },
           title: { type: String, required: true, trim: true, maxlength: 240 },
           summary: { type: String, default: "", trim: true, maxlength: 800 },
           content: { type: String, default: "" },

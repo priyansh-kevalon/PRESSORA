@@ -1,6 +1,7 @@
 import Newspaper from "../../models/Newspaper.js";
 import NewspaperCategory from "../../models/NewspaperCategory.js";
 import ApiError from "../../utils/ApiError.js";
+import { formatLanguagePromptContext } from "../../utils/languageUtils.js";
 import {
   ensureNonEmptyString,
   ensureStringArray,
@@ -48,7 +49,8 @@ export const categorizeNewsArticle = async ({
   const systemPrompt = `You are a newsroom taxonomy specialist for PRESSORA.
 Classify the article strictly from its content and select the single best category from the provided list when available. Output strict JSON only.`;
 
-  const userPrompt = `Categorize this ${language} article for "${newspaperName}".
+  const languageLabel = formatLanguagePromptContext(language);
+  const userPrompt = `Categorize this ${languageLabel} article for "${newspaperName}".
 Available Categories: ${categoryNames.length > 0 ? categoryNames.join(", ") : "Politics, National, International, Business, Sports, Technology, Entertainment, Education, Health, Editorial"}
 
 Headline: ${title || "Untitled"}

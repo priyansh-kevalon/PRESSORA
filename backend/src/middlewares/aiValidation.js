@@ -1,10 +1,25 @@
 import { body, param } from "express-validator";
 import { handleValidationErrors } from "./validationMiddleware.js";
 import { ARTICLE_STATUSES } from "../models/Article.js";
+import { getLanguageByCode, normalizeLanguageCode } from "../utils/languageUtils.js";
 
 const WRITING_TONES = ["Professional", "Neutral", "Informative", "Formal"];
 const ARTICLE_LENGTHS = ["Short", "Medium", "Long"];
 const SUMMARY_LENGTHS = ["Short", "Medium", "Detailed"];
+
+const optionalLanguageCodeRule = body("languageCode")
+  .optional({ checkFalsy: true })
+  .trim()
+  .isLength({ max: 20 })
+  .withMessage("Language code cannot exceed 20 characters")
+  .bail()
+  .custom((value) => {
+    const normalized = normalizeLanguageCode(value);
+    if (!normalized || !getLanguageByCode(normalized)) {
+      throw new Error("Language code is not supported");
+    }
+    return true;
+  });
 
 export const validateGenerateNews = [
   body("topic")
@@ -191,6 +206,8 @@ export const validateSaveAiArticle = [
   body("content").optional().isString().isLength({ max: 50000 }),
   body("section").optional().trim().isLength({ max: 60 }),
   body("language").optional().trim().isLength({ min: 2, max: 60 }),
+  optionalLanguageCodeRule,
+  body("translations").optional().isArray({ max: 30 }),
   body("newspaperId")
     .optional({ nullable: true, checkFalsy: true })
     .isMongoId()
@@ -220,6 +237,9 @@ export const validateUpdateAiArticle = [
   body("content").optional().isString().isLength({ max: 50000 }),
   body("section").optional().trim().isLength({ max: 60 }),
   body("language").optional().trim().isLength({ min: 2, max: 60 }),
+  optionalLanguageCodeRule,
+  body("translations").optional().isArray({ max: 30 }),
+  body("translation").optional().isObject(),
   body("newspaperId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   body("categoryId").optional({ nullable: true, checkFalsy: true }).isMongoId(),
   body("expectedVersion")

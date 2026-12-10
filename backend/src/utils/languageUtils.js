@@ -179,6 +179,46 @@ export const resolveLanguage = (input) => {
   return { ...lang, known: true };
 };
 
+/**
+ * Resolve canonical article { language, languageCode } from incoming inputs.
+ * Throws if an explicit non-empty languageCode is invalid/unsupported.
+ */
+export const resolveArticleLanguageFields = ({
+  language,
+  languageCode,
+  fallbackLanguage = "English",
+} = {}) => {
+  const baseLanguage =
+    String(language || fallbackLanguage || "English").trim() || "English";
+  const explicitCode = String(languageCode || "").trim();
+  const normalizedCode = explicitCode
+    ? normalizeLanguageCode(explicitCode)
+    : normalizeLanguageCode(baseLanguage);
+  const lang = normalizedCode ? getLanguageByCode(normalizedCode) : null;
+  if (explicitCode && !lang) {
+    const err = new Error("Unsupported language code.");
+    err.statusCode = 400;
+    throw err;
+  }
+  return {
+    language: lang?.name || baseLanguage,
+    languageCode: lang?.code || "",
+  };
+};
+
+/**
+ * Format rich language metadata string for AI prompts (name, code, script, direction).
+ */
+export const formatLanguagePromptContext = (codeOrName = "English") => {
+  const resolved = resolveLanguage(codeOrName || "English");
+  const name = resolved.name || String(codeOrName || "English").trim() || "English";
+  if (!resolved.known) {
+    return name;
+  }
+  const dirLabel = resolved.direction === "rtl" ? "RTL" : "LTR";
+  return `${name} (code: ${resolved.code}, script: ${resolved.script}, direction: ${dirLabel})`;
+};
+
 export const LANGUAGE_DEFAULTS = Object.freeze({
   DEFAULT_LANGUAGE_CODE,
   DEFAULT_FONT_STACK,

@@ -209,6 +209,13 @@ const env = {
       Number.parseInt(process.env.AI_RATE_LIMIT_MAX || "30", 10) || 30,
       1
     ),
+    maxOutputTokens: Math.min(
+      Math.max(
+        Number.parseInt(process.env.AI_MAX_OUTPUT_TOKENS || "4096", 10) || 4096,
+        512
+      ),
+      16384
+    ),
   },
   rss: {
     schedulerEnabled: process.env.RSS_SCHEDULER_ENABLED !== "false",

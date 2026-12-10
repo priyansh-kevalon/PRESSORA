@@ -55,6 +55,10 @@ export const getAiConfig = () => {
   }
 
   const configured = !configurationIssue;
+  const maxOutputTokens = Math.min(
+    Math.max(Number.parseInt(env.ai.maxOutputTokens || "4096", 10) || 4096, 512),
+    16384
+  );
 
   return {
     configured,
@@ -64,6 +68,7 @@ export const getAiConfig = () => {
     baseUrl: env.ai.baseUrl,
     timeoutMs: env.ai.timeoutMs,
     maxRetries: env.ai.maxRetries,
+    maxOutputTokens,
   };
 };
 
@@ -174,7 +179,13 @@ const fetchWithTimeout = async (url, options, timeoutMs) => {
   }
 };
 
-const callOpenAiCompatible = async ({ cfg, systemPrompt, userPrompt, temperature }) => {
+const callOpenAiCompatible = async ({
+  cfg,
+  systemPrompt,
+  userPrompt,
+  temperature,
+  maxOutputTokens,
+}) => {
   const baseUrl = cfg.baseUrl || "https://api.openai.com/v1";
   const endpoint = `${baseUrl}/chat/completions`;
 
@@ -189,6 +200,7 @@ const callOpenAiCompatible = async ({ cfg, systemPrompt, userPrompt, temperature
       body: JSON.stringify({
         model: cfg.model,
         temperature,
+        max_tokens: maxOutputTokens,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
@@ -215,7 +227,13 @@ const callOpenAiCompatible = async ({ cfg, systemPrompt, userPrompt, temperature
   return { rawContent, usage };
 };
 
-const callGemini = async ({ cfg, systemPrompt, userPrompt, temperature }) => {
+const callGemini = async ({
+  cfg,
+  systemPrompt,
+  userPrompt,
+  temperature,
+  maxOutputTokens,
+}) => {
   const baseUrl =
     cfg.baseUrl || "https://generativelanguage.googleapis.com/v1beta";
   const endpoint = `${baseUrl}/models/${encodeURIComponent(cfg.model)}:generateContent`;
@@ -233,6 +251,7 @@ const callGemini = async ({ cfg, systemPrompt, userPrompt, temperature }) => {
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         generationConfig: {
           temperature,
+          maxOutputTokens,
           responseMimeType: "application/json",
         },
       }),
@@ -256,7 +275,13 @@ const callGemini = async ({ cfg, systemPrompt, userPrompt, temperature }) => {
   return { rawContent, usage };
 };
 
-const callAnthropic = async ({ cfg, systemPrompt, userPrompt, temperature }) => {
+const callAnthropic = async ({
+  cfg,
+  systemPrompt,
+  userPrompt,
+  temperature,
+  maxOutputTokens,
+}) => {
   const baseUrl = cfg.baseUrl || "https://api.anthropic.com/v1";
   const endpoint = `${baseUrl}/messages`;
 
@@ -271,7 +296,7 @@ const callAnthropic = async ({ cfg, systemPrompt, userPrompt, temperature }) => 
       },
       body: JSON.stringify({
         model: cfg.model,
-        max_tokens: 4096,
+        max_tokens: maxOutputTokens,
         temperature,
         system: systemPrompt,
         messages: [{ role: "user", content: userPrompt }],
@@ -325,8 +350,17 @@ export const invokeStructuredAi = async ({
   userPrompt,
   validateOutput,
   temperature = 0.3,
+  maxOutputTokens: requestedMaxTokens = null,
 }) => {
   const cfg = getAiConfig();
+  const maxOutputTokens = Math.min(
+    Math.max(
+      Number.parseInt(requestedMaxTokens || cfg.maxOutputTokens || 4096, 10) ||
+        4096,
+      512
+    ),
+    16384
+  );
 
   if (!testTransportOverride && !cfg.configured) {
     throw new ApiError(
@@ -348,6 +382,7 @@ export const invokeStructuredAi = async ({
             systemPrompt,
             userPrompt,
             temperature,
+            maxOutputTokens,
             cfg,
           }),
           new Promise((_, reject) => {
@@ -365,15 +400,28 @@ export const invokeStructuredAi = async ({
           }),
         ]);
       } else if (cfg.provider === "gemini") {
-        result = await callGemini({ cfg, systemPrompt, userPrompt, temperature });
+        result = await callGemini({
+          cfg,
+          systemPrompt,
+          userPrompt,
+          temperature,
+          maxOutputTokens,
+        });
       } else if (cfg.provider === "anthropic") {
-        result = await callAnthropic({ cfg, systemPrompt, userPrompt, temperature });
+        result = await callAnthropic({
+          cfg,
+          systemPrompt,
+          userPrompt,
+          temperature,
+          maxOutputTokens,
+        });
       } else {
         result = await callOpenAiCompatible({
           cfg,
           systemPrompt,
           userPrompt,
           temperature,
+          maxOutputTokens,
         });
       }
 
