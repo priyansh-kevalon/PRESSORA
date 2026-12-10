@@ -714,6 +714,142 @@ export const buildArticleUpdatePayload = ({
   return payload;
 };
 
+/**
+ * Build payload for saving a new AI-assisted article (POST /api/ai/articles/save)
+ * or updating an existing one (PATCH /api/ai/articles/:articleId) without sending status on PATCH.
+ */
+export const buildAiArticleSavePayload = (
+  draft = {},
+  { targetStatus = "Draft", languageOptions = FALLBACK_LANGUAGES } = {}
+) => {
+  const langMeta = resolveLanguageMetadata(
+    draft.language || "English",
+    languageOptions
+  );
+  const basePayload = {
+    title: String(draft.title || "").trim(),
+    summary: String(draft.summary || "").trim(),
+    content: draft.content || "",
+    language: langMeta.name || draft.language || "English",
+    languageCode: langMeta.code || draft.languageCode || "",
+    section: draft.section || "General",
+    newspaperId: draft.newspaperId || null,
+    categoryId: draft.categoryId || null,
+    sourceInfo: draft.sourceInfo || {},
+    aiMetadata: draft.aiMetadata || {},
+    seoMetadata: draft.seoMetadata || {},
+    featuredImage: draft.featuredImage || {},
+    translations: Array.isArray(draft.translations) ? draft.translations : [],
+  };
+
+  if (draft.savedArticleId) {
+    return {
+      ...basePayload,
+      ...(Number.isInteger(draft.workflowVersion)
+        ? { expectedVersion: draft.workflowVersion }
+        : {}),
+    };
+  }
+
+  return {
+    ...basePayload,
+    status: targetStatus === "Submitted" ? "Submitted" : "Draft",
+  };
+};
+
+/**
+ * Build PATCH payload for saving a single translation entry to an existing AI article.
+ */
+export const buildTranslationPatchPayload = (
+  translated = {},
+  draft = {},
+  languageOptions = FALLBACK_LANGUAGES
+) => {
+  const targetLang = translated.targetLanguage || translated.language || "";
+  const langMeta = resolveLanguageMetadata(targetLang, languageOptions);
+
+  return {
+    ...(Number.isInteger(draft?.workflowVersion)
+      ? { expectedVersion: draft.workflowVersion }
+      : {}),
+    translation: {
+      language: langMeta.name || targetLang,
+      languageCode:
+        translated.targetLanguageCode ||
+        translated.languageCode ||
+        langMeta.code ||
+        "",
+      title: translated.headline || translated.title || "",
+      summary: translated.summary || "",
+      content: translated.content || "",
+      seoTitle: translated.seoTitle || "",
+      seoDescription: translated.seoDescription || "",
+      status: translated.status || "draft",
+      provider: translated.provider || "",
+      model: translated.model || "",
+    },
+  };
+};
+
+/**
+ * Coordinates create/update + optional canonical workflow submit for AI Newsroom drafts.
+ * Immediately syncs updated article state after PATCH so failed canonical submits preserve workflowVersion.
+ */
+export const persistAiEditorDraft = async ({
+  draft = {},
+  targetStatus = "Draft",
+  languageOptions = FALLBACK_LANGUAGES,
+  saveAiArticle,
+  updateAiArticle,
+  submitWorkflowArticle,
+  onSyncSaved,
+}) => {
+  const payload = buildAiArticleSavePayload(draft, {
+    targetStatus,
+    languageOptions,
+  });
+
+  if (!draft.savedArticleId) {
+    const res = await saveAiArticle(payload);
+    const created = res?.data?.article;
+    if (created) {
+      onSyncSaved?.(created, payload, targetStatus);
+    }
+    return created;
+  }
+
+  const res = await updateAiArticle(draft.savedArticleId, payload);
+  let saved = res?.data?.article;
+  if (saved) {
+    onSyncSaved?.(saved, payload, targetStatus);
+  }
+
+  const currentStatus = saved?.status || draft.savedStatus || "Draft";
+  if (
+    targetStatus === "Submitted" &&
+    (saved?.id || saved?._id) &&
+    ["Draft", "Changes Requested", ""].includes(currentStatus)
+  ) {
+    const submitId = saved.id || saved._id;
+    const submitRes = await submitWorkflowArticle(submitId, {
+      expectedVersion: saved.workflowVersion,
+    });
+    const submitted =
+      submitRes?.data?.article || {
+        ...saved,
+        status: "Submitted",
+        workflowVersion:
+          typeof saved.workflowVersion === "number"
+            ? saved.workflowVersion + 1
+            : saved.workflowVersion,
+      };
+    onSyncSaved?.(submitted, payload, targetStatus);
+    saved = submitted;
+  }
+
+  return saved;
+};
+
 export const filterArticlesByBharatMeta = (
   articles = [],
   { language = "", state = "", district = "", newspapersById = {} } = {}

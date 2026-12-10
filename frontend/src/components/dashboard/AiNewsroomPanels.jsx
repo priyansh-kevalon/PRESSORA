@@ -33,6 +33,7 @@ import { hasRolePermission, PERMISSIONS } from "../../utils/permissions.js";
 import {
   FALLBACK_LANGUAGES,
   buildDynamicLanguageOptions,
+  buildTranslationPatchPayload,
   filterLanguageOptions,
   languageLabel,
   resolveLanguageMetadata,
@@ -1419,28 +1420,28 @@ export const TranslationStudioPanel = ({
             <button
               type="button"
               onClick={async () => {
-                onAttachTranslation(translated);
                 if (draft.savedArticleId) {
+                  setError("");
                   try {
-                    await updateAiArticle(draft.savedArticleId, {
-                      translation: {
-                        language: translated.targetLanguage,
-                        title: translated.headline,
-                        summary: translated.summary,
-                        content: translated.content,
-                        seoTitle: translated.seoTitle,
-                        seoDescription: translated.seoDescription,
-                        status: translated.status || "draft",
-                        provider: translated.provider || "",
-                        model: translated.model || "",
-                      },
-                    });
+                    const patchPayload = buildTranslationPatchPayload(
+                      translated,
+                      draft,
+                      languageOptions
+                    );
+                    const res = await updateAiArticle(
+                      draft.savedArticleId,
+                      patchPayload
+                    );
+                    const updatedArticle = res?.data?.article || null;
+                    onAttachTranslation(translated, updatedArticle);
                     onHistoryRecorded?.();
                   } catch (err) {
                     setError(
                       err.message || "Unable to persist translation to MongoDB."
                     );
                   }
+                } else {
+                  onAttachTranslation(translated);
                 }
               }}
               className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white"

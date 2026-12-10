@@ -59,11 +59,13 @@ const WORKSPACE_LANGUAGES = FALLBACK_LANGUAGES;
 const INITIAL_DRAFT = {
   savedArticleId: "",
   savedStatus: "",
+  workflowVersion: null,
   title: "",
   summary: "",
   content: "",
   section: "General",
   language: "English",
+  languageCode: "en",
   newspaperId: "",
   categoryId: "",
   sourceInfo: { url: "", attribution: "" },
@@ -137,11 +139,13 @@ const AiNewsroomPage = () => {
         setDraft({
           savedArticleId: loadedArticle.id,
           savedStatus: loadedArticle.status,
+          workflowVersion: loadedArticle.workflowVersion ?? 0,
           title: loadedArticle.title || "",
           summary: loadedArticle.summary || "",
           content: loadedArticle.content || "",
           section: loadedArticle.section || "General",
           language: loadedArticle.language || "English",
+          languageCode: loadedArticle.languageCode || "",
           newspaperId: loadedArticle.newspaper || "",
           categoryId: loadedArticle.category || "",
           sourceInfo: loadedArticle.sourceInfo || { url: "", attribution: "" },
@@ -164,6 +168,7 @@ const AiNewsroomPage = () => {
             "",
           section: loadedCollected.category || "General",
           language: loadedCollected.language || "English",
+          languageCode: loadedCollected.languageCode || "",
           sourceInfo: {
             url: loadedCollected.originalUrl || "",
             attribution: `Collected from ${
@@ -281,7 +286,10 @@ const AiNewsroomPage = () => {
                     newspaperId: nextNpId,
                     categoryId: "",
                     ...(!prev.savedArticleId && !prev.title && chosen?.language
-                      ? { language: chosen.language }
+                      ? {
+                          language: chosen.language,
+                          languageCode: chosen.languageCode || "",
+                        }
                       : {}),
                   }));
                 }}
@@ -504,8 +512,18 @@ const AiNewsroomPage = () => {
               <TranslationStudioPanel
                 draft={draft}
                 languages={languagesMeta}
-                onAttachTranslation={(tr) =>
+                onAttachTranslation={(tr, savedArticle = null) =>
                   setDraft((prev) => {
+                    if (savedArticle) {
+                      return {
+                        ...prev,
+                        workflowVersion:
+                          savedArticle.workflowVersion ?? prev.workflowVersion,
+                        translations: Array.isArray(savedArticle.translations)
+                          ? savedArticle.translations
+                          : prev.translations,
+                      };
+                    }
                     const existing = (prev.translations || []).filter(
                       (item) =>
                         item.language.toLowerCase() !==
@@ -517,6 +535,8 @@ const AiNewsroomPage = () => {
                         ...existing,
                         {
                           language: tr.targetLanguage,
+                          languageCode:
+                            tr.targetLanguageCode || tr.languageCode || "",
                           title: tr.headline,
                           summary: tr.summary,
                           content: tr.content,

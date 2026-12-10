@@ -19,6 +19,7 @@ import {
   suggestAiImages,
   updateAiArticle,
 } from "../../services/aiService.js";
+import { submitWorkflowArticle } from "../../services/articleWorkflowService.js";
 import { uploadMediaImage } from "../../services/mediaService.js";
 import SafeMediaImage from "../common/SafeMediaImage.jsx";
 import MediaAssetPicker from "./MediaAssetPicker.jsx";
@@ -26,6 +27,7 @@ import {
   FALLBACK_LANGUAGES,
   buildDynamicLanguageOptions,
   languageLabel,
+  persistAiEditorDraft,
   resolveLanguageMetadata,
   resolveLanguageSelection,
 } from "../../utils/bharatMeta.js";
@@ -148,6 +150,32 @@ const AiArticleEditorPanel = ({
     setMediaPickerOpen(false);
   };
 
+  const syncSavedArticleToDraft = (
+    saved,
+    fallbackPayload = {},
+    targetStatus = "Draft"
+  ) => {
+    if (!saved?.id && !saved?._id) return;
+    const nextId = saved.id || saved._id;
+    onChangeDraft((prev) => ({
+      ...prev,
+      savedArticleId: nextId,
+      savedStatus: saved.status || prev.savedStatus || targetStatus,
+      workflowVersion:
+        saved.workflowVersion ??
+        (prev.savedArticleId ? (prev.workflowVersion ?? 0) + 1 : 0),
+      language: saved.language || prev.language,
+      languageCode:
+        saved.languageCode ??
+        fallbackPayload.languageCode ??
+        prev.languageCode ??
+        "",
+      translations: Array.isArray(saved.translations)
+        ? saved.translations
+        : prev.translations,
+    }));
+  };
+
   const handleSave = async (targetStatus) => {
     if (!draft.title || draft.title.trim().length < 3) {
       setError("Headline must be at least 3 characters before saving.");
@@ -157,34 +185,23 @@ const AiArticleEditorPanel = ({
     setError("");
     setMessage("");
     try {
-      const payload = {
-        title: draft.title.trim(),
-        summary: (draft.summary || "").trim(),
-        content: draft.content || "",
-        language: draft.language || "English",
-        section: draft.section || "General",
-        newspaperId: draft.newspaperId || null,
-        categoryId: draft.categoryId || null,
-        status: targetStatus,
-        sourceInfo: draft.sourceInfo || {},
-        aiMetadata: draft.aiMetadata || {},
-        seoMetadata: draft.seoMetadata || {},
-        featuredImage: draft.featuredImage || {},
-        translations: draft.translations || [],
-      };
+      const wasExisting = Boolean(draft.savedArticleId);
+      const saved = await persistAiEditorDraft({
+        draft,
+        targetStatus,
+        languageOptions,
+        saveAiArticle,
+        updateAiArticle,
+        submitWorkflowArticle,
+        onSyncSaved: syncSavedArticleToDraft,
+      });
 
-      const res = draft.savedArticleId
-        ? await updateAiArticle(draft.savedArticleId, payload)
-        : await saveAiArticle(payload);
-      const saved = res?.data?.article;
-      if (saved?.id) {
-        updateField("savedArticleId", saved.id);
-        updateField("savedStatus", saved.status);
-      }
       setMessage(
         targetStatus === "Submitted"
           ? "Submitted AI-assisted article for human editorial review."
-          : "Saved AI-assisted draft to MongoDB."
+          : wasExisting
+            ? "Updated AI-assisted article changes cleanly."
+            : "Saved AI-assisted draft to MongoDB."
       );
       onSaved?.(saved);
     } catch (err) {
@@ -377,7 +394,17 @@ const AiArticleEditorPanel = ({
               </label>
               <select
                 value={draft.language || "English"}
-                onChange={(e) => updateField("language", e.target.value)}
+                onChange={(e) => {
+                  const selected = resolveLanguageMetadata(
+                    e.target.value,
+                    languageOptions
+                  );
+                  onChangeDraft((prev) => ({
+                    ...prev,
+                    language: selected.name || e.target.value,
+                    languageCode: selected.code || "",
+                  }));
+                }}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-[#0B132B]"
               >
                 {languageOptions.map((lang) => (
@@ -702,17 +729,26 @@ const AiArticleEditorPanel = ({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B132B] hover:bg-slate-50 disabled:opacity-60"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{saving ? "Saving..." : "Save Draft"}</span>
+              <span>
+                {saving
+                  ? "Saving..."
+                  : draft.savedArticleId
+                    ? "Save Changes"
+                    : "Save Draft"}
+              </span>
             </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSave("Submitted")}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#132043] disabled:opacity-60"
-            >
-              <Send className="h-3.5 w-3.5 text-blue-400" />
-              <span>Submit for Editorial Review</span>
-            </button>
+            {(!draft.savedArticleId ||
+              ["Draft", "Changes Requested"].includes(draft.savedStatus)) && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave("Submitted")}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#132043] disabled:opacity-60"
+              >
+                <Send className="h-3.5 w-3.5 text-blue-400" />
+                <span>Submit for Editorial Review</span>
+              </button>
+            )}
           </div>
         </div>
       )}
