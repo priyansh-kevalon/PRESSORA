@@ -9,7 +9,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const MEDIA_UPLOAD_DIR = path.resolve(__dirname, "../../uploads");
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
+export const SAFE_FILENAME_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp)$/i;
 
 const ALLOWED_MIME_TYPES = new Map([
   ["image/png", "png"],
@@ -64,28 +66,57 @@ const hasValidImageSignature = (buffer, mimeType) => {
 
 export const uploadSingleImageMiddleware = upload.single("image");
 
-export const persistValidatedImage = async (file) => {
+export const validateImageFile = (file) => {
   if (!file) {
     throw new ApiError(400, "No image file provided. Please upload a PNG, JPEG, or WEBP image.");
   }
 
   const ext = ALLOWED_MIME_TYPES.get(file.mimetype);
-  if (!ext || !hasValidImageSignature(file.buffer, file.mimetype)) {
+  if (!ext) {
+    throw new ApiError(
+      400,
+      "Unsupported image format. Only PNG, JPG/JPEG, and WEBP files are allowed."
+    );
+  }
+
+  if (
+    !Buffer.isBuffer(file.buffer) ||
+    file.buffer.length === 0 ||
+    file.buffer.length > MAX_UPLOAD_BYTES ||
+    file.size > MAX_UPLOAD_BYTES
+  ) {
+    throw new ApiError(400, "Uploaded file exceeds maximum allowed size (2MB).");
+  }
+
+  if (!hasValidImageSignature(file.buffer, file.mimetype)) {
     throw new ApiError(
       400,
       "Invalid image file contents. File signature does not match PNG, JPEG, or WEBP."
     );
   }
 
+  return {
+    ext,
+    mimeType: file.mimetype,
+    size: file.size || file.buffer.length,
+    buffer: file.buffer,
+  };
+};
+
+export const persistValidatedImage = async (file) => {
+  const validated = validateImageFile(file);
+
   await fs.mkdir(MEDIA_UPLOAD_DIR, { recursive: true });
-  const filename = `${crypto.randomUUID()}.${ext}`;
+  const filename = `${crypto.randomUUID()}.${validated.ext}`;
   const destination = path.join(MEDIA_UPLOAD_DIR, filename);
-  await fs.writeFile(destination, file.buffer);
+  await fs.writeFile(destination, validated.buffer);
 
   return {
     filename,
-    mimeType: file.mimetype,
-    size: file.size,
+    mimeType: validated.mimeType,
+    size: validated.size,
     url: `/api/media/files/${filename}`,
+    storageProvider: "local",
+    storageKey: "",
   };
 };

@@ -1,17 +1,20 @@
 ﻿import fs from "node:fs";
 import path from "node:path";
+import mongoose from "mongoose";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import MediaAsset from "../models/MediaAsset.js";
 import { listMediaAssets } from "../services/mediaService.js";
 import {
+  cleanupStoredMediaImage,
+  isTrustedCloudinaryUrl,
+  uploadMediaImage,
+} from "../services/mediaStorageService.js";
+import {
   MEDIA_UPLOAD_DIR,
-  persistValidatedImage,
+  SAFE_FILENAME_REGEX,
 } from "../middlewares/uploadMiddleware.js";
-
-const SAFE_FILENAME_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp)$/i;
 
 /**
  * POST /api/media/upload
@@ -22,7 +25,10 @@ export const uploadImage = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Please select an image to upload.");
   }
 
-  const saved = await persistValidatedImage(req.file);
+  const saved = await uploadMediaImage({
+    file: req.file,
+    organizationId: req.organization._id,
+  });
 
   try {
     const asset = await MediaAsset.create({
@@ -32,6 +38,8 @@ export const uploadImage = asyncHandler(async (req, res) => {
       mimeType: saved.mimeType,
       size: saved.size,
       url: saved.url,
+      storageProvider: saved.storageProvider,
+      storageKey: saved.storageKey,
       uploadedBy: req.user._id,
     });
 
@@ -45,24 +53,15 @@ export const uploadImage = asyncHandler(async (req, res) => {
         )
       );
   } catch (error) {
-    // Remove the uploaded file if database saving fails.
-    if (SAFE_FILENAME_REGEX.test(saved.filename || "")) {
-      try {
-        await fs.promises.unlink(
-          path.join(MEDIA_UPLOAD_DIR, saved.filename)
-        );
-      } catch {
-        // Preserve the original database error.
-      }
-    }
-
+    // Remove the uploaded file/cloud object if database saving fails.
+    await cleanupStoredMediaImage(saved);
     throw error;
   }
 });
 
 /**
  * GET /api/media/files/:filename
- * Serves uploaded images safely.
+ * Serves uploaded images safely (redirects Cloudinary assets, streams local legacy assets).
  */
 export const serveUploadedImage = asyncHandler(async (req, res) => {
   const { filename } = req.params;
@@ -71,16 +70,36 @@ export const serveUploadedImage = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid media filename.");
   }
 
-  const filePath = path.join(MEDIA_UPLOAD_DIR, filename);
+  if (mongoose.connection.readyState === 1) {
+    const asset = await MediaAsset.findOne({ filename })
+      .select("url storageProvider")
+      .lean();
 
-  if (!fs.existsSync(filePath)) {
+    if (asset?.storageProvider === "cloudinary") {
+      if (!isTrustedCloudinaryUrl(asset.url)) {
+        throw new ApiError(404, "Media file not found.");
+      }
+
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+      return res.redirect(302, asset.url);
+    }
+  }
+
+  const filePath = path.resolve(MEDIA_UPLOAD_DIR, filename);
+
+  if (
+    !filePath.startsWith(`${MEDIA_UPLOAD_DIR}${path.sep}`) ||
+    !fs.existsSync(filePath)
+  ) {
     throw new ApiError(404, "Media file not found.");
   }
 
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
 
-  res.sendFile(filePath);
+  return res.sendFile(filePath);
 });
 
 

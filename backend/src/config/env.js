@@ -113,6 +113,34 @@ const mongodbUri = resolveMongoUri(rawMongoUri, {
   requireDb: dbRequired,
 });
 
+const rawMediaStorageProvider = String(process.env.MEDIA_STORAGE_PROVIDER || "")
+  .trim()
+  .toLowerCase();
+const mediaStorageProvider =
+  rawMediaStorageProvider || (isProduction ? "cloudinary" : "local");
+const cloudinaryCloudName = String(
+  process.env.CLOUDINARY_CLOUD_NAME || ""
+).trim();
+const cloudinaryApiKey = String(process.env.CLOUDINARY_API_KEY || "").trim();
+const cloudinaryApiSecret = String(
+  process.env.CLOUDINARY_API_SECRET || ""
+).trim();
+const cloudinaryUploadFolder = String(
+  process.env.CLOUDINARY_UPLOAD_FOLDER || "pressora"
+)
+  .trim()
+  .replace(/^\/+|\/+$/g, "");
+const mediaUploadTimeoutMs = Math.min(
+  Math.max(
+    Number.parseInt(process.env.MEDIA_UPLOAD_TIMEOUT_MS || "15000", 10) || 15000,
+    2000
+  ),
+  60000
+);
+const cloudinaryConfigured = Boolean(
+  cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret
+);
+
 const mongoUriDiagnostics = inspectMongoUri(rawMongoUri);
 const startupConfigDiagnostics = {
   nodeEnv,
@@ -124,6 +152,8 @@ const startupConfigDiagnostics = {
   rawMongoUriHasLeadingOrTrailingWhitespace:
     mongoUriDiagnostics.hasLeadingOrTrailingWhitespace,
   resolvedMongoUriUsesLocalFallback: mongodbUri === LOCAL_MONGODB_FALLBACK,
+  mediaStorageProvider,
+  cloudinaryConfigured,
 };
 
 console.error("[ENV] Startup config diagnostics (safe):", startupConfigDiagnostics);
@@ -241,6 +271,17 @@ const env = {
       ),
       20
     ),
+  },
+  media: {
+    provider: mediaStorageProvider,
+    cloudinaryConfigured,
+    uploadTimeoutMs: mediaUploadTimeoutMs,
+    cloudinary: {
+      cloudName: cloudinaryCloudName,
+      apiKey: cloudinaryApiKey,
+      apiSecret: cloudinaryApiSecret,
+      folder: cloudinaryUploadFolder || "pressora",
+    },
   },
 };
 

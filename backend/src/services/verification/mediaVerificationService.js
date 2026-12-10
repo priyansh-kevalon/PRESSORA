@@ -1,11 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import mongoose from "mongoose";
 import env from "../../config/env.js";
 import { MEDIA_UPLOAD_DIR } from "../../middlewares/uploadMiddleware.js";
+import MediaAsset from "../../models/MediaAsset.js";
 import VerificationActivity from "../../models/VerificationActivity.js";
 import { MEDIA_VERIFICATION_STATUSES } from "../../models/VerificationReport.js";
 import ApiError from "../../utils/ApiError.js";
 import { fetchSafeExternalBinary } from "../ai/urlFetcher.js";
+import { isTrustedCloudinaryUrl } from "../mediaStorageService.js";
 import {
   assertVerificationArticleAccess,
   assertVerificationReportAccess,
@@ -15,6 +18,46 @@ export const MAX_INSPECTED_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 const SAFE_LOCAL_MEDIA_PATH_REGEX =
   /^\/api\/media\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp))$/i;
+const ALLOWED_INSPECTED_IMAGE_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+];
+
+const isCloudinaryLikeUrl = (rawUrl = "") => {
+  try {
+    const host = new URL(String(rawUrl).trim()).hostname.toLowerCase();
+    return host.includes("cloudinary");
+  } catch {
+    return /cloudinary/i.test(String(rawUrl));
+  }
+};
+
+const fetchTrustedCloudinaryBinary = async (cloudinaryUrl) => {
+  const expectedCloudName = String(env.media?.cloudinary?.cloudName || "").trim();
+  if (!isTrustedCloudinaryUrl(cloudinaryUrl, { expectedCloudName })) {
+    throw new ApiError(400, "Untrusted Cloudinary media URL.");
+  }
+
+  const binary = await fetchSafeExternalBinary(cloudinaryUrl, {
+    timeoutMs: env.rss.fetchTimeoutMs,
+    maxBytes: MAX_INSPECTED_IMAGE_BYTES,
+    allowedContentTypes: ALLOWED_INSPECTED_IMAGE_MIME_TYPES,
+  });
+
+  if (!isTrustedCloudinaryUrl(binary.finalUrl, { expectedCloudName })) {
+    throw new ApiError(400, "Cloudinary media redirected to an untrusted host.");
+  }
+
+  return {
+    sourceKind: "cloudinary_url",
+    resolvedUrl: binary.finalUrl,
+    headerMime: normalizeMime(binary.contentType),
+    httpStatus: binary.status,
+    buffer: binary.buffer,
+  };
+};
 
 const FORMAT_MIME_MAP = Object.freeze({
   png: "image/png",
@@ -196,7 +239,7 @@ export const inspectImageBufferMetadata = (buffer) => {
   );
 };
 
-const loadLocalUploadedMedia = async (localUrl) => {
+const loadLocalUploadedMedia = async (localUrl, organizationId = null) => {
   const match = localUrl.match(SAFE_LOCAL_MEDIA_PATH_REGEX);
   if (!match) {
     throw new ApiError(400, "Invalid local uploaded media path.");
@@ -204,7 +247,7 @@ const loadLocalUploadedMedia = async (localUrl) => {
 
   const filename = match[1];
   const filePath = path.resolve(MEDIA_UPLOAD_DIR, filename);
-  if (!filePath.startsWith(MEDIA_UPLOAD_DIR)) {
+  if (!filePath.startsWith(`${MEDIA_UPLOAD_DIR}${path.sep}`)) {
     throw new ApiError(400, "Invalid media file location.");
   }
 
@@ -220,6 +263,18 @@ const loadLocalUploadedMedia = async (localUrl) => {
     };
   } catch (err) {
     if (err.code === "ENOENT") {
+      if (mongoose.connection.readyState === 1) {
+        const asset = await MediaAsset.findOne({
+          filename,
+          ...(organizationId ? { organization: organizationId } : {}),
+        })
+          .select("url storageProvider")
+          .lean();
+
+        if (asset?.storageProvider === "cloudinary") {
+          return fetchTrustedCloudinaryBinary(asset.url);
+        }
+      }
       throw new ApiError(404, "Uploaded featured image file was not found.");
     }
     throw err;
@@ -311,12 +366,28 @@ export const inspectArticleMedia = async ({
 
   try {
     if (targetUrl.startsWith("/api/media/files/")) {
-      loaded = await loadLocalUploadedMedia(targetUrl);
+      loaded = await loadLocalUploadedMedia(targetUrl, organizationId);
+    } else if (isCloudinaryLikeUrl(targetUrl)) {
+      loaded = await fetchTrustedCloudinaryBinary(targetUrl);
     } else {
+      let parsedExternal = null;
+      try {
+        parsedExternal = new URL(targetUrl);
+      } catch {
+        throw new ApiError(400, "Invalid featured image URL format.");
+      }
+
+      if (parsedExternal.protocol !== "https:") {
+        throw new ApiError(
+          400,
+          "Only trusted HTTPS media URLs are supported for verification."
+        );
+      }
+
       const binary = await fetchSafeExternalBinary(targetUrl, {
         timeoutMs: env.rss.fetchTimeoutMs,
         maxBytes: MAX_INSPECTED_IMAGE_BYTES,
-        allowedContentTypes: ["image/png", "image/jpeg", "image/jpg", "image/webp"],
+        allowedContentTypes: ALLOWED_INSPECTED_IMAGE_MIME_TYPES,
       });
       loaded = {
         sourceKind: "external_url",

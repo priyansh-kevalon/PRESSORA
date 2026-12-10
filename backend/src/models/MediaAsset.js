@@ -34,6 +34,18 @@ const mediaAssetSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
+      maxlength: 1000,
+    },
+    storageProvider: {
+      type: String,
+      enum: ["local", "cloudinary"],
+      default: "local",
+      index: true,
+    },
+    storageKey: {
+      type: String,
+      default: "",
+      trim: true,
       maxlength: 500,
     },
     title: {
