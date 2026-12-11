@@ -89,13 +89,58 @@ export const getPublicAiStatus = (isAdmin = false) => {
   };
 };
 
-const buildProviderHttpError = (status) => {
+const SENSITIVE_ERROR_PATTERNS = [
+  /AIza[0-9A-Za-z\-_]{10,}/g, // Google API key-like tokens
+  /sk-[A-Za-z0-9]{10,}/g, // OpenAI-style keys
+  /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi,
+  /"x-goog-api-key"\s*:\s*"[^"]*"/gi,
+  /"apiKey"\s*:\s*"[^"]*"/gi,
+  /"authorization"\s*:\s*"[^"]*"/gi,
+];
+
+export const sanitizeProviderErrorDetail = (value, maxLength = 500) => {
+  let text = typeof value === "string" ? value : "";
+  if (!text && value && typeof value === "object") {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = "";
+    }
+  }
+  text = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (const pattern of SENSITIVE_ERROR_PATTERNS) {
+    text = text.replace(pattern, "[REDACTED]");
+  }
+  if (text.length > maxLength) {
+    text = `${text.slice(0, maxLength)}...`;
+  }
+  return text;
+};
+
+const extractGeminiErrorDetail = (body) => {
+  if (!body || typeof body !== "object") {
+    return sanitizeProviderErrorDetail(body);
+  }
+
+  const err = body.error || {};
+  const parts = [
+    err.status ? `status=${String(err.status)}` : "",
+    err.message ? `message=${String(err.message)}` : "",
+  ].filter(Boolean);
+
+  return sanitizeProviderErrorDetail(parts.join(" | ") || body);
+};
+
+const buildProviderHttpError = (status, safeDetail = "") => {
   if (status === 401 || status === 403) {
     const err = new ApiError(
       502,
       `AI provider rejected authentication credentials (HTTP ${status}). Verify AI_API_KEY and AI_PROVIDER.`
     );
     err.httpStatus = status;
+    if (safeDetail) err.providerDetail = safeDetail;
     return err;
   }
 
@@ -105,6 +150,7 @@ const buildProviderHttpError = (status) => {
       "Configured AI model or endpoint was not found by provider (HTTP 404). Verify AI_MODEL and AI_API_BASE_URL."
     );
     err.httpStatus = status;
+    if (safeDetail) err.providerDetail = safeDetail;
     return err;
   }
 
@@ -114,6 +160,7 @@ const buildProviderHttpError = (status) => {
       "AI provider rejected the request payload or model configuration (HTTP 400)."
     );
     err.httpStatus = status;
+    if (safeDetail) err.providerDetail = safeDetail;
     return err;
   }
 
@@ -122,7 +169,25 @@ const buildProviderHttpError = (status) => {
     `AI provider returned temporary or upstream error (HTTP ${status}).`
   );
   err.httpStatus = status;
+  if (safeDetail) err.providerDetail = safeDetail;
   return err;
+};
+
+const buildGeminiGenerationConfig = ({ temperature, maxOutputTokens, model }) => {
+  const config = {
+    temperature,
+    maxOutputTokens,
+    responseMimeType: "application/json",
+  };
+
+  // Gemini 2.5 Flash/Flash-Lite support explicit thinking budgets. For structured JSON
+  // generation, disable thinking to avoid budget incompatibilities and 400 errors.
+  const normalizedModel = String(model || "").trim().toLowerCase();
+  if (/^gemini-2\.5-flash(?:-lite)?(?:$|[.-])/.test(normalizedModel)) {
+    config.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  return config;
 };
 
 const parseJsonFromModelText = (rawText) => {
@@ -249,18 +314,35 @@ const callGemini = async ({
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: {
+        generationConfig: buildGeminiGenerationConfig({
           temperature,
           maxOutputTokens,
-          responseMimeType: "application/json",
-        },
+          model: cfg.model,
+        }),
       }),
     },
     cfg.timeoutMs
   );
 
   if (!response.ok) {
-    throw buildProviderHttpError(response.status);
+    let responseBody = null;
+    try {
+      responseBody = await response.clone().json();
+    } catch {
+      try {
+        responseBody = await response.text();
+      } catch {
+        responseBody = null;
+      }
+    }
+    const safeDetail = extractGeminiErrorDetail(responseBody);
+    const err = buildProviderHttpError(response.status, safeDetail);
+    if (safeDetail) {
+      console.error(
+        `[AI] Gemini provider error (HTTP ${response.status}, model=${cfg.model || "unknown"}): ${safeDetail}`
+      );
+    }
+    throw err;
   }
 
   const data = await response.json().catch(() => null);
