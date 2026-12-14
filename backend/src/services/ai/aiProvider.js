@@ -4,9 +4,14 @@ import ApiError from "../../utils/ApiError.js";
 const DEFAULT_MODELS = Object.freeze({
   openai: "gpt-4o-mini",
   openai_compatible: "gpt-4o-mini",
-  gemini: "gemini-2.5-flash",
+  gemini: "gemini-3.5-flash-lite",
   anthropic: "claude-3-5-sonnet-latest",
 });
+
+const GEMINI_DEVELOPER_BASE_URL =
+  "https://generativelanguage.googleapis.com/v1beta";
+const GEMINI_VERTEX_EXPRESS_BASE_URL =
+  "https://aiplatform.googleapis.com/v1/publishers/google";
 
 const SUPPORTED_PROVIDERS = new Set(Object.keys(DEFAULT_MODELS));
 
@@ -90,7 +95,8 @@ export const getPublicAiStatus = (isAdmin = false) => {
 };
 
 const SENSITIVE_ERROR_PATTERNS = [
-  /AIza[0-9A-Za-z\-_]{10,}/g, // Google API key-like tokens
+  /AIza[0-9A-Za-z\-_]{10,}/g, // Google AI Studio API key-like tokens
+  /AQ\.[0-9A-Za-z\-_.]{10,}/g, // Google AQ authorization / Express Mode tokens
   /sk-[A-Za-z0-9]{10,}/g, // OpenAI-style keys
   /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi,
   /"x-goog-api-key"\s*:\s*"[^"]*"/gi,
@@ -133,6 +139,11 @@ const extractGeminiErrorDetail = (body) => {
   return sanitizeProviderErrorDetail(parts.join(" | ") || body);
 };
 
+const isInvalidCredentialDetail = (safeDetail = "") =>
+  /API_KEY_INVALID|API key not valid|invalid api key|PERMISSION_DENIED|UNAUTHENTICATED|ACCESS_TOKEN_TYPE_UNSUPPORTED/i.test(
+    String(safeDetail || "")
+  );
+
 const buildProviderHttpError = (status, safeDetail = "") => {
   if (status === 401 || status === 403) {
     const err = new ApiError(
@@ -155,10 +166,10 @@ const buildProviderHttpError = (status, safeDetail = "") => {
   }
 
   if (status === 400) {
-    const err = new ApiError(
-      502,
-      "AI provider rejected the request payload or model configuration (HTTP 400)."
-    );
+    const message = isInvalidCredentialDetail(safeDetail)
+      ? "AI provider rejected authentication credentials (HTTP 400). Verify AI_API_KEY and AI_PROVIDER."
+      : "AI provider rejected the request payload or model configuration (HTTP 400).";
+    const err = new ApiError(502, message);
     err.httpStatus = status;
     if (safeDetail) err.providerDetail = safeDetail;
     return err;
@@ -246,6 +257,7 @@ const fetchWithTimeout = async (url, options, timeoutMs) => {
 
 const callOpenAiCompatible = async ({
   cfg,
+  apiKey,
   systemPrompt,
   userPrompt,
   temperature,
@@ -260,7 +272,7 @@ const callOpenAiCompatible = async ({
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${cfg.apiKey}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: cfg.model,
@@ -292,57 +304,101 @@ const callOpenAiCompatible = async ({
   return { rawContent, usage };
 };
 
+const isGeminiExpressAqKey = (apiKey = "") =>
+  /^AQ\.[0-9A-Za-z\-_.]{10,}$/.test(String(apiKey || "").trim());
+
+const buildGeminiEndpoint = (baseUrl, model) => {
+  const cleanBase = String(baseUrl || "").trim().replace(/\/+$/, "");
+  const cleanModel = String(model || "").trim().replace(/^models\//i, "");
+  return `${cleanBase}/models/${encodeURIComponent(cleanModel)}:generateContent`;
+};
+
+const resolveGeminiEndpoints = (cfg, apiKey = "") => {
+  if (cfg.baseUrl) {
+    return [buildGeminiEndpoint(cfg.baseUrl, cfg.model)];
+  }
+  if (isGeminiExpressAqKey(apiKey)) {
+    return [
+      buildGeminiEndpoint(GEMINI_VERTEX_EXPRESS_BASE_URL, cfg.model),
+      buildGeminiEndpoint(GEMINI_DEVELOPER_BASE_URL, cfg.model),
+    ];
+  }
+  return [buildGeminiEndpoint(GEMINI_DEVELOPER_BASE_URL, cfg.model)];
+};
+
+const readGeminiErrorDetail = async (response) => {
+  let responseBody = null;
+  try {
+    responseBody = await response.clone().json();
+  } catch {
+    try {
+      responseBody = await response.text();
+    } catch {
+      responseBody = null;
+    }
+  }
+  return extractGeminiErrorDetail(responseBody);
+};
+
 const callGemini = async ({
   cfg,
+  apiKey,
   systemPrompt,
   userPrompt,
   temperature,
   maxOutputTokens,
 }) => {
-  const baseUrl =
-    cfg.baseUrl || "https://generativelanguage.googleapis.com/v1beta";
-  const endpoint = `${baseUrl}/models/${encodeURIComponent(cfg.model)}:generateContent`;
+  const endpoints = resolveGeminiEndpoints(cfg, apiKey);
+  const requestBody = JSON.stringify({
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+    generationConfig: buildGeminiGenerationConfig({
+      temperature,
+      maxOutputTokens,
+      model: cfg.model,
+    }),
+  });
 
-  const response = await fetchWithTimeout(
-    endpoint,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": cfg.apiKey,
+  let response = null;
+  let safeDetail = "";
+
+  for (let idx = 0; idx < endpoints.length; idx += 1) {
+    const endpoint = endpoints[idx];
+    response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: requestBody,
       },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: buildGeminiGenerationConfig({
-          temperature,
-          maxOutputTokens,
-          model: cfg.model,
-        }),
-      }),
-    },
-    cfg.timeoutMs
-  );
+      cfg.timeoutMs
+    );
 
-  if (!response.ok) {
-    let responseBody = null;
-    try {
-      responseBody = await response.clone().json();
-    } catch {
-      try {
-        responseBody = await response.text();
-      } catch {
-        responseBody = null;
+    if (response.ok) {
+      break;
+    }
+
+    safeDetail = await readGeminiErrorDetail(response);
+    const hasFallback = idx < endpoints.length - 1;
+    const shouldTryFallback =
+      hasFallback &&
+      (response.status === 401 ||
+        response.status === 403 ||
+        response.status === 404 ||
+        (response.status === 400 && isInvalidCredentialDetail(safeDetail)));
+
+    if (!shouldTryFallback) {
+      const err = buildProviderHttpError(response.status, safeDetail);
+      if (safeDetail) {
+        console.error(
+          `[AI] Gemini provider error (HTTP ${response.status}, model=${cfg.model || "unknown"}): ${safeDetail}`
+        );
       }
+      throw err;
     }
-    const safeDetail = extractGeminiErrorDetail(responseBody);
-    const err = buildProviderHttpError(response.status, safeDetail);
-    if (safeDetail) {
-      console.error(
-        `[AI] Gemini provider error (HTTP ${response.status}, model=${cfg.model || "unknown"}): ${safeDetail}`
-      );
-    }
-    throw err;
   }
 
   const data = await response.json().catch(() => null);
@@ -359,6 +415,7 @@ const callGemini = async ({
 
 const callAnthropic = async ({
   cfg,
+  apiKey,
   systemPrompt,
   userPrompt,
   temperature,
@@ -373,7 +430,7 @@ const callAnthropic = async ({
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-api-key": cfg.apiKey,
+        "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
@@ -484,6 +541,7 @@ export const invokeStructuredAi = async ({
       } else if (cfg.provider === "gemini") {
         result = await callGemini({
           cfg,
+          apiKey: env.ai.apiKey,
           systemPrompt,
           userPrompt,
           temperature,
@@ -492,6 +550,7 @@ export const invokeStructuredAi = async ({
       } else if (cfg.provider === "anthropic") {
         result = await callAnthropic({
           cfg,
+          apiKey: env.ai.apiKey,
           systemPrompt,
           userPrompt,
           temperature,
@@ -500,6 +559,7 @@ export const invokeStructuredAi = async ({
       } else {
         result = await callOpenAiCompatible({
           cfg,
+          apiKey: env.ai.apiKey,
           systemPrompt,
           userPrompt,
           temperature,
