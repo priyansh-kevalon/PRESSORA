@@ -339,6 +339,17 @@ export const AiNewsGeneratorPanel = ({
             </div>
           )}
 
+          {result.data.sourceAttribution && (
+            <div className="rounded-lg border border-slate-200 bg-white p-3">
+              <p className="font-semibold text-slate-900">
+                Source Attribution:
+              </p>
+              <p className="mt-1 text-slate-700">
+                {result.data.sourceAttribution}
+              </p>
+            </div>
+          )}
+
           {result.data.suppliedFacts?.length > 0 && (
             <div className="rounded-lg border border-emerald-200 bg-white p-3">
               <p className="font-semibold text-emerald-900">

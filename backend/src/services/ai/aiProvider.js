@@ -402,7 +402,16 @@ const callGemini = async ({
   }
 
   const data = await response.json().catch(() => null);
-  const rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+    ? data.candidates[0].content.parts
+    : [];
+  const rawContent =
+    parts
+      .filter((part) => !part?.thought && typeof part?.text === "string")
+      .map((part) => part.text)
+      .join("") ||
+    parts[0]?.text ||
+    "";
   const usage = {
     promptTokens: data?.usageMetadata?.promptTokenCount || 0,
     completionTokens: data?.usageMetadata?.candidatesTokenCount || 0,
