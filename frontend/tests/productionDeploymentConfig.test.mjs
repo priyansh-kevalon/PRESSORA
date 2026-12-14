@@ -11,7 +11,7 @@ const createTestServer = async (define = {}) =>
   createViteServer({
     root: frontendRoot,
     logLevel: "silent",
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, watch: null },
     appType: "custom",
     optimizeDeps: { noDiscovery: true },
     define,

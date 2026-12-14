@@ -40,7 +40,7 @@ test("newspaperTemplateService extracts unwrapped authApiClient body (not double
     cacheDir: path.join(mockDir, "vite-cache"),
     plugins: [reactPlugin()],
     logLevel: "silent",
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     appType: "custom",
     optimizeDeps: { noDiscovery: true },
     resolve: { alias: [{ find: "./apiClient.js", replacement: mockApi }] },

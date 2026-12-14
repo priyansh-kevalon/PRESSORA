@@ -60,7 +60,7 @@ test.before(async () => {
     cacheDir: null,
     plugins: [mockRouterPlugin, reactPlugin()],
     logLevel: "silent",
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     ssr: { noExternal: ["react-router-dom"] },
     appType: "custom",
     optimizeDeps: { noDiscovery: true },

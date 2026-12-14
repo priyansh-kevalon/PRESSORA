@@ -30,7 +30,7 @@ test.before(async () => {
     cacheDir: null,
     plugins: [reactPlugin()],
     logLevel: "silent",
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     appType: "custom",
     optimizeDeps: { noDiscovery: true },
     resolve: {
