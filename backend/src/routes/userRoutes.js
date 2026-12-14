@@ -9,8 +9,13 @@ import {
   updateUserRole,
 } from "../controllers/userController.js";
 import { USER_ROLES } from "../models/User.js";
+import { PERMISSIONS } from "../config/permissions.js";
 import { protect } from "../middlewares/authMiddleware.js";
 import { authorizeRoles } from "../middlewares/roleMiddleware.js";
+import {
+  authorizeOrganizationPermissions,
+  requireOrganization,
+} from "../middlewares/organizationMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
 import { validateRoleUpdate } from "../middlewares/validationMiddleware.js";
 import { validateProfileUpdate } from "../middlewares/organizationValidation.js";
@@ -33,11 +38,17 @@ router.get(
   authorizeRoles(USER_ROLES.EDITOR, USER_ROLES.ADMIN),
   getEditorialDesk
 );
-router.get("/", authorizeRoles(USER_ROLES.ADMIN), listUsers);
+router.get(
+  "/",
+  requireOrganization(),
+  authorizeOrganizationPermissions(PERMISSIONS.ORG_MEMBERS_MANAGE),
+  listUsers
+);
 router.patch(
-  "/:id/role",
+  "/:userId/role",
   verifyCsrf,
-  authorizeRoles(USER_ROLES.ADMIN),
+  requireOrganization(),
+  authorizeOrganizationPermissions(PERMISSIONS.ORG_MEMBERS_MANAGE),
   validateRoleUpdate,
   updateUserRole
 );

@@ -1,11 +1,12 @@
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
-import User, { USER_ROLES } from "../models/User.js";
+import User from "../models/User.js";
 import OrganizationMembership, {
   MEMBERSHIP_STATUSES,
 } from "../models/OrganizationMembership.js";
 import EditorialActivity from "../models/EditorialActivity.js";
+import { updateOrganizationMemberRole } from "../services/organizationService.js";
 
 /**
  * GET /api/users/me
@@ -155,16 +156,33 @@ export const getEditorialDesk = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/users
- * Admin-only: lists all registered users without sensitive fields.
+ * Organization Admin-only: lists active members of the authenticated active organization.
  */
-export const listUsers = asyncHandler(async (_req, res) => {
-  const users = await User.find({}).sort({ createdAt: -1 });
+export const listUsers = asyncHandler(async (req, res) => {
+  const memberships = await OrganizationMembership.find({
+    organization: req.organization._id,
+    status: MEMBERSHIP_STATUSES.ACTIVE,
+  })
+    .populate("user")
+    .sort({ createdAt: -1 });
+
+  const activeMemberships = memberships.filter(
+    (m) => m.user && m.user.isActive !== false
+  );
+
+  const users = activeMemberships.map((m) => ({
+    ...m.user.toSafeObject(),
+    role: m.role,
+    organizationRole: m.role,
+    membershipId: m._id.toString(),
+  }));
+
   res.status(200).json(
     new ApiResponse(
       200,
       {
         count: users.length,
-        users: users.map((u) => u.toSafeObject()),
+        users,
       },
       "Users retrieved."
     )
@@ -172,37 +190,45 @@ export const listUsers = asyncHandler(async (_req, res) => {
 });
 
 /**
- * PATCH /api/users/:id/role
- * Admin-only: promotes or updates a user's role safely.
+ * PATCH /api/users/:userId/role
+ * Organization Admin-only: updates a member's role strictly within the active organization.
  */
 export const updateUserRole = asyncHandler(async (req, res) => {
-  const { id } = req.params;
+  const { userId } = req.params;
   const { role } = req.body;
 
-  const targetUser = await User.findById(id);
-  if (!targetUser) {
-    throw new ApiError(404, "User not found.");
+  const targetMembership = await OrganizationMembership.findOne({
+    organization: req.organization._id,
+    user: userId,
+  });
+
+  if (!targetMembership) {
+    throw new ApiError(404, "User is not a member of this organization.");
   }
 
-  if (
-    targetUser._id.equals(req.user._id) &&
-    targetUser.role === USER_ROLES.ADMIN &&
-    role !== USER_ROLES.ADMIN
-  ) {
-    throw new ApiError(
-      400,
-      "Administrators cannot demote their own active Admin account."
-    );
-  }
+  const updatedMembership = await updateOrganizationMemberRole({
+    organization: req.organization,
+    membershipId: targetMembership._id,
+    role,
+    actorId: req.user._id,
+    actorRole: req.membership.role,
+  });
 
-  targetUser.role = role;
-  await targetUser.save({ validateBeforeSave: false });
+  const targetUser = await User.findById(userId);
 
   res.status(200).json(
     new ApiResponse(
       200,
-      { user: targetUser.toSafeObject() },
-      `User role updated to ${role}.`
+      {
+        user: {
+          ...(targetUser ? targetUser.toSafeObject() : updatedMembership.user),
+          role: updatedMembership.role,
+          organizationRole: updatedMembership.role,
+          membershipId: updatedMembership.id,
+        },
+        membership: updatedMembership,
+      },
+      `Organization member role updated to ${updatedMembership.role}.`
     )
   );
 });

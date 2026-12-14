@@ -586,4 +586,114 @@ test("Phase 6 User Management, RBAC & Invitation Lifecycle", async (t) => {
     assert.ok(actions.includes("member_removed"));
     assert.ok(actions.includes("profile_updated"));
   });
+
+  await t.test("Cross-tenant isolation on /api/users, last-Admin protection, and global non-escalation", async () => {
+    // Even if Org 1 Admin also carries global User.role === Admin, Tenant A cannot access Tenant B via /api/users
+    await User.updateOne(
+      { _id: org1Admin.user.id },
+      { $set: { role: USER_ROLES.ADMIN } }
+    );
+
+    const org1ListRes = await org1Admin.client.request(
+      "GET",
+      "/api/users",
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(org1ListRes.status, 200);
+    const listedEmails = org1ListRes.body.data.users.map((u) => u.email);
+    assert.ok(listedEmails.includes("org1-admin@pressora.org"));
+    assert.ok(listedEmails.includes("maya-editor@pressora.org"));
+    assert.ok(listedEmails.includes("leo-journalist@pressora.org"));
+    assert.equal(listedEmails.includes("org2-admin@pressora.org"), false);
+    assert.equal(listedEmails.includes("nora-reporter@pressora.org"), false);
+
+    // Suspended member inside Org 1 is also excluded from active listing
+    await org1Admin.client.request(
+      "PATCH",
+      `/api/organizations/${org1.id}/members/${journalistMembership.id}`,
+      { status: MEMBERSHIP_STATUSES.SUSPENDED }
+    );
+    const activeOnlyList = await org1Admin.client.request(
+      "GET",
+      "/api/users",
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(
+      activeOnlyList.body.data.users.some((u) => u.email === "leo-journalist@pressora.org"),
+      false
+    );
+    await org1Admin.client.request(
+      "PATCH",
+      `/api/organizations/${org1.id}/members/${journalistMembership.id}`,
+      { status: MEMBERSHIP_STATUSES.ACTIVE }
+    );
+
+    // Tenant A Admin cannot switch header to Tenant B
+    const crossTenantList = await org1Admin.client.request(
+      "GET",
+      "/api/users",
+      null,
+      { headers: { "x-organization-id": org2.id } }
+    );
+    assert.equal(crossTenantList.status, 403);
+
+    // Editor inside Org 1 cannot list or update roles via /api/users
+    const editorUsersRes = await editorSetup.client.request(
+      "GET",
+      "/api/users",
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(editorUsersRes.status, 403);
+
+    // Tenant A Admin cannot modify Tenant B user via PATCH /api/users/:userId/role
+    const crossTenantUpdateWithOrg1 = await org1Admin.client.request(
+      "PATCH",
+      `/api/users/${org2Admin.user.id}/role`,
+      { role: USER_ROLES.EDITOR },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(crossTenantUpdateWithOrg1.status, 404);
+
+    const crossTenantUpdateWithOrg2 = await org1Admin.client.request(
+      "PATCH",
+      `/api/users/${org2Admin.user.id}/role`,
+      { role: USER_ROLES.EDITOR },
+      { headers: { "x-organization-id": org2.id } }
+    );
+    assert.equal(crossTenantUpdateWithOrg2.status, 403);
+
+    // Last active Admin of Org 1 cannot demote themselves via /api/users/:userId/role
+    const demoteLastAdminViaUsers = await org1Admin.client.request(
+      "PATCH",
+      `/api/users/${org1Admin.user.id}/role`,
+      { role: USER_ROLES.EDITOR },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(demoteLastAdminViaUsers.status, 400);
+
+    // Promoting an Org 1 member to Admin updates org membership only, never global User.role
+    const promoteOrgAdminRes = await org1Admin.client.request(
+      "PATCH",
+      `/api/users/${journalistSetup.user.id}/role`,
+      { role: USER_ROLES.ADMIN },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(promoteOrgAdminRes.status, 200);
+    assert.equal(promoteOrgAdminRes.body.data.user.organizationRole, USER_ROLES.ADMIN);
+
+    const dbPromotedUser = await User.findById(journalistSetup.user.id);
+    assert.equal(dbPromotedUser.role, USER_ROLES.JOURNALIST);
+
+    // Clean up promoted user's access so Org 1 stays tidy; verify promoted Admin still has no Tenant B access
+    const promotedCrossTenant = await journalistSetup.client.request(
+      "GET",
+      "/api/users",
+      null,
+      { headers: { "x-organization-id": org2.id } }
+    );
+    assert.equal(promotedCrossTenant.status, 403);
+  });
 });

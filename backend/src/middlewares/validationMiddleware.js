@@ -108,7 +108,7 @@ export const validateTokenParam = [
 ];
 
 export const validateRoleUpdate = [
-  param("id").isMongoId().withMessage("Invalid user ID"),
+  param("userId").isMongoId().withMessage("Invalid user ID"),
   body("role")
     .isIn(Object.values(USER_ROLES))
     .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),

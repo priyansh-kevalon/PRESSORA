@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import createApp from "../src/app.js";
 import User, { USER_ROLES } from "../src/models/User.js";
+import Organization from "../src/models/Organization.js";
+import OrganizationMembership, {
+  MEMBERSHIP_STATUSES,
+} from "../src/models/OrganizationMembership.js";
+import EditorialActivity from "../src/models/EditorialActivity.js";
 import { generateOpaqueToken } from "../src/services/tokenService.js";
 
 const TEST_MONGODB_URI =
@@ -74,7 +79,12 @@ let baseUrl;
 
 test.before(async () => {
   await mongoose.connect(TEST_MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
-  await User.deleteMany({});
+  await Promise.all([
+    User.deleteMany({}),
+    Organization.deleteMany({}),
+    OrganizationMembership.deleteMany({}),
+    EditorialActivity.deleteMany({}),
+  ]);
   const app = createApp();
   await new Promise((resolve) => {
     server = app.listen(0, "127.0.0.1", () => {
@@ -86,7 +96,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  await User.deleteMany({});
+  await Promise.all([
+    User.deleteMany({}),
+    Organization.deleteMany({}),
+    OrganizationMembership.deleteMany({}),
+    EditorialActivity.deleteMany({}),
+  ]);
   await mongoose.disconnect();
   if (server) {
     await new Promise((resolve) => server.close(resolve));
@@ -318,20 +333,52 @@ test("Auth & RBAC end-to-end security suite", async (t) => {
   });
 
   await t.test("Role-Based Access Control across Journalist, Editor, and Admin", async () => {
-    await User.create({
+    const journalistUser = await User.findOne({ email: journalistEmail });
+    assert.ok(journalistUser);
+
+    const editorUser = await User.create({
       fullName: "Desk Editor",
       email: editorEmail,
       passwordHash: strongPassword,
       role: USER_ROLES.EDITOR,
       isEmailVerified: true,
     });
-    await User.create({
+    const adminUser = await User.create({
       fullName: "Chief Admin",
       email: adminEmail,
       passwordHash: strongPassword,
       role: USER_ROLES.ADMIN,
       isEmailVerified: true,
     });
+
+    const rbacOrg = await Organization.create({
+      name: "Auth RBAC Test Newsroom",
+      slug: "auth-rbac-test-newsroom",
+      owner: adminUser._id,
+    });
+    await OrganizationMembership.create([
+      {
+        user: adminUser._id,
+        organization: rbacOrg._id,
+        role: USER_ROLES.ADMIN,
+        status: MEMBERSHIP_STATUSES.ACTIVE,
+        invitedBy: adminUser._id,
+      },
+      {
+        user: editorUser._id,
+        organization: rbacOrg._id,
+        role: USER_ROLES.EDITOR,
+        status: MEMBERSHIP_STATUSES.ACTIVE,
+        invitedBy: adminUser._id,
+      },
+      {
+        user: journalistUser._id,
+        organization: rbacOrg._id,
+        role: USER_ROLES.JOURNALIST,
+        status: MEMBERSHIP_STATUSES.ACTIVE,
+        invitedBy: adminUser._id,
+      },
+    ]);
 
     const journalistClient = createClient(baseUrl);
     await journalistClient.initCsrf();
@@ -381,6 +428,11 @@ test("Auth & RBAC end-to-end security suite", async (t) => {
     );
     assert.equal(promoteRes.status, 200);
     assert.equal(promoteRes.body.data.user.role, USER_ROLES.EDITOR);
+    assert.equal(promoteRes.body.data.user.organizationRole, USER_ROLES.EDITOR);
+
+    // Ensure global User.role was NOT mutated cross-tenant
+    const refreshedJournalist = await User.findById(targetJournalist.id);
+    assert.equal(refreshedJournalist.role, USER_ROLES.JOURNALIST);
   });
 
   await t.test("Login rate limiting triggers 429 after repeated failed attempts", async () => {
