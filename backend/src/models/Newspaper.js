@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { signMediaUrlIfManaged } from "../utils/mediaAccessUrl.js";
 
 export const NEWSPAPER_STATUSES = Object.freeze({
   ACTIVE: "Active",
@@ -193,16 +194,18 @@ const newspaperSchema = new mongoose.Schema(
 newspaperSchema.index({ organization: 1, slug: 1 }, { unique: true });
 
 newspaperSchema.methods.toSafeObject = function toSafeObject() {
+  const organizationId = this.organization?._id
+    ? this.organization._id.toString()
+    : this.organization?.toString() || "";
+
   return {
     id: this._id.toString(),
-    organization: this.organization?._id
-      ? this.organization._id.toString()
-      : this.organization?.toString(),
+    organization: organizationId || undefined,
     name: this.name,
     slug: this.slug,
     description: this.description || "",
-    logo: this.logo || "",
-    coverImage: this.coverImage || "",
+    logo: signMediaUrlIfManaged(this.logo || "", organizationId),
+    coverImage: signMediaUrlIfManaged(this.coverImage || "", organizationId),
     language: this.language,
     languageCode: this.languageCode || "",
     supportedLanguages: Array.isArray(this.supportedLanguages)

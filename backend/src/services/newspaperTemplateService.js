@@ -4,7 +4,40 @@ import NewspaperPage from "../models/NewspaperPage.js";
 import { BUILT_IN_NEWSPAPER_TEMPLATES } from "../data/builtInNewspaperTemplates.js";
 import ApiError from "../utils/ApiError.js";
 import { buildSafeRegexFilter } from "../utils/regexHelper.js";
-import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
+import {
+  signElementsImageUrls,
+  stripMediaFileSignature,
+} from "../utils/mediaAccessUrl.js";
+
+const formatTemplateWithSignedMedia = (
+  templateDoc,
+  fallbackOrganizationId = null
+) => {
+  if (!templateDoc) return null;
+  const plain =
+    typeof templateDoc.toObject === "function"
+      ? templateDoc.toObject()
+      : { ...templateDoc };
+
+  if (plain.isBuiltIn) {
+    return plain;
+  }
+
+  const orgId = plain.organization?._id
+    ? plain.organization._id.toString()
+    : plain.organization?.toString() ||
+      fallbackOrganizationId?.toString() ||
+      "";
+
+  if (!orgId || !Array.isArray(plain.elements)) {
+    return plain;
+  }
+
+  return {
+    ...plain,
+    elements: signElementsImageUrls(plain.elements, orgId),
+  };
+};
 
 const VALID_PAGE_SIZES = ["A3", "A4", "LETTER", "CUSTOM"];
 const VALID_ORIENTATIONS = ["portrait", "landscape"];
@@ -282,7 +315,9 @@ export const listTemplates = async ({
     }
   });
 
-  return enriched;
+  return enriched.map((tpl) =>
+    formatTemplateWithSignedMedia(tpl, orgObjectId)
+  );
 };
 
 export const getTemplateById = async ({ organizationId, templateId }) => {
@@ -304,10 +339,13 @@ export const getTemplateById = async ({ organizationId, templateId }) => {
     templateId: tplObjectId,
   });
 
-  return {
-    ...template,
-    usageCount,
-  };
+  return formatTemplateWithSignedMedia(
+    {
+      ...template,
+      usageCount,
+    },
+    orgObjectId
+  );
 };
 
 const validateTemplateConfigPayload = (payload = {}, isCreate = false) => {
@@ -412,10 +450,13 @@ export const createTemplate = async ({ organizationId, userId, payload }) => {
     updatedBy: userId || null,
   });
 
-  return {
-    ...created.toObject(),
-    usageCount: 0,
-  };
+  return formatTemplateWithSignedMedia(
+    {
+      ...created.toObject(),
+      usageCount: 0,
+    },
+    orgObjectId
+  );
 };
 
 export const updateTemplate = async ({ organizationId, userId, templateId, payload }) => {
@@ -447,10 +488,13 @@ export const updateTemplate = async ({ organizationId, userId, templateId, paylo
     templateId: tplObjectId,
   });
 
-  return {
-    ...existing.toObject(),
-    usageCount,
-  };
+  return formatTemplateWithSignedMedia(
+    {
+      ...existing.toObject(),
+      usageCount,
+    },
+    orgObjectId
+  );
 };
 
 export const duplicateTemplate = async ({ organizationId, userId, templateId, name }) => {
@@ -493,10 +537,13 @@ export const duplicateTemplate = async ({ organizationId, userId, templateId, na
     updatedBy: userId || null,
   });
 
-  return {
-    ...duplicated.toObject(),
-    usageCount: 0,
-  };
+  return formatTemplateWithSignedMedia(
+    {
+      ...duplicated.toObject(),
+      usageCount: 0,
+    },
+    orgObjectId
+  );
 };
 
 export const deleteTemplate = async ({ organizationId, templateId }) => {

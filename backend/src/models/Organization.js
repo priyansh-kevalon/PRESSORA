@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { signMediaUrlIfManaged } from "../utils/mediaAccessUrl.js";
 
 export const ORGANIZATION_STATUSES = Object.freeze({
   ACTIVE: "active",
@@ -66,7 +67,7 @@ organizationSchema.methods.toSafeObject = function toSafeObject() {
     id: this._id.toString(),
     name: this.name,
     slug: this.slug,
-    logo: this.logo,
+    logo: this.logo ? signMediaUrlIfManaged(this.logo, this._id) : this.logo,
     owner: this.owner?._id ? this.owner._id.toString() : this.owner?.toString(),
     status: this.status,
     editorialPolicy: {

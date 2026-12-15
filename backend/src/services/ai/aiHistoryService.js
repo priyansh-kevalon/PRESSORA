@@ -14,7 +14,10 @@ import {
   postAiArticleUpdateSync,
   syncAiArticleEditWorkflowCheck,
 } from "../articleWorkflowService.js";
-import { stripMediaFileSignature } from "../../utils/mediaAccessUrl.js";
+import {
+  signMediaUrlIfManaged,
+  stripMediaFileSignature,
+} from "../../utils/mediaAccessUrl.js";
 
 const ALLOWED_TRANSLATION_STATUSES = new Set(["draft", "reviewed", "approved"]);
 
@@ -357,38 +360,55 @@ export const getOrganizationAiUsageSummary = async ({ organizationId }) => {
   };
 };
 
-const formatSavedAiArticle = (article) => ({
-  id: article._id.toString(),
-  organization: article.organization.toString(),
-  title: article.title,
-  section: article.section,
-  language: article.language,
-  languageCode:
-    article.languageCode || normalizeLanguageCode(article.language) || "",
-  summary: article.summary,
-  content: article.content,
-  status: article.status,
-  workflowVersion: article.workflowVersion ?? 0,
-  revisionNumber: article.revisionNumber ?? 1,
-  newspaper: article.newspaper ? article.newspaper.toString() : null,
-  category: article.category ? article.category.toString() : null,
-  sourceInfo: article.sourceInfo || {},
-  aiMetadata: article.aiMetadata || {},
-  seoMetadata: article.seoMetadata || {},
-  featuredImage: article.featuredImage || {},
-  translations: Array.isArray(article.translations)
-    ? article.translations.map((entry) => {
-        const plain = entry?.toObject ? entry.toObject() : { ...entry };
-        return {
-          ...plain,
-          languageCode:
-            plain.languageCode || normalizeLanguageCode(plain.language) || "",
-        };
-      })
-    : [],
-  createdAt: article.createdAt,
-  updatedAt: article.updatedAt,
-});
+const formatSavedAiArticle = (article) => {
+  const organizationId = article.organization?._id
+    ? article.organization._id.toString()
+    : article.organization?.toString() || "";
+  const rawFeaturedImage = article.featuredImage || {};
+  const plainFeaturedImage =
+    typeof rawFeaturedImage.toObject === "function"
+      ? rawFeaturedImage.toObject()
+      : { ...rawFeaturedImage };
+
+  return {
+    id: article._id.toString(),
+    organization: organizationId,
+    title: article.title,
+    section: article.section,
+    language: article.language,
+    languageCode:
+      article.languageCode || normalizeLanguageCode(article.language) || "",
+    summary: article.summary,
+    content: article.content,
+    status: article.status,
+    workflowVersion: article.workflowVersion ?? 0,
+    revisionNumber: article.revisionNumber ?? 1,
+    newspaper: article.newspaper ? article.newspaper.toString() : null,
+    category: article.category ? article.category.toString() : null,
+    sourceInfo: article.sourceInfo || {},
+    aiMetadata: article.aiMetadata || {},
+    seoMetadata: article.seoMetadata || {},
+    featuredImage:
+      plainFeaturedImage.url !== undefined
+        ? {
+            ...plainFeaturedImage,
+            url: signMediaUrlIfManaged(plainFeaturedImage.url || "", organizationId),
+          }
+        : plainFeaturedImage,
+    translations: Array.isArray(article.translations)
+      ? article.translations.map((entry) => {
+          const plain = entry?.toObject ? entry.toObject() : { ...entry };
+          return {
+            ...plain,
+            languageCode:
+              plain.languageCode || normalizeLanguageCode(plain.language) || "",
+          };
+        })
+      : [],
+    createdAt: article.createdAt,
+    updatedAt: article.updatedAt,
+  };
+};
 
 export const saveAiArticleToOrganization = async ({
   organization,

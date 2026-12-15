@@ -24,7 +24,10 @@ import {
 } from "./notificationService.js";
 import { computeArticleSnapshotHash } from "./verification/deterministicSupportService.js";
 import { invalidateActiveReportSignOff } from "./verification/humanReviewService.js";
-import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
+import {
+  signMediaUrlIfManaged,
+  stripMediaFileSignature,
+} from "../utils/mediaAccessUrl.js";
 
 const escapeRegex = (str) => String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -195,16 +198,31 @@ export const formatWorkflowArticleSummary = (doc) => ({
   updatedAt: doc.updatedAt,
 });
 
-export const formatWorkflowArticleDetail = (doc, linkedEditions = []) => ({
-  ...formatWorkflowArticleSummary(doc),
-  content: doc.content || "",
-  sourceInfo: doc.sourceInfo || { url: "", attribution: "" },
-  featuredImage: doc.featuredImage || { url: "", caption: "", altText: "" },
-  translations: Array.isArray(doc.translations) ? doc.translations : [],
-  assignedBy: formatUserRef(doc.assignedBy),
-  submittedBy: formatUserRef(doc.submittedBy),
-  linkedEditions,
-});
+export const formatWorkflowArticleDetail = (doc, linkedEditions = []) => {
+  const organizationId = doc.organization?._id
+    ? doc.organization._id.toString()
+    : doc.organization?.toString() || "";
+  const rawFeaturedImage = doc.featuredImage || {};
+  const plainFeaturedImage =
+    typeof rawFeaturedImage.toObject === "function"
+      ? rawFeaturedImage.toObject()
+      : { ...rawFeaturedImage };
+
+  return {
+    ...formatWorkflowArticleSummary(doc),
+    content: doc.content || "",
+    sourceInfo: doc.sourceInfo || { url: "", attribution: "" },
+    featuredImage: {
+      url: signMediaUrlIfManaged(plainFeaturedImage.url || "", organizationId),
+      caption: plainFeaturedImage.caption || "",
+      altText: plainFeaturedImage.altText || "",
+    },
+    translations: Array.isArray(doc.translations) ? doc.translations : [],
+    assignedBy: formatUserRef(doc.assignedBy),
+    submittedBy: formatUserRef(doc.submittedBy),
+    linkedEditions,
+  };
+};
 
 const formatComment = (doc) => ({
   id: doc._id.toString(),

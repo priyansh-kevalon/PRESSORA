@@ -4,7 +4,27 @@ import NewspaperPage from "../models/NewspaperPage.js";
 import NewspaperTemplate from "../models/NewspaperTemplate.js";
 import Edition, { EDITION_STATUSES } from "../models/Edition.js";
 import Article, { ARTICLE_STATUSES } from "../models/Article.js";
-import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
+import {
+  signElementsImageUrls,
+  stripMediaFileSignature,
+} from "../utils/mediaAccessUrl.js";
+
+const formatNewspaperPageResponse = (pageDoc, fallbackOrgId = null) => {
+  if (!pageDoc) return null;
+  const plain =
+    typeof pageDoc.toObject === "function"
+      ? pageDoc.toObject()
+      : { ...pageDoc };
+  const orgId = plain.organization?._id
+    ? plain.organization._id.toString()
+    : plain.organization?.toString() || fallbackOrgId?.toString() || "";
+
+  if (Array.isArray(plain.elements)) {
+    plain.elements = signElementsImageUrls(plain.elements, orgId);
+  }
+
+  return plain;
+};
 
 const normalizePageElementsForPersistence = (elements = []) => {
   if (!Array.isArray(elements)) {
@@ -156,10 +176,12 @@ export const listNewspaperPages = async ({
     organizationId
   );
 
-  return NewspaperPage.find({
+  const pages = await NewspaperPage.find({
     organization: organizationId,
     edition: edition._id,
   }).sort({ pageNumber: 1 });
+
+  return pages.map((page) => formatNewspaperPageResponse(page, organizationId));
 };
 
 export const getEditionPrintExportData = async ({
@@ -205,13 +227,21 @@ export const getEditionPrintExportData = async ({
     throw new ApiError(404, "Newspaper page not found.");
   }
 
-  return { edition, pages };
+  return {
+    edition,
+    pages: pages.map((page) =>
+      formatNewspaperPageResponse(page, organizationId)
+    ),
+  };
 };
 
 export const getNewspaperPage = async ({
   organizationId,
   pageId,
-}) => getPageForOrganization(pageId, organizationId);
+}) => {
+  const page = await getPageForOrganization(pageId, organizationId);
+  return formatNewspaperPageResponse(page, organizationId);
+};
 
 export const createNewspaperPage = async ({
   organization,
@@ -262,7 +292,8 @@ export const createNewspaperPage = async ({
     createData.templateId = safeTemplateId;
   }
 
-  return NewspaperPage.create(createData);
+  const created = await NewspaperPage.create(createData);
+  return formatNewspaperPageResponse(created, organization._id);
 };
 
 export const updateNewspaperPage = async ({
@@ -330,7 +361,7 @@ export const updateNewspaperPage = async ({
 
   await page.save();
 
-  return page;
+  return formatNewspaperPageResponse(page, organizationId);
 };
 
 export const deleteNewspaperPage = async ({

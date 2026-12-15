@@ -25,6 +25,34 @@ import {
   computeCanonicalNewsHash,
   fetchAndParseRssFeed,
 } from "./rssParserService.js";
+import { signMediaUrlIfManaged } from "../../utils/mediaAccessUrl.js";
+
+const formatCollectedDraftArticle = (articleDoc, fallbackOrganizationId) => {
+  if (!articleDoc) return articleDoc;
+  const plain =
+    typeof articleDoc.toObject === "function"
+      ? articleDoc.toObject()
+      : { ...articleDoc };
+  const organizationId = plain.organization?._id
+    ? plain.organization._id.toString()
+    : plain.organization?.toString() || fallbackOrganizationId?.toString() || "";
+
+  if (plain.featuredImage && typeof plain.featuredImage === "object") {
+    plain.featuredImage = {
+      ...plain.featuredImage,
+      ...(plain.featuredImage.url !== undefined
+        ? {
+            url: signMediaUrlIfManaged(
+              plain.featuredImage.url || "",
+              organizationId
+            ),
+          }
+        : {}),
+    };
+  }
+
+  return plain;
+};
 
 const FEED_BASED_TYPES = new Set([
   NEWS_SOURCE_TYPES.RSS,
@@ -848,7 +876,7 @@ export const sendCollectedNewsToAiNewsroom = async ({
 
     if (existingArticle) {
       return {
-        article: existingArticle,
+        article: formatCollectedDraftArticle(existingArticle, organizationId),
         collectedNews: item,
         reusedExistingDraft: true,
         newsroomUrl: `/dashboard/ai-newsroom?articleId=${existingArticle._id}&collectedNewsId=${item._id}`,

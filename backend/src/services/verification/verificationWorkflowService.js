@@ -18,6 +18,7 @@ import VerificationReport, {
   VERIFICATION_TRIGGER_MODES,
 } from "../../models/VerificationReport.js";
 import ApiError from "../../utils/ApiError.js";
+import { signMediaUrlIfManaged } from "../../utils/mediaAccessUrl.js";
 import { extractFactualClaimsForArticle } from "./claimExtractionService.js";
 import { detectVerificationConflictsAndRumours } from "./conflictAndRumourService.js";
 import {
@@ -51,6 +52,22 @@ export const formatSafeReport = (reportDoc) => {
   delete plain.leaseEpoch;
   delete plain.activeWorkflowSlot;
   delete plain.__v;
+  const orgId = plain.organization?._id
+    ? plain.organization._id.toString()
+    : plain.organization?.toString() || "";
+  if (
+    plain.mediaVerificationSummary &&
+    typeof plain.mediaVerificationSummary === "object" &&
+    plain.mediaVerificationSummary.imageUrl
+  ) {
+    plain.mediaVerificationSummary = {
+      ...plain.mediaVerificationSummary,
+      imageUrl: signMediaUrlIfManaged(
+        plain.mediaVerificationSummary.imageUrl,
+        orgId
+      ),
+    };
+  }
   return {
     ...plain,
     id: plain._id?.toString(),
