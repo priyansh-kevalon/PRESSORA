@@ -4,6 +4,7 @@ import NewspaperPage from "../models/NewspaperPage.js";
 import { BUILT_IN_NEWSPAPER_TEMPLATES } from "../data/builtInNewspaperTemplates.js";
 import ApiError from "../utils/ApiError.js";
 import { buildSafeRegexFilter } from "../utils/regexHelper.js";
+import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
 
 const VALID_PAGE_SIZES = ["A3", "A4", "LETTER", "CUSTOM"];
 const VALID_ORIENTATIONS = ["portrait", "landscape"];
@@ -119,7 +120,7 @@ export const sanitizeTemplateElements = (elements = []) => {
         ? el.image.cropPosition
         : "center";
       safeZone.image = {
-        url: String(el.image?.url || "").trim().slice(0, 1000),
+        url: stripMediaFileSignature(String(el.image?.url || "")).slice(0, 1000),
         caption: String(el.image?.caption || "").trim().slice(0, 300),
         altText: String(el.image?.altText || "").trim().slice(0, 200),
         fit,

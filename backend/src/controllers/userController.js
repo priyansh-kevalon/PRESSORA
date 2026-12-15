@@ -7,6 +7,7 @@ import OrganizationMembership, {
 } from "../models/OrganizationMembership.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { updateOrganizationMemberRole } from "../services/organizationService.js";
+import { assertAuthorizedProfileMediaUrl } from "../services/mediaService.js";
 
 /**
  * GET /api/users/me
@@ -83,7 +84,12 @@ export const updateMyProfile = asyncHandler(async (req, res) => {
   const { fullName, profileImage, jobTitle, bio } = req.body;
 
   if (fullName !== undefined) req.user.fullName = fullName.trim();
-  if (profileImage !== undefined) req.user.profileImage = profileImage.trim();
+  if (profileImage !== undefined) {
+    req.user.profileImage = await assertAuthorizedProfileMediaUrl(
+      req.user._id,
+      profileImage
+    );
+  }
   if (jobTitle !== undefined) req.user.jobTitle = jobTitle.trim();
   if (bio !== undefined) req.user.bio = bio.trim();
 

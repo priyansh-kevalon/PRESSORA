@@ -4,6 +4,33 @@ import NewspaperPage from "../models/NewspaperPage.js";
 import NewspaperTemplate from "../models/NewspaperTemplate.js";
 import Edition, { EDITION_STATUSES } from "../models/Edition.js";
 import Article, { ARTICLE_STATUSES } from "../models/Article.js";
+import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
+
+const normalizePageElementsForPersistence = (elements = []) => {
+  if (!Array.isArray(elements)) {
+    return [];
+  }
+
+  return elements.map((element) => {
+    if (
+      !element ||
+      typeof element !== "object" ||
+      !element.image ||
+      typeof element.image !== "object" ||
+      element.image.url === undefined
+    ) {
+      return element;
+    }
+
+    return {
+      ...element,
+      image: {
+        ...element.image,
+        url: stripMediaFileSignature(String(element.image.url ?? "")),
+      },
+    };
+  });
+};
 
 const validateTemplateForOrganization = async (templateId, organizationId) => {
   if (templateId === undefined || templateId === null || templateId === "") {
@@ -225,6 +252,7 @@ export const createNewspaperPage = async ({
 
   const createData = {
     ...payload,
+    elements: normalizePageElementsForPersistence(payload.elements || []),
     organization: organization._id,
     newspaper: edition.newspaper,
     edition: edition._id,
@@ -291,7 +319,10 @@ export const updateNewspaperPage = async ({
 
   allowedFields.forEach((field) => {
     if (payload[field] !== undefined) {
-      page[field] = payload[field];
+      page[field] =
+        field === "elements"
+          ? normalizePageElementsForPersistence(payload.elements)
+          : payload[field];
     }
   });
 

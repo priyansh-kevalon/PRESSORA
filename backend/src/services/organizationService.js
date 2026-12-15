@@ -11,6 +11,7 @@ import User, { USER_ROLES } from "../models/User.js";
 import Article from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
+import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
 
 const slugify = (text) =>
   String(text || "")
@@ -56,7 +57,7 @@ export const createOrganizationForUser = async ({
   const organization = await Organization.create({
     name: name.trim(),
     slug: finalSlug,
-    logo: logo.trim(),
+    logo: stripMediaFileSignature(logo || ""),
     owner: ownerUser._id,
     status: ORGANIZATION_STATUSES.ACTIVE,
   });
@@ -170,7 +171,9 @@ export const updateOrganizationDetails = async (organization, updates, actorId) 
     organization.name = updates.name.trim();
   }
   if (updates.logo !== undefined) {
-    organization.logo = updates.logo.trim();
+    organization.logo = stripMediaFileSignature(
+      updates.logo === null ? "" : String(updates.logo)
+    );
   }
   if (updates.status !== undefined) {
     organization.status = updates.status;

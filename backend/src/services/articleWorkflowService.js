@@ -24,6 +24,7 @@ import {
 } from "./notificationService.js";
 import { computeArticleSnapshotHash } from "./verification/deterministicSupportService.js";
 import { invalidateActiveReportSignOff } from "./verification/humanReviewService.js";
+import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
 
 const escapeRegex = (str) => String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -798,7 +799,7 @@ export const createWorkflowArticle = async ({
     (featuredImage.url || featuredImage.caption || featuredImage.altText)
       ? {
           featuredImage: {
-            url: featuredImage.url || "",
+            url: stripMediaFileSignature(featuredImage.url || ""),
             caption: featuredImage.caption || "",
             altText: featuredImage.altText || "",
           },
@@ -962,8 +963,12 @@ export const updateWorkflowArticleContent = async ({
     };
   }
   if (updates.featuredImage !== undefined) {
+    const nextFeaturedImageUrl =
+      updates.featuredImage?.url !== undefined
+        ? stripMediaFileSignature(updates.featuredImage.url || "")
+        : stripMediaFileSignature(existing.featuredImage?.url ?? "");
     setFields.featuredImage = {
-      url: updates.featuredImage?.url ?? existing.featuredImage?.url ?? "",
+      url: nextFeaturedImageUrl,
       caption:
         updates.featuredImage?.caption ?? existing.featuredImage?.caption ?? "",
       altText:

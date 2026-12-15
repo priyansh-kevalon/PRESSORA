@@ -7,6 +7,7 @@ import EditorialActivity from "../models/EditorialActivity.js";
 import { runWithOptionalTransaction } from "../utils/transactionHelper.js";
 import { normalizeLanguageCode, getLanguageByCode } from "../utils/languageUtils.js";
 import { findIndiaState, validateStateDistrict } from "../utils/indiaGeoUtils.js";
+import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -296,8 +297,8 @@ export const createNewspaperInOrganization = async ({
           name: payload.name.trim(),
           slug: rawSlug,
           description: (payload.description || "").trim(),
-          logo: (payload.logo || "").trim(),
-          coverImage: (payload.coverImage || "").trim(),
+          logo: stripMediaFileSignature(payload.logo || ""),
+          coverImage: stripMediaFileSignature(payload.coverImage || ""),
           language: languageFields.language,
           languageCode: languageFields.languageCode,
           supportedLanguages: supportedLanguages ?? [],
@@ -472,7 +473,11 @@ export const updateNewspaperInOrganization = async ({
 
   for (const field of stringFields) {
     if (updates[field] !== undefined) {
-      newspaper[field] = String(updates[field]).trim();
+      const value = updates[field] === null ? "" : String(updates[field]).trim();
+      newspaper[field] =
+        field === "logo" || field === "coverImage"
+          ? stripMediaFileSignature(value)
+          : value;
     }
   }
 

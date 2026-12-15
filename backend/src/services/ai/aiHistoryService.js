@@ -14,6 +14,7 @@ import {
   postAiArticleUpdateSync,
   syncAiArticleEditWorkflowCheck,
 } from "../articleWorkflowService.js";
+import { stripMediaFileSignature } from "../../utils/mediaAccessUrl.js";
 
 const ALLOWED_TRANSLATION_STATUSES = new Set(["draft", "reviewed", "approved"]);
 
@@ -502,7 +503,7 @@ export const saveAiArticleToOrganization = async ({
       suggestedSlug: payload.seoMetadata?.suggestedSlug || "",
     },
     featuredImage: {
-      url: payload.featuredImage?.url || "",
+      url: stripMediaFileSignature(payload.featuredImage?.url || ""),
       caption: payload.featuredImage?.caption || "",
       altText: payload.featuredImage?.altText || "",
     },
@@ -674,10 +675,12 @@ export const updateAiArticleInOrganization = async ({
     };
   }
   if (updates.featuredImage) {
-    setFields.featuredImage = {
+    const nextFeaturedImage = {
       ...(existing.featuredImage?.toObject?.() || existing.featuredImage || {}),
       ...updates.featuredImage,
     };
+    nextFeaturedImage.url = stripMediaFileSignature(nextFeaturedImage.url || "");
+    setFields.featuredImage = nextFeaturedImage;
   }
 
   if (updates.translation !== undefined || updates.translations !== undefined) {

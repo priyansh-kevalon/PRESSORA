@@ -9,6 +9,7 @@ import { MEDIA_VERIFICATION_STATUSES } from "../../models/VerificationReport.js"
 import ApiError from "../../utils/ApiError.js";
 import { fetchSafeExternalBinary } from "../ai/urlFetcher.js";
 import { isTrustedCloudinaryUrl } from "../mediaStorageService.js";
+import { stripMediaFileSignature } from "../../utils/mediaAccessUrl.js";
 import {
   assertVerificationArticleAccess,
   assertVerificationReportAccess,
@@ -240,7 +241,8 @@ export const inspectImageBufferMetadata = (buffer) => {
 };
 
 const loadLocalUploadedMedia = async (localUrl, organizationId = null) => {
-  const match = localUrl.match(SAFE_LOCAL_MEDIA_PATH_REGEX);
+  const canonicalLocalUrl = stripMediaFileSignature(String(localUrl || "").trim());
+  const match = canonicalLocalUrl.match(SAFE_LOCAL_MEDIA_PATH_REGEX);
   if (!match) {
     throw new ApiError(400, "Invalid local uploaded media path.");
   }
@@ -256,7 +258,7 @@ const loadLocalUploadedMedia = async (localUrl, organizationId = null) => {
     const ext = path.extname(filename).toLowerCase().replace(/^\./, "");
     return {
       sourceKind: "local_upload",
-      resolvedUrl: localUrl,
+      resolvedUrl: canonicalLocalUrl,
       headerMime: FORMAT_MIME_MAP[ext] || "",
       httpStatus: null,
       buffer,
@@ -310,9 +312,9 @@ export const inspectArticleMedia = async ({
     });
   }
 
-  const targetUrl = String(
-    mediaUrlOverride || article.featuredImage?.url || ""
-  ).trim();
+  const targetUrl = stripMediaFileSignature(
+    String(mediaUrlOverride || article.featuredImage?.url || "").trim()
+  );
   const captionPresent = Boolean(article.featuredImage?.caption?.trim());
   const altTextPresent = Boolean(article.featuredImage?.altText?.trim());
   const attributionPresent = Boolean(
@@ -556,7 +558,7 @@ const persistReportMediaSummary = async ({
   report.mediaVerificationSummary = {
     status: summary.status,
     hasFeaturedImage: summary.hasFeaturedImage,
-    imageUrl: summary.imageUrl,
+    imageUrl: stripMediaFileSignature(summary.imageUrl || "").slice(0, 600),
     urlReachable: summary.urlReachable,
     contentType: summary.mimeType,
     attributionPresent: summary.attributionPresent,
