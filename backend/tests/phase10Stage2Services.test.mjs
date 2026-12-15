@@ -1013,10 +1013,12 @@ test("5. Journalist ownership, editable status enforcement & honest AI unavailab
   }
 
   // AI unavailability reporting never fabricates scores or auto-approves articles
-  const prevProvider = process.env.AI_PROVIDER;
-  const prevKey = process.env.AI_API_KEY;
-  delete process.env.AI_PROVIDER;
-  delete process.env.AI_API_KEY;
+  const prevProvider = env.ai.provider;
+  const prevKey = env.ai.apiKey;
+  const prevModel = env.ai.model;
+  env.ai.provider = "";
+  env.ai.apiKey = "";
+  env.ai.model = "";
 
   try {
     const aiAvail = getVerificationAiAvailability();
@@ -1041,8 +1043,9 @@ test("5. Journalist ownership, editable status enforcement & honest AI unavailab
     assert.equal(reloadedArticle.content, beforeContent);
     assert.equal(reloadedArticle.status, ARTICLE_STATUSES.DRAFT);
   } finally {
-    if (prevProvider !== undefined) process.env.AI_PROVIDER = prevProvider;
-    if (prevKey !== undefined) process.env.AI_API_KEY = prevKey;
+    env.ai.provider = prevProvider;
+    env.ai.apiKey = prevKey;
+    env.ai.model = prevModel;
   }
 });
 

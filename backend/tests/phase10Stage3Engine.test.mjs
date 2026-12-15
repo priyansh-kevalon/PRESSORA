@@ -385,10 +385,12 @@ test("1. Claim Extraction extracts traceable factual assertions, excludes opinio
 
   // 1d. AI unavailable returns honest status without fabricating claims
   setAiProviderTransportForTesting(null);
-  const prevProv = process.env.AI_PROVIDER;
-  const prevKey = process.env.AI_API_KEY;
-  delete process.env.AI_PROVIDER;
-  delete process.env.AI_API_KEY;
+  const prevProv = env.ai.provider;
+  const prevKey = env.ai.apiKey;
+  const prevModel = env.ai.model;
+  env.ai.provider = "";
+  env.ai.apiKey = "";
+  env.ai.model = "";
   try {
     const unavailable = await extractFactualClaimsForArticle({
       article: articleDraftJ1,
@@ -397,8 +399,9 @@ test("1. Claim Extraction extracts traceable factual assertions, excludes opinio
     assert.equal(unavailable.aiAvailable, false);
     assert.equal(unavailable.claims.length, 0);
   } finally {
-    if (prevProv !== undefined) process.env.AI_PROVIDER = prevProv;
-    if (prevKey !== undefined) process.env.AI_API_KEY = prevKey;
+    env.ai.provider = prevProv;
+    env.ai.apiKey = prevKey;
+    env.ai.model = prevModel;
   }
 });
 

@@ -711,7 +711,8 @@ export const getWorkflowArticleDetail = async ({
           article.status
         ),
       canWithdraw:
-        isAuthor &&
+        (isAuthor ||
+          roleHasPermission(membership.role, PERMISSIONS.ARTICLES_REVIEW)) &&
         article.status === ARTICLE_STATUSES.SUBMITTED,
       canReopenDraft:
         (isAuthor || isPrivileged) &&

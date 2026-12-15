@@ -336,6 +336,67 @@ test("1. Full happy-path editorial workflow: Draft -> Submitted -> Under Review 
   assert.equal(resubmitInit.status, 200);
   assert.equal(resubmitInit.body.data.article.workflowVersion, 3);
 
+  // Editor/Admin with ARTICLES_REVIEW also sees canWithdraw and can withdraw Submitted articles
+  const withdrawTestCreate = await j1Client.request(
+    "POST",
+    "/api/articles",
+    {
+      title: "Submitted Story For Reviewer Withdraw Check",
+      summary: "Summary ready for submission and reviewer withdrawal verification.",
+      content: "Substantive draft copy submitted to editorial desk before review.",
+      section: "Governance",
+      language: "English",
+      newspaperId: newspaperA._id.toString(),
+      status: ARTICLE_STATUSES.SUBMITTED,
+    },
+    hOrgA()
+  );
+  assert.equal(withdrawTestCreate.status, 201);
+  const withdrawTestId = withdrawTestCreate.body.data.article.id;
+
+  const editorDetail = await editorA1Client.request(
+    "GET",
+    `/api/articles/${withdrawTestId}`,
+    null,
+    hOrgA()
+  );
+  assert.equal(editorDetail.status, 200);
+  assert.equal(editorDetail.body.data.availableActions.canWithdraw, true);
+
+  const adminDetail = await adminAClient.request(
+    "GET",
+    `/api/articles/${withdrawTestId}`,
+    null,
+    hOrgA()
+  );
+  assert.equal(adminDetail.status, 200);
+  assert.equal(adminDetail.body.data.availableActions.canWithdraw, true);
+
+  const editorWithdraw = await editorA1Client.request(
+    "POST",
+    `/api/articles/${withdrawTestId}/withdraw`,
+    { expectedVersion: 0 },
+    hOrgA()
+  );
+  assert.equal(editorWithdraw.status, 200);
+  assert.equal(editorWithdraw.body.data.article.status, ARTICLE_STATUSES.DRAFT);
+
+  // Non-author Journalist cannot withdraw another author's Submitted story
+  const j2Create = await j1Client.request(
+    "POST",
+    `/api/articles/${withdrawTestId}/submit`,
+    { expectedVersion: 1 },
+    hOrgA()
+  );
+  assert.equal(j2Create.status, 200);
+  const j2WithdrawBlocked = await j2Client.request(
+    "POST",
+    `/api/articles/${withdrawTestId}/withdraw`,
+    { expectedVersion: 2 },
+    hOrgA()
+  );
+  assert.equal(j2WithdrawBlocked.status, 403);
+
   // Submitted -> Under Review by Editor 1
   const reviewRes = await editorA1Client.request(
     "POST",

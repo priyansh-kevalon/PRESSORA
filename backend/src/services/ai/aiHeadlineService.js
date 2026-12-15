@@ -1,3 +1,4 @@
+import ApiError from "../../utils/ApiError.js";
 import { formatLanguagePromptContext } from "../../utils/languageUtils.js";
 import {
   ensureStringArray,
@@ -36,7 +37,7 @@ Return strict JSON with keys:
     validateOutput: (raw) => {
       const alt = ensureStringArray(raw.alternativeHeadlines, [], 5);
       if (alt.length === 0) {
-        throw new Error("AI provider did not return alternativeHeadlines.");
+        throw new ApiError(502, "AI provider did not return alternativeHeadlines.");
       }
       return {
         alternativeHeadlines: alt,

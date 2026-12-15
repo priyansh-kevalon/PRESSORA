@@ -26,6 +26,7 @@ import {
   fetchAndParseRssFeed,
 } from "./rssParserService.js";
 import { signMediaUrlIfManaged } from "../../utils/mediaAccessUrl.js";
+import { resolveArticleLanguageFields } from "../../utils/languageUtils.js";
 
 const formatCollectedDraftArticle = (articleDoc, fallbackOrganizationId) => {
   if (!articleDoc) return articleDoc;
@@ -893,12 +894,18 @@ export const sendCollectedNewsToAiNewsroom = async ({
   const attributionLabel =
     item.sourceNameSnapshot || item.source?.name || item.author || "External Source";
 
+  const resolvedLanguage = resolveArticleLanguageFields({
+    language: overrides.language || item.language || "English",
+    fallbackLanguage: "English",
+  });
+
   const draftArticle = await Article.create({
     organization: organizationId,
     author: actorId,
     title: String(overrides.title || item.headline).trim().slice(0, 200),
     section: String(overrides.section || item.category || "General").trim().slice(0, 60),
-    language: String(overrides.language || item.language || "English").trim().slice(0, 60),
+    language: resolvedLanguage.language.slice(0, 60),
+    languageCode: resolvedLanguage.languageCode,
     summary: String(item.shortSummary || item.excerpt || "").trim().slice(0, 600),
     content: draftContent,
     status: ARTICLE_STATUSES.DRAFT,
@@ -929,7 +936,7 @@ export const sendCollectedNewsToAiNewsroom = async ({
   });
 
   return {
-    article: draftArticle,
+    article: formatCollectedDraftArticle(draftArticle, organizationId),
     collectedNews: item,
     reusedExistingDraft: false,
     newsroomUrl: `/dashboard/ai-newsroom?articleId=${draftArticle._id}&collectedNewsId=${item._id}`,

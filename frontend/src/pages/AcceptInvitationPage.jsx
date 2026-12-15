@@ -17,7 +17,7 @@ import {
   acceptInvitationToken,
   verifyInvitationToken,
 } from "../services/organizationService.js";
-import { getPasswordStrength } from "../utils/passwordStrength.js";
+import { isStrongInvitationPassword } from "../utils/passwordStrength.js";
 
 // Deduplicates invitation token preview across React StrictMode double-mounts.
 const invitationPreviewCache = new Map();
@@ -126,7 +126,7 @@ const AcceptInvitationPage = () => {
       return;
     }
 
-    if (getPasswordStrength(password).score < 4) {
+    if (!isStrongInvitationPassword(password)) {
       setSubmitError(
         "Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character."
       );

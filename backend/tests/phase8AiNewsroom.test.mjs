@@ -397,6 +397,29 @@ test("Phase 8 AI Newsroom, Mocked Provider Services, Security & Workflow Integra
     }
 
     env.ai.maxRetries = origRetries;
+
+    // Empty alternativeHeadlines from AI provider must return structured 502 ApiError (not 500)
+    setAiProviderTransportForTesting(async () => ({
+      provider: "mock-test",
+      model: "mock-model",
+      rawContent: JSON.stringify({
+        alternativeHeadlines: [],
+        shortHeadlines: [],
+        seoHeadlines: [],
+        newspaperHeadlines: [],
+      }),
+    }));
+    const emptyHeadlinesRes = await org1Journalist.client.request(
+      "POST",
+      "/api/ai/headlines/generate",
+      {
+        content:
+          "City lawmakers approved a regional bus transit modernization plan after public hearings on Tuesday.",
+      },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(emptyHeadlinesRes.status, 502);
+    assert.match(emptyHeadlinesRes.body.message, /alternativeHeadlines/i);
   });
 
   await t.test("Mocked AI newsroom endpoints generate structured outputs and record history", async () => {

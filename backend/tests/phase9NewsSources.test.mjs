@@ -143,6 +143,11 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
   const prevIsTest = env.isTest;
   const prevIsDevelopment = env.isDevelopment;
 
+  // Isolate AI state from developer .env so fallback behavior is deterministic
+  env.ai.provider = "";
+  env.ai.apiKey = "";
+  env.ai.model = "";
+
   await mongoose.connect(TEST_MONGODB_URI);
 
   let server = null;
@@ -830,6 +835,8 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
     );
     assert.equal(firstSend.status, 201);
     assert.equal(firstSend.body.data.reusedExistingDraft, false);
+    assert.equal(firstSend.body.data.article.language, "English");
+    assert.equal(firstSend.body.data.article.languageCode, "en");
     const firstDraftId = firstSend.body.data.article._id;
 
     const secondSend = await journalistClient.post(
@@ -839,6 +846,11 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
     assert.equal(secondSend.status, 200);
     assert.equal(secondSend.body.data.reusedExistingDraft, true);
     assert.equal(secondSend.body.data.article._id, firstDraftId);
+    assert.equal(secondSend.body.data.article.languageCode, "en");
+    assert.deepEqual(
+      Object.keys(firstSend.body.data.article).sort(),
+      Object.keys(secondSend.body.data.article).sort()
+    );
 
     const countAfterReuse = await Article.countDocuments({ organization: orgA._id });
     assert.equal(countAfterReuse, countBefore + 1);
@@ -868,7 +880,7 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
       {
         title: "C++ 2026 Editorial Brief",
         section: "Engineering",
-        language: "English",
+        language: "Gujarati",
         forceNewDraft: true,
       }
     );
@@ -877,6 +889,8 @@ test("Phase 9 News Sources, RSS Automation, URL/Manual Import, Duplicates & RBAC
     assert.notEqual(forcedDraft.body.data.article._id, firstDraftId);
     assert.equal(forcedDraft.body.data.article.title, "C++ 2026 Editorial Brief");
     assert.equal(forcedDraft.body.data.article.section, "Engineering");
+    assert.equal(forcedDraft.body.data.article.language, "Gujarati");
+    assert.equal(forcedDraft.body.data.article.languageCode, "gu");
     assert.equal(forcedDraft.body.data.article.status, ARTICLE_STATUSES.DRAFT);
 
     // 9. Organization isolation during Draft reuse

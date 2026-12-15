@@ -40,6 +40,7 @@ let NotificationBellMenu;
 let authApiClient;
 let articleWorkflowService;
 let notificationService;
+let isStrongInvitationPassword;
 
 const renderWithProviders = (
   element,
@@ -141,6 +142,9 @@ test.before(async () => {
   notificationService = await viteServer.ssrLoadModule(
     "/src/services/notificationService.js"
   );
+  isStrongInvitationPassword = (
+    await viteServer.ssrLoadModule("/src/utils/passwordStrength.js")
+  ).isStrongInvitationPassword;
 });
 
 test.after(async () => {
@@ -349,6 +353,36 @@ test("4. Valid & invalid workflow actions enforce role, ownership (no self-revie
   });
   assert.equal(adminActions.canPublish, true);
   assert.equal(adminActions.canApprove, false);
+
+  // Editors and Admins with ARTICLES_REVIEW see Withdraw on Submitted stories; non-author Journalists do not
+  const editorSubmittedActions = computeAvailableWorkflowActions({
+    article: submittedByJ,
+    role: "Editor",
+    currentUserId: "user-editor-1",
+  });
+  assert.equal(editorSubmittedActions.canWithdraw, true);
+
+  const adminSubmittedActions = computeAvailableWorkflowActions({
+    article: submittedByJ,
+    role: "Admin",
+    currentUserId: "user-admin-1",
+  });
+  assert.equal(adminSubmittedActions.canWithdraw, true);
+
+  const peerJournalistSubmitted = computeAvailableWorkflowActions({
+    article: submittedByJ,
+    role: "Journalist",
+    currentUserId: "user-j-other",
+  });
+  assert.equal(peerJournalistSubmitted.canWithdraw, false);
+});
+
+test("4b. AcceptInvitationPage password validator rejects 4-of-5 criteria and accepts 5-of-5 criteria", () => {
+  assert.equal(isStrongInvitationPassword("Passw0rd"), false);
+  assert.equal(isStrongInvitationPassword("passw0rd!"), false);
+  assert.equal(isStrongInvitationPassword("PASSW0RD!"), false);
+  assert.equal(isStrongInvitationPassword("Password!"), false);
+  assert.equal(isStrongInvitationPassword("Passw0rd!"), true);
 });
 
 test("5 & 6. Request Changes and Reject Reason validation block empty/short feedback & reset on modal close", () => {

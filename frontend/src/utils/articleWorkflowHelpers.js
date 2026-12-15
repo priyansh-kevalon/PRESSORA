@@ -88,7 +88,7 @@ export const computeAvailableWorkflowActions = ({
       canSubmitPerm &&
       (isAuthor || isPrivileged) &&
       ["Draft", "Changes Requested"].includes(status),
-    canWithdraw: isAuthor && status === "Submitted",
+    canWithdraw: (isAuthor || canReviewPerm) && status === "Submitted",
     canReopenDraft: (isAuthor || isPrivileged) && status === "Rejected",
     canAssignReviewer:
       canAssignPerm &&

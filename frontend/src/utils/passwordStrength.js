@@ -14,3 +14,6 @@ export const getPasswordStrength = (value = "") => {
   if (passed === 4) return { score: passed, label: "Good", barClass: "bg-blue-600" };
   return { score: passed, label: "Strong", barClass: "bg-emerald-600" };
 };
+
+export const isStrongInvitationPassword = (password = "") =>
+  getPasswordStrength(password).score >= PASSWORD_STRENGTH_RULES.length;
