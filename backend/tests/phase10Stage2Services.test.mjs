@@ -51,6 +51,7 @@ import {
   getVerificationAiAvailability,
   runDeterministicVerificationSupport,
 } from "../src/services/verification/deterministicSupportService.js";
+import { assertVerificationArticleAccess } from "../src/services/verification/verificationAccessHelper.js";
 
 const TEST_MONGODB_URI =
   process.env.TEST_MONGODB_URI ||
@@ -951,6 +952,65 @@ test("5. Journalist ownership, editable status enforcement & honest AI unavailab
     membershipRole: USER_ROLES.JOURNALIST,
   });
   assert.equal(viewApproved.hasFeaturedImage, false);
+
+  // Journalist 1 CAN run checks on their own CHANGES_REQUESTED article,
+  // while UNDER_REVIEW, APPROVED, REJECTED, and PUBLISHED remain forbidden (403)
+  const [crArticle, urArticle, rejArticle, pubArticle] = await Article.create([
+    {
+      organization: orgA._id,
+      author: journalist1._id,
+      title: "Journalist Changes Requested Draft For Verification",
+      summary: "Summary ready for re-verification.",
+      content: "Updated copy addressing reviewer feedback.",
+      status: ARTICLE_STATUSES.CHANGES_REQUESTED,
+    },
+    {
+      organization: orgA._id,
+      author: journalist1._id,
+      title: "Journalist Under Review Locked Verification",
+      summary: "Under review summary.",
+      content: "Locked under review body.",
+      status: ARTICLE_STATUSES.UNDER_REVIEW,
+    },
+    {
+      organization: orgA._id,
+      author: journalist1._id,
+      title: "Journalist Rejected Locked Verification",
+      summary: "Rejected summary.",
+      content: "Locked rejected body.",
+      status: ARTICLE_STATUSES.REJECTED,
+    },
+    {
+      organization: orgA._id,
+      author: journalist1._id,
+      title: "Journalist Published Locked Verification",
+      summary: "Published summary.",
+      content: "Locked published body.",
+      status: ARTICLE_STATUSES.PUBLISHED,
+    },
+  ]);
+
+  const allowedCr = await assertVerificationArticleAccess({
+    organizationId: orgA._id,
+    articleId: crArticle._id,
+    userId: journalist1._id,
+    membershipRole: USER_ROLES.JOURNALIST,
+    action: "run",
+  });
+  assert.equal(allowedCr.status, ARTICLE_STATUSES.CHANGES_REQUESTED);
+
+  for (const lockedArt of [urArticle, rejArticle, pubArticle]) {
+    await assert.rejects(
+      assertVerificationArticleAccess({
+        organizationId: orgA._id,
+        articleId: lockedArt._id,
+        userId: journalist1._id,
+        membershipRole: USER_ROLES.JOURNALIST,
+        action: "run",
+      }),
+      (err) => err.statusCode === 403
+    );
+  }
 
   // AI unavailability reporting never fabricates scores or auto-approves articles
   const prevProvider = process.env.AI_PROVIDER;

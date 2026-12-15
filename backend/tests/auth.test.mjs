@@ -8,7 +8,10 @@ import OrganizationMembership, {
   MEMBERSHIP_STATUSES,
 } from "../src/models/OrganizationMembership.js";
 import EditorialActivity from "../src/models/EditorialActivity.js";
-import { generateOpaqueToken } from "../src/services/tokenService.js";
+import {
+  generateOpaqueToken,
+  signAuthJwt,
+} from "../src/services/tokenService.js";
 
 const TEST_MONGODB_URI =
   process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27017/pressora_auth_test";
@@ -258,6 +261,62 @@ test("Auth & RBAC end-to-end security suite", async (t) => {
     assert.equal(afterLogoutMe.status, 401);
   });
 
+  await t.test("Logout increments tokenVersion, revokes Bearer JWTs for active user only, and supports anonymous logout with CSRF", async () => {
+    const targetUser = await User.findOne({ email: journalistEmail });
+    assert.ok(targetUser);
+    const bystanderUser = await User.create({
+      fullName: "Session Bystander",
+      email: "bystander.logout@pressora.org",
+      passwordHash: strongPassword,
+      role: USER_ROLES.JOURNALIST,
+      isEmailVerified: true,
+    });
+
+    const targetBearer = signAuthJwt(targetUser, false);
+    const bystanderBearer = signAuthJwt(bystanderUser, false);
+
+    // Bearer token authenticates before logout
+    const preLogoutRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${targetBearer}` },
+    });
+    assert.equal(preLogoutRes.status, 200);
+
+    // Missing CSRF on logout is rejected
+    const noCsrfLogout = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${targetBearer}` },
+    });
+    assert.equal(noCsrfLogout.status, 403);
+
+    // Bearer logout with CSRF revokes target user's Bearer JWT
+    const logoutClient = createClient(baseUrl);
+    await logoutClient.initCsrf();
+    const bearerLogoutRes = await logoutClient.request(
+      "POST",
+      "/api/auth/logout",
+      null,
+      { headers: { Authorization: `Bearer ${targetBearer}` } }
+    );
+    assert.equal(bearerLogoutRes.status, 200);
+
+    const postLogoutRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${targetBearer}` },
+    });
+    assert.equal(postLogoutRes.status, 401);
+
+    // Unrelated user's Bearer JWT remains unaffected
+    const bystanderAfter = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${bystanderBearer}` },
+    });
+    assert.equal(bystanderAfter.status, 200);
+
+    // Anonymous logout with CSRF succeeds cleanly and clears cookie
+    const anonLogoutClient = createClient(baseUrl);
+    await anonLogoutClient.initCsrf();
+    const anonLogoutRes = await anonLogoutClient.request("POST", "/api/auth/logout");
+    assert.equal(anonLogoutRes.status, 200);
+  });
+
   await t.test("Forgot password prevents enumeration; expired reset token fails; valid reset updates password and invalidates prior sessions", async () => {
     const activeSessionClient = createClient(baseUrl);
     await activeSessionClient.initCsrf();
@@ -433,6 +492,65 @@ test("Auth & RBAC end-to-end security suite", async (t) => {
     // Ensure global User.role was NOT mutated cross-tenant
     const refreshedJournalist = await User.findById(targetJournalist.id);
     assert.equal(refreshedJournalist.role, USER_ROLES.JOURNALIST);
+
+    // Organization-promoted Editor CAN now access /api/users/editorial-desk via active membership role
+    const promotedDeskRes = await journalistClient.request(
+      "GET",
+      "/api/users/editorial-desk"
+    );
+    assert.equal(promotedDeskRes.status, 200);
+    assert.equal(promotedDeskRes.body.data.role, USER_ROLES.EDITOR);
+    assert.equal(
+      promotedDeskRes.body.data.organizationId,
+      rbacOrg._id.toString()
+    );
+
+    // Organization-promoted Admin CAN also access both workspace endpoints
+    const promoteToAdminRes = await adminClient.request(
+      "PATCH",
+      `/api/users/${targetJournalist.id}/role`,
+      { role: USER_ROLES.ADMIN }
+    );
+    assert.equal(promoteToAdminRes.status, 200);
+    const promotedAdminDesk = await journalistClient.request(
+      "GET",
+      "/api/users/editorial-desk"
+    );
+    assert.equal(promotedAdminDesk.status, 200);
+    assert.equal(promotedAdminDesk.body.data.role, USER_ROLES.ADMIN);
+
+    // User with global Admin role but NO active organization membership is denied (400 / 403)
+    await User.create({
+      fullName: "No Org Global Admin",
+      email: "noorg.admin@pressora.org",
+      passwordHash: strongPassword,
+      role: USER_ROLES.ADMIN,
+      isEmailVerified: true,
+    });
+    const noOrgClient = createClient(baseUrl);
+    await noOrgClient.initCsrf();
+    const noOrgLogin = await noOrgClient.request("POST", "/api/auth/login", {
+      email: "noorg.admin@pressora.org",
+      password: strongPassword,
+    });
+    assert.equal(noOrgLogin.status, 200);
+
+    assert.equal(
+      (await noOrgClient.request("GET", "/api/users/journalist-workspace")).status,
+      400
+    );
+    assert.equal(
+      (await noOrgClient.request("GET", "/api/users/editorial-desk")).status,
+      400
+    );
+    assert.equal(
+      (
+        await noOrgClient.request("GET", "/api/users/editorial-desk", null, {
+          headers: { "X-Organization-Id": rbacOrg._id.toString() },
+        })
+      ).status,
+      403
+    );
   });
 
   await t.test("Login rate limiting triggers 429 after repeated failed attempts", async () => {

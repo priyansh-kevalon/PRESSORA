@@ -9,6 +9,7 @@ import ApiError from "../../utils/ApiError.js";
 const EDITABLE_JOURNALIST_STATUSES = new Set([
   ARTICLE_STATUSES.DRAFT,
   ARTICLE_STATUSES.SUBMITTED,
+  ARTICLE_STATUSES.CHANGES_REQUESTED,
 ]);
 
 /**
@@ -98,7 +99,7 @@ export const assertVerificationArticleAccess = async ({
     if (action === "run" && !EDITABLE_JOURNALIST_STATUSES.has(article.status)) {
       throw new ApiError(
         403,
-        "Access denied. Journalists can only run verification checks on Draft or Submitted articles."
+        "Access denied. Journalists can only run verification checks on Draft, Submitted, or Changes Requested articles."
       );
     }
   }

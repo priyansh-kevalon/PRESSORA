@@ -1105,6 +1105,72 @@ test("6. API Routes enforce Auth, CSRF, RBAC, Org Isolation, Rate Limiting, Inpu
     env.verification.rateLimitMax = prevRateMax;
   }
 
+  // 6h. Journalist can run & retry verification on own Changes Requested article,
+  // while Under Review / Rejected / Published remain forbidden (403)
+  const [j1ChangesRequested, j1UnderReview, j1Rejected, j1Published] =
+    await Article.create([
+      {
+        organization: orgA._id,
+        author: journalist1._id,
+        title: "Regional Grid Upgrade Revised Draft",
+        summary: "Updated grid upgrade summary after reviewer notes.",
+        content: "Regional electricity board allocated funds for feeder upgrades.",
+        status: ARTICLE_STATUSES.CHANGES_REQUESTED,
+      },
+      {
+        organization: orgA._id,
+        author: journalist1._id,
+        title: "Under Review Verification Lock",
+        summary: "Article currently under editorial review.",
+        content: "Editorial desk is currently inspecting this copy.",
+        status: ARTICLE_STATUSES.UNDER_REVIEW,
+      },
+      {
+        organization: orgA._id,
+        author: journalist1._id,
+        title: "Rejected Verification Lock",
+        summary: "Rejected article copy.",
+        content: "Rejected copy cannot be re-verified by journalist.",
+        status: ARTICLE_STATUSES.REJECTED,
+      },
+      {
+        organization: orgA._id,
+        author: journalist1._id,
+        title: "Published Verification Lock",
+        summary: "Published article copy.",
+        content: "Published copy cannot be re-verified by journalist.",
+        status: ARTICLE_STATUSES.PUBLISHED,
+      },
+    ]);
+
+  const j1CrRun = await j1Client.request(
+    "POST",
+    `/api/verification/articles/${j1ChangesRequested._id}/run`,
+    { triggerMode: "sync" }
+  );
+  assert.equal(j1CrRun.status, 200);
+  const crReportId = j1CrRun.body.data.report.id;
+
+  await VerificationReport.updateOne(
+    { _id: crReportId },
+    { $set: { jobStatus: VERIFICATION_JOB_STATUSES.PARTIAL, retryCount: 0, maxRetries: 2 } }
+  );
+  const j1CrRetry = await j1Client.request(
+    "POST",
+    `/api/verification/reports/${crReportId}/retry`,
+    { triggerMode: "sync" }
+  );
+  assert.equal(j1CrRetry.status, 200);
+
+  for (const blockedArt of [j1UnderReview, j1Rejected, j1Published]) {
+    const blockedRes = await j1Client.request(
+      "POST",
+      `/api/verification/articles/${blockedArt._id}/run`,
+      { triggerMode: "sync" }
+    );
+    assert.equal(blockedRes.status, 403);
+  }
+
   // Verify audit trail persisted safely without secrets
   const actLogs = await VerificationActivity.find({ organization: orgA._id });
   assert.ok(actLogs.length >= 4);

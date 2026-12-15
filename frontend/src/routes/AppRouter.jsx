@@ -51,7 +51,6 @@ const NewsSourceHistoryPage = lazy(() => import("../pages/NewsSourceHistoryPage.
 const CollectedNewsPage = lazy(() => import("../pages/CollectedNewsPage.jsx"));
 const NewsImportPage = lazy(() => import("../pages/NewsImportPage.jsx"));
 const MediaLibraryPage = lazy(() => import("../pages/MediaLibraryPage.jsx"));
-const DashboardModulePage = lazy(() => import("../pages/DashboardModulePage.jsx"));
 const VerificationWorkbenchPage = lazy(() => import("../pages/VerificationWorkbenchPage.jsx"));
 const VerificationReportWorkspacePage = lazy(() =>
   import("../pages/VerificationReportWorkspacePage.jsx")

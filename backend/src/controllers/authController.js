@@ -134,9 +134,15 @@ export const login = asyncHandler(async (req, res) => {
 
 /**
  * POST /api/auth/logout
- * Clears authentication session cookie.
+ * Revokes active JWT sessions for authenticated users and clears session cookie.
  */
-export const logout = asyncHandler(async (_req, res) => {
+export const logout = asyncHandler(async (req, res) => {
+  if (req.user?._id) {
+    await User.updateOne(
+      { _id: req.user._id },
+      { $inc: { tokenVersion: 1 } }
+    );
+  }
   clearAuthCookie(res);
   res
     .status(200)

@@ -141,7 +141,8 @@ export const getJournalistWorkspace = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       {
-        role: req.user.role,
+        role: req.membership?.role || req.user.role,
+        organizationId: req.organization?._id?.toString() || null,
         permissions: ["create_own_articles", "edit_own_drafts", "submit_for_review"],
       },
       "Journalist workspace access granted."
@@ -151,14 +152,15 @@ export const getJournalistWorkspace = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/users/editorial-desk
- * Accessible to Editor and Admin roles only.
+ * Accessible to active organization Editor and Admin roles only.
  */
 export const getEditorialDesk = asyncHandler(async (req, res) => {
   res.status(200).json(
     new ApiResponse(
       200,
       {
-        role: req.user.role,
+        role: req.membership?.role || req.user.role,
+        organizationId: req.organization?._id?.toString() || null,
         permissions: [
           "manage_articles",
           "review_submissions",

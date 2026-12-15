@@ -8,10 +8,8 @@ import {
   updateMyProfile,
   updateUserRole,
 } from "../controllers/userController.js";
-import { USER_ROLES } from "../models/User.js";
 import { PERMISSIONS } from "../config/permissions.js";
 import { protect } from "../middlewares/authMiddleware.js";
-import { authorizeRoles } from "../middlewares/roleMiddleware.js";
 import {
   authorizeOrganizationPermissions,
   requireOrganization,
@@ -30,12 +28,14 @@ router.patch("/me/profile", verifyCsrf, validateProfileUpdate, updateMyProfile);
 
 router.get(
   "/journalist-workspace",
-  authorizeRoles(USER_ROLES.JOURNALIST, USER_ROLES.EDITOR, USER_ROLES.ADMIN),
+  requireOrganization(),
+  authorizeOrganizationPermissions(PERMISSIONS.ARTICLES_CREATE),
   getJournalistWorkspace
 );
 router.get(
   "/editorial-desk",
-  authorizeRoles(USER_ROLES.EDITOR, USER_ROLES.ADMIN),
+  requireOrganization(),
+  authorizeOrganizationPermissions(PERMISSIONS.ARTICLES_REVIEW),
   getEditorialDesk
 );
 router.get(

@@ -10,7 +10,7 @@ import {
   resetPassword,
   verifyEmail,
 } from "../controllers/authController.js";
-import { protect } from "../middlewares/authMiddleware.js";
+import { attachOptionalUser, protect } from "../middlewares/authMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
 import {
   authActionRateLimiter,
@@ -43,7 +43,7 @@ router.post(
   validateLogin,
   login
 );
-router.post("/logout", verifyCsrf, logout);
+router.post("/logout", verifyCsrf, attachOptionalUser, logout);
 router.post(
   "/forgot-password",
   verifyCsrf,
