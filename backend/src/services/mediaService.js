@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import MediaAsset from "../models/MediaAsset.js";
 import ApiError from "../utils/ApiError.js";
 import { buildSafeRegexFilter } from "../utils/regexHelper.js";
+import { signMediaUrlIfManaged } from "../utils/mediaAccessUrl.js";
 
 const ALLOWED_MIME_TYPES = new Set([
   "image/png",
@@ -58,8 +59,16 @@ export const listMediaAssets = async (organizationId, query = {}) => {
     MediaAsset.countDocuments(filter),
   ]);
 
+  const signedAssets = assets.map((asset) => {
+    const plain = asset.toJSON ? asset.toJSON() : { ...asset };
+    return {
+      ...plain,
+      url: signMediaUrlIfManaged(plain.url, organizationId),
+    };
+  });
+
   return {
-    assets,
+    assets: signedAssets,
     pagination: {
       page: parsedPage,
       limit: parsedLimit,

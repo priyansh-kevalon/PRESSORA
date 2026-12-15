@@ -5,7 +5,7 @@ import {
   uploadImage,
 } from "../controllers/mediaController.js";
 import { PERMISSIONS } from "../config/permissions.js";
-import { protect } from "../middlewares/authMiddleware.js";
+import { attachOptionalUser, protect } from "../middlewares/authMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
 import {
   authorizeOrganizationPermissions,
@@ -15,7 +15,7 @@ import { uploadSingleImageMiddleware } from "../middlewares/uploadMiddleware.js"
 
 const router = Router();
 
-router.get("/files/:filename", serveUploadedImage);
+router.get("/files/:filename", attachOptionalUser, serveUploadedImage);
 
 router.get(
   "/",

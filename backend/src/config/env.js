@@ -137,6 +137,13 @@ const mediaUploadTimeoutMs = Math.min(
   ),
   60000
 );
+const mediaSignedUrlTtlSeconds = Math.min(
+  Math.max(
+    Number.parseInt(process.env.MEDIA_URL_TTL_SECONDS || "1800", 10) || 1800,
+    60
+  ),
+  86400
+);
 const cloudinaryConfigured = Boolean(
   cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret
 );
@@ -283,6 +290,7 @@ const env = {
     provider: mediaStorageProvider,
     cloudinaryConfigured,
     uploadTimeoutMs: mediaUploadTimeoutMs,
+    signedUrlTtlSeconds: mediaSignedUrlTtlSeconds,
     cloudinary: {
       cloudName: cloudinaryCloudName,
       apiKey: cloudinaryApiKey,

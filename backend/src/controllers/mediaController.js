@@ -6,6 +6,11 @@ import ApiResponse from "../utils/ApiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import MediaAsset from "../models/MediaAsset.js";
 import { listMediaAssets } from "../services/mediaService.js";
+import { validateOrganizationAccess } from "../services/organizationService.js";
+import {
+  signMediaUrlIfManaged,
+  verifyMediaFileSignature,
+} from "../utils/mediaAccessUrl.js";
 import {
   cleanupStoredMediaImage,
   isTrustedCloudinaryUrl,
@@ -43,12 +48,22 @@ export const uploadImage = asyncHandler(async (req, res) => {
       uploadedBy: req.user._id,
     });
 
+    const signedUrl = signMediaUrlIfManaged(saved.url, req.organization._id);
+    const serializedFile = {
+      ...saved,
+      url: signedUrl,
+    };
+    const serializedAsset = {
+      ...asset.toJSON(),
+      url: signedUrl,
+    };
+
     return res
       .status(201)
       .json(
         new ApiResponse(
           201,
-          { file: saved, asset },
+          { file: serializedFile, asset: serializedAsset },
           "Image uploaded successfully."
         )
       );
@@ -70,20 +85,66 @@ export const serveUploadedImage = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid media filename.");
   }
 
-  if (mongoose.connection.readyState === 1) {
-    const asset = await MediaAsset.findOne({ filename })
-      .select("url storageProvider")
-      .lean();
+  if (mongoose.connection.readyState !== 1) {
+    throw new ApiError(503, "Media metadata service is unavailable.");
+  }
 
-    if (asset?.storageProvider === "cloudinary") {
-      if (!isTrustedCloudinaryUrl(asset.url)) {
-        throw new ApiError(404, "Media file not found.");
-      }
+  const { org, exp, sig } = req.query;
+  const hasSignatureParams = [org, exp, sig].some(
+    (value) => value !== undefined && String(value).trim() !== ""
+  );
 
-      res.setHeader("Cache-Control", "public, max-age=86400");
-      res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
-      return res.redirect(302, asset.url);
+  let verifiedSig = null;
+  if (hasSignatureParams) {
+    verifiedSig = verifyMediaFileSignature({
+      filename,
+      org,
+      exp,
+      sig,
+    });
+    if (!verifiedSig.valid) {
+      throw new ApiError(403, "Invalid or expired media access signature.");
     }
+  } else if (!req.user) {
+    throw new ApiError(
+      401,
+      "Authentication or a valid signed media URL is required."
+    );
+  }
+
+  const asset = await MediaAsset.findOne({ filename })
+    .select("organization url storageProvider")
+    .lean();
+
+  if (!asset) {
+    throw new ApiError(404, "Media file not found.");
+  }
+
+  let cacheMaxAgeSeconds = 300;
+
+  if (verifiedSig) {
+    if (String(asset.organization) !== verifiedSig.organizationId) {
+      throw new ApiError(403, "Access denied for this organization media asset.");
+    }
+    cacheMaxAgeSeconds = Math.max(
+      1,
+      Math.min(verifiedSig.remainingSeconds, 300)
+    );
+  } else {
+    await validateOrganizationAccess(req.user._id, asset.organization);
+  }
+
+  const cacheControlValue = `private, max-age=${cacheMaxAgeSeconds}`;
+
+  if (asset.storageProvider === "cloudinary") {
+    if (!isTrustedCloudinaryUrl(asset.url)) {
+      throw new ApiError(404, "Media file not found.");
+    }
+
+    res.setHeader("Cache-Control", cacheControlValue);
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    res.setHeader("Vary", "Cookie, Authorization");
+    return res.redirect(302, asset.url);
   }
 
   const filePath = path.resolve(MEDIA_UPLOAD_DIR, filename);
@@ -96,8 +157,9 @@ export const serveUploadedImage = asyncHandler(async (req, res) => {
   }
 
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cache-Control", cacheControlValue);
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  res.setHeader("Vary", "Cookie, Authorization");
 
   return res.sendFile(filePath);
 });

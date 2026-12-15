@@ -422,15 +422,19 @@ test("mediaCloudinaryStorage — local compatibility, serving, and 404/traversal
   assert.ok(uploadRes.body.data.file.url.startsWith("/api/media/files/"));
   createdUploadFiles.push(uploadRes.body.data.file.filename);
 
-  // Local image serves cleanly with CORP + nosniff
+  // Local image serves cleanly via returned signed URL with private short-lived Cache-Control
   const fetchRes = await fetch(`${baseUrl}${uploadRes.body.data.file.url}`);
   assert.equal(fetchRes.status, 200);
   assert.equal(fetchRes.headers.get("x-content-type-options"), "nosniff");
   assert.equal(fetchRes.headers.get("cross-origin-resource-policy"), "cross-origin");
+  assert.match(fetchRes.headers.get("cache-control") || "", /^private, max-age=\d+$/);
 
-  // Missing legacy local file returns 404 safely
+  // Unauthenticated request to missing UUID fails closed (401), authenticated request returns 404
   const missingUuid = `${crypto.randomUUID()}.png`;
-  const missingRes = await fetch(`${baseUrl}/api/media/files/${missingUuid}`);
+  const anonMissingRes = await fetch(`${baseUrl}/api/media/files/${missingUuid}`);
+  assert.equal(anonMissingRes.status, 401);
+
+  const missingRes = await org1Admin.client.request("GET", `/api/media/files/${missingUuid}`);
   assert.equal(missingRes.status, 404);
 
   // Path traversal / invalid filename returns 400
@@ -569,13 +573,27 @@ test("mediaCloudinaryStorage — Cloudinary upload, organization isolation, RBAC
         );
         assert.equal(crossRes.status, 403);
 
-        // /api/media/files/:filename redirects cleanly to trusted Cloudinary HTTPS URL
-        const redirectRes = await fetch(
+        // Unauthenticated unsigned legacy redirect request is denied (401); authenticated org member redirects 302
+        const anonRedirectRes = await fetch(
           `${baseUrl}/api/media/files/${uploadRes.body.data.file.filename}`,
           { redirect: "manual" }
         );
+        assert.equal(anonRedirectRes.status, 401);
+
+        const redirectRes = await fetch(
+          `${baseUrl}/api/media/files/${uploadRes.body.data.file.filename}`,
+          {
+            redirect: "manual",
+            headers: {
+              Cookie: Array.from(org1Admin.client.cookies.entries())
+                .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+                .join("; "),
+            },
+          }
+        );
         assert.equal(redirectRes.status, 302);
         assert.equal(redirectRes.headers.get("location"), uploadRes.body.data.asset.url);
+        assert.match(redirectRes.headers.get("cache-control") || "", /^private, max-age=\d+$/);
         assert.equal(
           redirectRes.headers.get("cross-origin-resource-policy"),
           "cross-origin"
