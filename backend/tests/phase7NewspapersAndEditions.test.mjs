@@ -794,4 +794,260 @@ test("Phase 7 Newspaper, Category, Edition, Article Selection & RBAC Suite", asy
     assert.equal(ovRes.body.data.editionStats.publishedEditions, 1);
     assert.ok(ovRes.body.data.recentEditions.length >= 2);
   });
+
+  await t.test("P2-BUG-01/02/03: Edition state transitions, duplication preservation & archived article removal guard", async () => {
+    // 1. Create edition on active paper2 with Bharat languageCode & distribution
+    const bharatCreate = await org1Editor.client.request(
+      "POST",
+      "/api/editions",
+      {
+        newspaperId: paper2.id,
+        name: "Gujarat Morning Print",
+        editionCode: "P2-GUJ-01",
+        publicationDate: "2026-12-12",
+        language: "Gujarati",
+        languageCode: "gu",
+        region: "Gujarat",
+        distribution: {
+          state: "Gujarat",
+          district: "Ahmedabad",
+          city: "Ahmedabad",
+          areaLabel: "Ahmedabad City Edition",
+        },
+        timezone: "Asia/Kolkata",
+        categories: [paper2TechCat.id],
+        selectedArticleIds: [otherPaperArt._id.toString()],
+        pageCount: 10,
+      },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(bharatCreate.status, 201);
+    const gujEditionId = bharatCreate.body.data.edition.id;
+    assert.equal(bharatCreate.body.data.edition.languageCode, "gu");
+    assert.deepEqual(bharatCreate.body.data.edition.distribution, {
+      state: "Gujarat",
+      district: "Ahmedabad",
+      city: "Ahmedabad",
+      areaLabel: "Ahmedabad City Edition",
+    });
+
+    // Advance gujEdition through full valid lifecycle to Published before duplicating
+    for (const [actor, nextStatus] of [
+      [org1Editor, EDITION_STATUSES.IN_PROGRESS],
+      [org1Editor, EDITION_STATUSES.READY_FOR_REVIEW],
+      [org1Admin, EDITION_STATUSES.APPROVED],
+      [org1Admin, EDITION_STATUSES.SCHEDULED],
+      [org1Admin, EDITION_STATUSES.PUBLISHED],
+    ]) {
+      const stepRes = await actor.client.request(
+        "PATCH",
+        `/api/editions/${gujEditionId}`,
+        { status: nextStatus },
+        { headers: { "x-organization-id": org1.id } }
+      );
+      assert.equal(stepRes.status, 200);
+      assert.equal(stepRes.body.data.edition.status, nextStatus);
+    }
+
+    // 2. P2-BUG-03: Duplication preserves languageCode & distribution while resetting identity/state
+    const dupRes = await org1Editor.client.request(
+      "POST",
+      `/api/editions/${gujEditionId}/duplicate`,
+      { editionCode: "P2-GUJ-01-DUP" },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(dupRes.status, 201);
+    const dupEdition = dupRes.body.data.edition;
+    assert.notEqual(dupEdition.id, gujEditionId);
+    assert.equal(dupEdition.editionCode, "P2-GUJ-01-DUP");
+    assert.equal(dupEdition.status, EDITION_STATUSES.DRAFT);
+    assert.equal(dupEdition.scheduledAt, null);
+    assert.equal(dupEdition.publishedAt, null);
+    assert.equal(dupEdition.language, "Gujarati");
+    assert.equal(dupEdition.languageCode, "gu");
+    assert.deepEqual(dupEdition.distribution, {
+      state: "Gujarat",
+      district: "Ahmedabad",
+      city: "Ahmedabad",
+      areaLabel: "Ahmedabad City Edition",
+    });
+    assert.equal(dupEdition.selectedArticles.length, 1);
+
+    // Backward compatibility: older edition missing languageCode & distribution duplicates cleanly
+    const legacyEdition = await Edition.create({
+      organization: org1.id,
+      newspaper: paper2.id,
+      name: "Legacy Hindi Edition",
+      editionCode: "P2-LEG-HI-01",
+      publicationDate: new Date("2026-12-13"),
+      language: "Hindi",
+      timezone: "UTC",
+      status: EDITION_STATUSES.DRAFT,
+      selectedArticles: [{ article: otherPaperArt._id, order: 0 }],
+      createdBy: org1Editor.user.id,
+    });
+    const legacyDupRes = await org1Editor.client.request(
+      "POST",
+      `/api/editions/${legacyEdition._id.toString()}/duplicate`,
+      { editionCode: "P2-LEG-HI-COPY" },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(legacyDupRes.status, 201);
+    assert.equal(legacyDupRes.body.data.edition.language, "Hindi");
+    assert.equal(legacyDupRes.body.data.edition.languageCode, "hi");
+    assert.deepEqual(legacyDupRes.body.data.edition.distribution, {
+      state: "",
+      district: "",
+      city: "",
+      areaLabel: "",
+    });
+
+    // 3. P2-BUG-01: Invalid edition state transitions are rejected while valid ones succeed
+    const draftToPublished = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.PUBLISHED },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(draftToPublished.status, 400);
+    assert.match(draftToPublished.body.message, /transition/i);
+
+    const draftToApproved = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.APPROVED },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(draftToApproved.status, 400);
+
+    const draftToScheduled = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.SCHEDULED },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(draftToScheduled.status, 400);
+
+    const toInProgress = await org1Editor.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.IN_PROGRESS },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(toInProgress.status, 200);
+
+    const inProgressToPublished = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.PUBLISHED },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(inProgressToPublished.status, 400);
+
+    const inProgressToDraft = await org1Editor.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.DRAFT },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(inProgressToDraft.status, 400);
+
+    const publishedToDraft = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${gujEditionId}`,
+      { status: EDITION_STATUSES.DRAFT },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(publishedToDraft.status, 400);
+
+    const publishedToApproved = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${gujEditionId}`,
+      { status: EDITION_STATUSES.APPROVED },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(publishedToApproved.status, 400);
+
+    // Move dupEdition directly In Progress -> Approved -> Published -> Archived
+    const inProgressToApproved = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.APPROVED },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(inProgressToApproved.status, 200);
+
+    const approvedToPublished = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.PUBLISHED },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(approvedToPublished.status, 200);
+
+    const archiveDup = await org1Admin.client.request(
+      "DELETE",
+      `/api/editions/${dupEdition.id}`,
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(archiveDup.status, 200);
+    assert.equal(archiveDup.body.data.edition.status, EDITION_STATUSES.ARCHIVED);
+
+    const archivedToDraft = await org1Admin.client.request(
+      "PATCH",
+      `/api/editions/${dupEdition.id}`,
+      { status: EDITION_STATUSES.DRAFT },
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(archivedToDraft.status, 400);
+
+    const reArchive = await org1Admin.client.request(
+      "DELETE",
+      `/api/editions/${dupEdition.id}`,
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(reArchive.status, 400);
+
+    // 4. P2-BUG-02: Archived edition blocks article removal while eligible non-archived editions allow it
+    const removeFromArchived = await org1Admin.client.request(
+      "DELETE",
+      `/api/editions/${dupEdition.id}/articles/${otherPaperArt._id.toString()}`,
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(removeFromArchived.status, 400);
+    assert.match(removeFromArchived.body.message, /archived/i);
+
+    const archivedDoc = await Edition.findById(dupEdition.id);
+    assert.equal(archivedDoc.selectedArticles.length, 1);
+
+    // Org isolation & RBAC remain enforced on article removal
+    const crossOrgRemove = await org2Admin.client.request(
+      "DELETE",
+      `/api/editions/${legacyDupRes.body.data.edition.id}/articles/${otherPaperArt._id.toString()}`,
+      null,
+      { headers: { "x-organization-id": org2.id } }
+    );
+    assert.equal(crossOrgRemove.status, 403);
+
+    const journalistRemove = await org1Journalist.client.request(
+      "DELETE",
+      `/api/editions/${legacyDupRes.body.data.edition.id}/articles/${otherPaperArt._id.toString()}`,
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(journalistRemove.status, 403);
+
+    // Eligible Draft edition allows removal cleanly
+    const removeFromDraft = await org1Editor.client.request(
+      "DELETE",
+      `/api/editions/${legacyDupRes.body.data.edition.id}/articles/${otherPaperArt._id.toString()}`,
+      null,
+      { headers: { "x-organization-id": org1.id } }
+    );
+    assert.equal(removeFromDraft.status, 200);
+    assert.equal(removeFromDraft.body.data.edition.selectedArticles.length, 0);
+  });
 });

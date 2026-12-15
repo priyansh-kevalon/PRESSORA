@@ -150,21 +150,35 @@ const validatePageElements = async (elements, edition) => {
   }
 };
 
-const getPageForOrganization = async (pageId, organizationId) => {
+const getPageForOrganization = async (
+  pageId,
+  organizationId,
+  editionId = undefined
+) => {
+  let scopedEdition = null;
+  if (editionId !== undefined) {
+    scopedEdition = await getEditionForOrganization(editionId, organizationId);
+  }
+
   if (!mongoose.isValidObjectId(pageId)) {
     throw new ApiError(400, "Invalid page ID.");
   }
 
-  const page = await NewspaperPage.findOne({
+  const query = {
     _id: pageId,
     organization: organizationId,
-  });
+  };
+  if (scopedEdition) {
+    query.edition = scopedEdition._id;
+  }
+
+  const page = await NewspaperPage.findOne(query);
 
   if (!page) {
     throw new ApiError(404, "Newspaper page not found.");
   }
 
-  return page;
+  return { page, edition: scopedEdition };
 };
 
 export const listNewspaperPages = async ({
@@ -189,6 +203,10 @@ export const getEditionPrintExportData = async ({
   editionId,
   pageId = null,
 }) => {
+  if (!mongoose.isValidObjectId(editionId)) {
+    throw new ApiError(400, "Invalid edition ID.");
+  }
+
   const edition = await Edition.findOne({
     _id: editionId,
     organization: organizationId,
@@ -237,9 +255,14 @@ export const getEditionPrintExportData = async ({
 
 export const getNewspaperPage = async ({
   organizationId,
+  editionId = undefined,
   pageId,
 }) => {
-  const page = await getPageForOrganization(pageId, organizationId);
+  const { page } = await getPageForOrganization(
+    pageId,
+    organizationId,
+    editionId
+  );
   return formatNewspaperPageResponse(page, organizationId);
 };
 
@@ -299,15 +322,19 @@ export const createNewspaperPage = async ({
 export const updateNewspaperPage = async ({
   organizationId,
   user,
+  editionId = undefined,
   pageId,
   payload,
 }) => {
-  const page = await getPageForOrganization(pageId, organizationId);
-
-  const edition = await getEditionForOrganization(
-    page.edition,
-    organizationId
+  const { page, edition: scopedEdition } = await getPageForOrganization(
+    pageId,
+    organizationId,
+    editionId
   );
+
+  const edition =
+    scopedEdition ||
+    (await getEditionForOrganization(page.edition, organizationId));
 
   ensureEditionEditable(edition);
 
@@ -366,14 +393,18 @@ export const updateNewspaperPage = async ({
 
 export const deleteNewspaperPage = async ({
   organizationId,
+  editionId = undefined,
   pageId,
 }) => {
-  const page = await getPageForOrganization(pageId, organizationId);
-
-  const edition = await getEditionForOrganization(
-    page.edition,
-    organizationId
+  const { page, edition: scopedEdition } = await getPageForOrganization(
+    pageId,
+    organizationId,
+    editionId
   );
+
+  const edition =
+    scopedEdition ||
+    (await getEditionForOrganization(page.edition, organizationId));
 
   ensureEditionEditable(edition);
 

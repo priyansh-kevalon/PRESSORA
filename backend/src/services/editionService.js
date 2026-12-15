@@ -64,6 +64,44 @@ const EDITOR_WORKFLOW_TARGET_STATUSES = new Set([
   EDITION_STATUSES.READY_FOR_REVIEW,
 ]);
 
+export const EDITION_STATUS_TRANSITIONS = Object.freeze({
+  [EDITION_STATUSES.DRAFT]: Object.freeze([
+    EDITION_STATUSES.IN_PROGRESS,
+    EDITION_STATUSES.READY_FOR_REVIEW,
+    EDITION_STATUSES.ARCHIVED,
+  ]),
+  [EDITION_STATUSES.IN_PROGRESS]: Object.freeze([
+    EDITION_STATUSES.READY_FOR_REVIEW,
+    EDITION_STATUSES.APPROVED,
+    EDITION_STATUSES.ARCHIVED,
+  ]),
+  [EDITION_STATUSES.READY_FOR_REVIEW]: Object.freeze([
+    EDITION_STATUSES.APPROVED,
+    EDITION_STATUSES.ARCHIVED,
+  ]),
+  [EDITION_STATUSES.APPROVED]: Object.freeze([
+    EDITION_STATUSES.SCHEDULED,
+    EDITION_STATUSES.PUBLISHED,
+    EDITION_STATUSES.ARCHIVED,
+  ]),
+  [EDITION_STATUSES.SCHEDULED]: Object.freeze([
+    EDITION_STATUSES.PUBLISHED,
+    EDITION_STATUSES.ARCHIVED,
+  ]),
+  [EDITION_STATUSES.PUBLISHED]: Object.freeze([EDITION_STATUSES.ARCHIVED]),
+  [EDITION_STATUSES.ARCHIVED]: Object.freeze([]),
+});
+
+const assertValidEditionStatusTransition = (currentStatus, nextStatus) => {
+  const allowedTargets = EDITION_STATUS_TRANSITIONS[currentStatus] || [];
+  if (!allowedTargets.includes(nextStatus)) {
+    throw new ApiError(
+      400,
+      `Invalid edition status transition from "${currentStatus}" to "${nextStatus}".`
+    );
+  }
+};
+
 const formatEditionSummary = (doc) => ({
   id: doc._id.toString(),
   organization: doc.organization?._id
@@ -605,6 +643,8 @@ export const updateEditionInOrganization = async ({
       }
     }
 
+    assertValidEditionStatusTransition(edition.status, nextStatus);
+
     if (
       [EDITION_STATUSES.PUBLISHED, EDITION_STATUSES.SCHEDULED].includes(
         nextStatus
@@ -698,6 +738,21 @@ export const duplicateEditionInOrganization = async ({
       addedAt: new Date(),
     }));
 
+  const normalizedSourceCode = normalizeLanguageCode(
+    (source.languageCode || "").trim() || (source.language || "").trim()
+  );
+  const duplicatedLanguageCode =
+    normalizedSourceCode || (source.languageCode || "").trim().toLowerCase();
+
+  const sourceDistribution =
+    source.distribution?.toObject?.() || source.distribution || {};
+  const duplicatedDistribution = {
+    state: String(sourceDistribution.state || "").trim(),
+    district: String(sourceDistribution.district || "").trim(),
+    city: String(sourceDistribution.city || "").trim(),
+    areaLabel: String(sourceDistribution.areaLabel || "").trim(),
+  };
+
   const duplicated = await Edition.create({
     organization: organizationId,
     newspaper: source.newspaper._id,
@@ -707,7 +762,9 @@ export const duplicateEditionInOrganization = async ({
       ? new Date(overrides.publicationDate)
       : source.publicationDate,
     language: source.language,
+    languageCode: duplicatedLanguageCode,
     region: source.region,
+    distribution: duplicatedDistribution,
     timezone: source.timezone,
     categories: (source.categories || []).map((c) => c._id || c),
     status: EDITION_STATUSES.DRAFT,
@@ -779,6 +836,8 @@ export const archiveOrDeleteEdition = async ({
       "Only organization Admins can archive Approved or Published editions."
     );
   }
+
+  assertValidEditionStatusTransition(edition.status, EDITION_STATUSES.ARCHIVED);
 
   edition.status = EDITION_STATUSES.ARCHIVED;
   await edition.save();
@@ -1032,6 +1091,13 @@ export const removeArticleFromEdition = async ({
   user,
 }) => {
   const edition = await ensureEditionInOrganization(editionId, organizationId);
+
+  if (edition.status === EDITION_STATUSES.ARCHIVED) {
+    throw new ApiError(
+      400,
+      "Cannot remove articles from an archived edition."
+    );
+  }
 
   const remaining = (edition.selectedArticles || [])
     .filter(

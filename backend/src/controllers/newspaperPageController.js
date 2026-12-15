@@ -23,6 +23,7 @@ export const getPages = asyncHandler(async (req, res) => {
 export const getPage = asyncHandler(async (req, res) => {
   const result = await getNewspaperPage({
     organizationId: req.organization._id,
+    editionId: req.params.editionId ?? "",
     pageId: req.params.pageId,
   });
 
@@ -48,6 +49,7 @@ export const updatePage = asyncHandler(async (req, res) => {
   const result = await updateNewspaperPage({
     organizationId: req.organization._id,
     user: req.user,
+    editionId: req.params.editionId ?? "",
     pageId: req.params.pageId,
     payload: req.body,
   });
@@ -60,6 +62,7 @@ export const updatePage = asyncHandler(async (req, res) => {
 export const deletePage = asyncHandler(async (req, res) => {
   const result = await deleteNewspaperPage({
     organizationId: req.organization._id,
+    editionId: req.params.editionId ?? "",
     pageId: req.params.pageId,
   });
 
