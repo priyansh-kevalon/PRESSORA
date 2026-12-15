@@ -12,6 +12,7 @@ import Article from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
 import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
+import { resolveSignedProfileImagesForEntries } from "./mediaService.js";
 
 const slugify = (text) =>
   String(text || "")
@@ -276,7 +277,14 @@ const enrichAndFilterMemberships = async ({
     );
   }
 
-  const allEnriched = validMemberships.map((m) => {
+  const signedProfileImages = await resolveSignedProfileImagesForEntries(
+    validMemberships.map((m) => ({
+      userId: m.user._id.toString(),
+      profileImage: m.user.profileImage || "",
+    }))
+  );
+
+  const allEnriched = validMemberships.map((m, idx) => {
     const key = `${m.organization._id.toString()}:${m.user._id.toString()}`;
     const orgActivity = activityMap.get(key) || null;
     const lastLogin = m.user.lastLoginAt || null;
@@ -302,7 +310,7 @@ const enrichAndFilterMemberships = async ({
         id: m.user._id.toString(),
         fullName: m.user.fullName,
         email: m.user.email,
-        profileImage: m.user.profileImage || "",
+        profileImage: signedProfileImages[idx] ?? "",
         jobTitle: m.user.jobTitle || "",
         isEmailVerified: m.user.isEmailVerified,
       },
@@ -468,6 +476,13 @@ export const getOrganizationMemberDetails = async ({
       .limit(15),
   ]);
 
+  const [signedProfileImage] = await resolveSignedProfileImagesForEntries([
+    {
+      userId: membership.user._id.toString(),
+      profileImage: membership.user.profileImage || "",
+    },
+  ]);
+
   return {
     member: {
       id: membership._id.toString(),
@@ -480,7 +495,7 @@ export const getOrganizationMemberDetails = async ({
         id: membership.user._id.toString(),
         fullName: membership.user.fullName,
         email: membership.user.email,
-        profileImage: membership.user.profileImage || "",
+        profileImage: signedProfileImage ?? "",
         jobTitle: membership.user.jobTitle || "",
         bio: membership.user.bio || "",
         isEmailVerified: membership.user.isEmailVerified,
@@ -559,6 +574,13 @@ export const addMemberToOrganization = async ({
     summary: `Added ${targetUser.fullName} as ${membership.role} (${membership.status})`,
   });
 
+  const [signedProfileImage] = await resolveSignedProfileImagesForEntries([
+    {
+      userId: targetUser._id.toString(),
+      profileImage: targetUser.profileImage || "",
+    },
+  ]);
+
   return {
     id: membership._id.toString(),
     role: membership.role,
@@ -573,7 +595,7 @@ export const addMemberToOrganization = async ({
       id: targetUser._id.toString(),
       fullName: targetUser.fullName,
       email: targetUser.email,
-      profileImage: targetUser.profileImage || "",
+      profileImage: signedProfileImage ?? "",
       isEmailVerified: targetUser.isEmailVerified,
     },
   };
@@ -665,6 +687,13 @@ export const updateOrganizationMemberRole = async ({
     });
   }
 
+  const [signedProfileImage] = await resolveSignedProfileImagesForEntries([
+    {
+      userId: membership.user._id.toString(),
+      profileImage: membership.user.profileImage || "",
+    },
+  ]);
+
   return {
     id: membership._id.toString(),
     role: membership.role,
@@ -679,7 +708,7 @@ export const updateOrganizationMemberRole = async ({
       id: membership.user._id.toString(),
       fullName: membership.user.fullName,
       email: membership.user.email,
-      profileImage: membership.user.profileImage || "",
+      profileImage: signedProfileImage ?? "",
       isEmailVerified: membership.user.isEmailVerified,
     },
   };

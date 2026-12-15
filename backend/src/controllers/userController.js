@@ -7,7 +7,12 @@ import OrganizationMembership, {
 } from "../models/OrganizationMembership.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { updateOrganizationMemberRole } from "../services/organizationService.js";
-import { assertAuthorizedProfileMediaUrl } from "../services/mediaService.js";
+import {
+  assertAuthorizedProfileMediaUrl,
+  resolveSignedProfileImagesForEntries,
+  serializeSafeUserWithMedia,
+} from "../services/mediaService.js";
+import { signMediaUrlIfManaged } from "../utils/mediaAccessUrl.js";
 
 /**
  * GET /api/users/me
@@ -19,7 +24,7 @@ export const getMyProfile = asyncHandler(async (req, res) => {
     .json(
       new ApiResponse(
         200,
-        { user: req.user.toSafeObject() },
+        { user: await serializeSafeUserWithMedia(req.user) },
         "User profile retrieved."
       )
     );
@@ -43,11 +48,13 @@ export const getMyDetailedProfile = asyncHandler(async (req, res) => {
     .sort({ createdAt: -1 })
     .limit(15);
 
+  const safeUser = await serializeSafeUserWithMedia(req.user);
+
   res.status(200).json(
     new ApiResponse(
       200,
       {
-        user: req.user.toSafeObject(),
+        user: safeUser,
         memberships: memberships
           .filter((m) => m.organization)
           .map((m) => ({
@@ -59,7 +66,10 @@ export const getMyDetailedProfile = asyncHandler(async (req, res) => {
               id: m.organization._id.toString(),
               name: m.organization.name,
               slug: m.organization.slug,
-              logo: m.organization.logo || "",
+              logo: signMediaUrlIfManaged(
+                m.organization.logo || "",
+                m.organization._id
+              ),
               status: m.organization.status,
             },
           })),
@@ -116,7 +126,7 @@ export const updateMyProfile = asyncHandler(async (req, res) => {
     .json(
       new ApiResponse(
         200,
-        { user: req.user.toSafeObject() },
+        { user: await serializeSafeUserWithMedia(req.user) },
         "Profile updated successfully."
       )
     );
@@ -175,9 +185,16 @@ export const listUsers = asyncHandler(async (req, res) => {
   const activeMemberships = memberships.filter(
     (m) => m.user && m.user.isActive !== false
   );
+  const signedProfileImages = await resolveSignedProfileImagesForEntries(
+    activeMemberships.map((m) => ({
+      userId: m.user._id.toString(),
+      profileImage: m.user.profileImage || "",
+    }))
+  );
 
-  const users = activeMemberships.map((m) => ({
+  const users = activeMemberships.map((m, idx) => ({
     ...m.user.toSafeObject(),
+    profileImage: signedProfileImages[idx] ?? "",
     role: m.role,
     organizationRole: m.role,
     membershipId: m._id.toString(),
@@ -221,13 +238,16 @@ export const updateUserRole = asyncHandler(async (req, res) => {
   });
 
   const targetUser = await User.findById(userId);
+  const serializedTargetUser = targetUser
+    ? await serializeSafeUserWithMedia(targetUser)
+    : updatedMembership.user;
 
   res.status(200).json(
     new ApiResponse(
       200,
       {
         user: {
-          ...(targetUser ? targetUser.toSafeObject() : updatedMembership.user),
+          ...serializedTargetUser,
           role: updatedMembership.role,
           organizationRole: updatedMembership.role,
           membershipId: updatedMembership.id,

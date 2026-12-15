@@ -17,6 +17,7 @@ import {
 } from "../services/emailService.js";
 import { setCsrfCookie } from "../middlewares/csrfMiddleware.js";
 import { CSRF_COOKIE_NAME } from "../services/tokenService.js";
+import { serializeSafeUserWithMedia } from "../services/mediaService.js";
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 30 * 60 * 1000;
@@ -86,7 +87,7 @@ export const register = asyncHandler(async (req, res) => {
     new ApiResponse(
       201,
       {
-        user: user.toSafeObject(),
+        user: await serializeSafeUserWithMedia(user),
         verificationEmailSent,
         emailDeliveryStatus: deliveryStatus,
       },
@@ -125,7 +126,7 @@ export const login = asyncHandler(async (req, res) => {
   res.status(200).json(
     new ApiResponse(
       200,
-      { user: user.toSafeObject() },
+      { user: await serializeSafeUserWithMedia(user) },
       "Signed in successfully."
     )
   );
@@ -152,7 +153,7 @@ export const getMe = asyncHandler(async (req, res) => {
     .json(
       new ApiResponse(
         200,
-        { user: req.user.toSafeObject() },
+        { user: await serializeSafeUserWithMedia(req.user) },
         "Authenticated user retrieved."
       )
     );
@@ -285,7 +286,7 @@ export const verifyEmail = asyncHandler(async (req, res) => {
   res.status(200).json(
     new ApiResponse(
       200,
-      { user: user.toSafeObject() },
+      { user: await serializeSafeUserWithMedia(user) },
       "Email address verified successfully."
     )
   );

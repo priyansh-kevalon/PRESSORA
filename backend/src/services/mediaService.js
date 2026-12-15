@@ -174,6 +174,25 @@ export const assertAuthorizedProfileMediaUrl = async (userId, rawUrl = "") => {
   return stripMediaFileSignature(trimmed);
 };
 
+/**
+ * Serializes a User via synchronous toSafeObject() and resolves a signed profileImage
+ * URL against its actual owning MediaAsset organization without mutating the document.
+ */
+export const serializeSafeUserWithMedia = async (userDoc) => {
+  if (!userDoc) return null;
+  const safe =
+    typeof userDoc.toSafeObject === "function"
+      ? userDoc.toSafeObject()
+      : { ...userDoc };
+  const [signedProfileImage] = await resolveSignedProfileImagesForEntries([
+    { userId: safe.id, profileImage: safe.profileImage || "" },
+  ]);
+  return {
+    ...safe,
+    profileImage: signedProfileImage ?? "",
+  };
+};
+
 const ALLOWED_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",

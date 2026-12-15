@@ -8,6 +8,7 @@ import {
   acceptOrganizationInvitation,
   previewInvitationToken,
 } from "../services/invitationService.js";
+import { serializeSafeUserWithMedia } from "../services/mediaService.js";
 
 /**
  * GET /api/invitations/verify/:token
@@ -64,7 +65,7 @@ export const acceptInvitation = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       {
-        user: result.user.toSafeObject(),
+        user: await serializeSafeUserWithMedia(result.user),
         organization: result.organization,
         membership: result.membership,
       },
