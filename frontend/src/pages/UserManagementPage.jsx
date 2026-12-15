@@ -272,7 +272,13 @@ const UserManagementPage = () => {
         targetSingleOrgId,
         invitation.id
       );
-      showFeedback("success", res?.message || "Invitation resent.");
+      const delivered = res?.data?.emailDelivered !== false;
+      const recoveryAction = res?.data?.deliveryInfo?.recoveryAction;
+      const message =
+        !delivered && recoveryAction
+          ? `${res?.message || "Invitation updated."} ${recoveryAction}`
+          : res?.message || "Invitation resent.";
+      showFeedback(delivered ? "success" : "warning", message);
       await loadUserManagementData();
     } catch (err) {
       showFeedback("error", err.message || "Unable to resend invitation.");
@@ -372,7 +378,9 @@ const UserManagementPage = () => {
           className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium ${
             feedback.type === "error"
               ? "border-rose-200 bg-rose-50 text-rose-900"
-              : "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : feedback.type === "warning"
+                ? "border-amber-200 bg-amber-50 text-amber-900"
+                : "border-emerald-200 bg-emerald-50 text-emerald-900"
           }`}
         >
           <span>{feedback.message}</span>
@@ -848,8 +856,8 @@ const UserManagementPage = () => {
         organizations={adminOrganizations}
         defaultOrgId={targetSingleOrgId}
         onClose={() => setAddModalOpen(false)}
-        onSuccess={(msg) => {
-          showFeedback("success", msg);
+        onSuccess={(msg, meta) => {
+          showFeedback(meta?.type || "success", msg);
           loadUserManagementData();
         }}
       />

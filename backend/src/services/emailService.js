@@ -1,24 +1,85 @@
 import nodemailer from "nodemailer";
 import env from "../config/env.js";
+import ApiError from "../utils/ApiError.js";
 
-const isSmtpConfigured = () =>
-  Boolean(env.smtp.host && env.smtp.user && env.smtp.password && env.smtp.from);
+export const EMAIL_DELIVERY_STATUSES = Object.freeze({
+  EMAIL_SENT: "EMAIL_SENT",
+  SMTP_NOT_CONFIGURED: "SMTP_NOT_CONFIGURED",
+  SMTP_SEND_FAILED: "SMTP_SEND_FAILED",
+});
 
 let cachedTransporter = null;
+let testTransportOverride = null;
+let testRuntimeConfigOverride = null;
 
-const getTransporter = () => {
-  if (!isSmtpConfigured()) {
+const getActiveEmailEnv = (runtimeEnv = null) => {
+  if (runtimeEnv) return runtimeEnv;
+  if (testRuntimeConfigOverride) {
+    return {
+      isProduction:
+        testRuntimeConfigOverride.isProduction !== undefined
+          ? Boolean(testRuntimeConfigOverride.isProduction)
+          : env.isProduction,
+      frontendUrl: testRuntimeConfigOverride.frontendUrl || env.frontendUrl,
+      smtp: {
+        ...env.smtp,
+        ...(testRuntimeConfigOverride.smtp || {}),
+      },
+    };
+  }
+  return env;
+};
+
+export const setEmailTransportForTesting = (handler) => {
+  testTransportOverride = typeof handler === "function" ? handler : null;
+  cachedTransporter = null;
+};
+
+export const setEmailRuntimeConfigForTesting = (configOverride) => {
+  testRuntimeConfigOverride = configOverride || null;
+  cachedTransporter = null;
+};
+
+export const isSmtpConfigured = (runtimeEnv = null) => {
+  const active = getActiveEmailEnv(runtimeEnv);
+  return Boolean(
+    active?.smtp?.host &&
+      active?.smtp?.user &&
+      active?.smtp?.password &&
+      active?.smtp?.from
+  );
+};
+
+export const isProductionEmailMode = (runtimeEnv = null) =>
+  Boolean(getActiveEmailEnv(runtimeEnv)?.isProduction);
+
+const sanitizeSmtpErrorMessage = (err) => {
+  const code = err?.code ? `[${err.code}] ` : "";
+  const raw = String(err?.message || "SMTP transport error")
+    .replace(/https?:\/\/\S+/gi, "[redacted-url]")
+    .replace(/(?:smtps?:\/\/)?[^/\s:@]+:[^@\s]+@/gi, "[redacted-credentials]@")
+    .replace(/(pass(?:word)?|auth|token|secret)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+    .slice(0, 160);
+  return `${code}${raw}`.trim();
+};
+
+const getTransporter = (activeEnv) => {
+  if (!isSmtpConfigured(activeEnv)) {
     return null;
+  }
+
+  if (testTransportOverride) {
+    return { sendMail: testTransportOverride };
   }
 
   if (!cachedTransporter) {
     cachedTransporter = nodemailer.createTransport({
-      host: env.smtp.host,
-      port: env.smtp.port,
-      secure: env.smtp.secure,
+      host: activeEnv.smtp.host,
+      port: activeEnv.smtp.port,
+      secure: activeEnv.smtp.secure,
       auth: {
-        user: env.smtp.user,
-        pass: env.smtp.password,
+        user: activeEnv.smtp.user,
+        pass: activeEnv.smtp.password,
       },
     });
   }
@@ -26,45 +87,77 @@ const getTransporter = () => {
   return cachedTransporter;
 };
 
-export const sendEmail = async ({ to, subject, text, html }) => {
-  const transporter = getTransporter();
+export const sendEmail = async ({
+  to,
+  subject,
+  text,
+  html,
+  throwOnFailure = true,
+}) => {
+  const activeEnv = getActiveEmailEnv();
+  const transporter = getTransporter(activeEnv);
 
   if (!transporter) {
-    if (env.isProduction) {
-      throw new Error(
+    if (activeEnv.isProduction && throwOnFailure) {
+      throw new ApiError(
+        503,
         "SMTP email credentials are not configured in environment variables."
       );
     }
 
-    console.warn(
-      `[MAIL] SMTP not configured. Skipping email delivery to ${to} (${subject}).`
-    );
+    if (!activeEnv.isProduction) {
+      console.warn(
+        `[MAIL] SMTP not configured. Skipping email delivery to ${to} (${subject}).`
+      );
+    }
     return {
       delivered: false,
       configured: false,
-      reason: "SMTP_NOT_CONFIGURED",
+      status: EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED,
+      reason: EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED,
     };
   }
 
-  const info = await transporter.sendMail({
-    from: env.smtp.from,
-    to,
-    subject,
-    text,
-    html,
-  });
+  try {
+    const info = await transporter.sendMail({
+      from: activeEnv.smtp.from,
+      to,
+      subject,
+      text,
+      html,
+    });
 
-  return {
-    delivered: true,
-    configured: true,
-    messageId: info.messageId,
-  };
+    return {
+      delivered: true,
+      configured: true,
+      status: EMAIL_DELIVERY_STATUSES.EMAIL_SENT,
+      reason: EMAIL_DELIVERY_STATUSES.EMAIL_SENT,
+      messageId: info?.messageId || null,
+    };
+  } catch (err) {
+    console.error("[MAIL] SMTP send failed:", sanitizeSmtpErrorMessage(err));
+    if (throwOnFailure) {
+      throw new ApiError(
+        503,
+        "Unable to deliver email right now. Please try again later."
+      );
+    }
+    return {
+      delivered: false,
+      configured: true,
+      status: EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED,
+      reason: EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED,
+    };
+  }
 };
 
-export const sendVerificationEmail = async ({ to, fullName, rawToken }) => {
-  const verifyUrl = `${env.frontendUrl.replace(/\/$/, "")}/verify-email/${rawToken}`;
+export const sendEmailSafely = async (payload) =>
+  sendEmail({ ...payload, throwOnFailure: false });
 
-  return sendEmail({
+export const sendVerificationEmail = async ({ to, fullName, rawToken }) => {
+  const verifyUrl = `${getActiveEmailEnv().frontendUrl.replace(/\/$/, "")}/verify-email/${rawToken}`;
+
+  return sendEmailSafely({
     to,
     subject: "Verify your PRESSORA newsroom email",
     text: `Hello ${fullName},\n\nVerify your PRESSORA account by opening the link below (expires in 24 hours):\n${verifyUrl}\n\nIf you did not register this account, you can ignore this email.`,
@@ -85,9 +178,9 @@ export const sendVerificationEmail = async ({ to, fullName, rawToken }) => {
 };
 
 export const sendPasswordResetEmail = async ({ to, fullName, rawToken }) => {
-  const resetUrl = `${env.frontendUrl.replace(/\/$/, "")}/reset-password/${rawToken}`;
+  const resetUrl = `${getActiveEmailEnv().frontendUrl.replace(/\/$/, "")}/reset-password/${rawToken}`;
 
-  return sendEmail({
+  return sendEmailSafely({
     to,
     subject: "Reset your PRESSORA workspace password",
     text: `Hello ${fullName},\n\nA password reset was requested for your PRESSORA account. Use the link below within 30 minutes:\n${resetUrl}\n\nIf you did not request this reset, no changes have been made.`,
@@ -115,10 +208,10 @@ export const sendOrganizationInvitationEmail = async ({
   role,
   rawToken,
 }) => {
-  const acceptUrl = `${env.frontendUrl.replace(/\/$/, "")}/invitations/accept/${rawToken}`;
+  const acceptUrl = `${getActiveEmailEnv().frontendUrl.replace(/\/$/, "")}/invitations/accept/${rawToken}`;
   const greetingName = fullName || to;
 
-  return sendEmail({
+  return sendEmailSafely({
     to,
     subject: `You're invited to join ${organizationName} on PRESSORA`,
     text: `Hello ${greetingName},\n\n${inviterName} has invited you to join "${organizationName}" on PRESSORA as ${role}.\n\nAccept your invitation using the link below (expires in 7 days):\n${acceptUrl}\n\nIf you were not expecting this invitation, you can ignore this email.`,

@@ -54,7 +54,17 @@ const AddUserModal = ({
           email: email.trim(),
           role,
         });
-        onSuccess?.(res?.message || "Invitation created.");
+        const delivered = res?.data?.emailDelivered !== false;
+        const recoveryAction = res?.data?.deliveryInfo?.recoveryAction;
+        const message =
+          !delivered && recoveryAction
+            ? `${res?.message || "Invitation created."} ${recoveryAction}`
+            : res?.message || "Invitation created.";
+        onSuccess?.(message, {
+          type: delivered ? "success" : "warning",
+          emailDeliveryStatus: res?.data?.emailDeliveryStatus,
+          deliveryInfo: res?.data?.deliveryInfo,
+        });
       } else {
         const res = await addOrganizationMember(organizationId, {
           email: email.trim(),

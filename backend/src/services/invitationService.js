@@ -10,9 +10,32 @@ import User, { USER_ROLES } from "../models/User.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
 import { generateOpaqueToken, hashToken } from "./tokenService.js";
-import { sendOrganizationInvitationEmail } from "./emailService.js";
+import {
+  EMAIL_DELIVERY_STATUSES,
+  sendOrganizationInvitationEmail,
+} from "./emailService.js";
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const buildInvitationDeliveryInfo = (mailResult, expiresAt) => {
+  const status =
+    mailResult?.status || EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED;
+  const emailDelivered = status === EMAIL_DELIVERY_STATUSES.EMAIL_SENT;
+  return {
+    emailDelivered,
+    emailDeliveryStatus: status,
+    deliveryInfo: {
+      status,
+      canResend: !emailDelivered,
+      expiresAt,
+      recoveryAction: emailDelivered
+        ? null
+        : status === EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED
+          ? "Invitation saved as Pending. Configure SMTP email settings, then click Resend on this invitation."
+          : "Invitation saved as Pending, but email delivery failed. Verify SMTP settings or connectivity and click Resend.",
+    },
+  };
+};
 
 export const createOrganizationInvitation = async ({
   organization,
@@ -75,20 +98,14 @@ export const createOrganizationInvitation = async ({
     invitedBy: inviterUser._id,
   });
 
-  let emailDelivered = false;
-  try {
-    const mailResult = await sendOrganizationInvitationEmail({
-      to: invitation.email,
-      fullName: invitation.fullName,
-      organizationName: organization.name,
-      inviterName: inviterUser.fullName,
-      role: invitation.role,
-      rawToken,
-    });
-    emailDelivered = Boolean(mailResult.delivered);
-  } catch (err) {
-    console.error("[MAIL] Invitation email error:", err.message);
-  }
+  const mailResult = await sendOrganizationInvitationEmail({
+    to: invitation.email,
+    fullName: invitation.fullName,
+    organizationName: organization.name,
+    inviterName: inviterUser.fullName,
+    role: invitation.role,
+    rawToken,
+  });
 
   await EditorialActivity.create({
     organization: organization._id,
@@ -101,7 +118,7 @@ export const createOrganizationInvitation = async ({
 
   return {
     invitation: invitation.toSafeObject(),
-    emailDelivered,
+    ...buildInvitationDeliveryInfo(mailResult, invitation.expiresAt),
   };
 };
 
@@ -165,20 +182,14 @@ export const resendOrganizationInvitation = async ({
   invitation.status = INVITATION_STATUSES.PENDING;
   await invitation.save();
 
-  let emailDelivered = false;
-  try {
-    const mailResult = await sendOrganizationInvitationEmail({
-      to: invitation.email,
-      fullName: invitation.fullName,
-      organizationName: organization.name,
-      inviterName: actorUser.fullName,
-      role: invitation.role,
-      rawToken,
-    });
-    emailDelivered = Boolean(mailResult.delivered);
-  } catch (err) {
-    console.error("[MAIL] Resend invitation email error:", err.message);
-  }
+  const mailResult = await sendOrganizationInvitationEmail({
+    to: invitation.email,
+    fullName: invitation.fullName,
+    organizationName: organization.name,
+    inviterName: actorUser.fullName,
+    role: invitation.role,
+    rawToken,
+  });
 
   await EditorialActivity.create({
     organization: organization._id,
@@ -190,7 +201,7 @@ export const resendOrganizationInvitation = async ({
   await invitation.populate("invitedBy", "fullName email");
   return {
     invitation: invitation.toSafeObject(),
-    emailDelivered,
+    ...buildInvitationDeliveryInfo(mailResult, invitation.expiresAt),
   };
 };
 
