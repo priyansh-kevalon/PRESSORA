@@ -19,6 +19,7 @@ import aiRoutes from "./routes/aiRoutes.js";
 import newsSourceRoutes from "./routes/newsSourceRoutes.js";
 import collectedNewsRoutes from "./routes/collectedNewsRoutes.js";
 import newsImportRoutes from "./routes/newsImportRoutes.js";
+import scraperRoutes from "./routes/scraperRoutes.js";
 import verificationRoutes from "./routes/verificationRoutes.js";
 import articleRoutes from "./routes/articleRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
@@ -96,6 +97,7 @@ const createApp = () => {
   app.use("/api/news-sources", newsSourceRoutes);
   app.use("/api/collected-news", collectedNewsRoutes);
   app.use("/api/news-import", newsImportRoutes);
+  app.use("/api/scraper", scraperRoutes);
   app.use("/api/verification", verificationRoutes);
   app.use("/api/articles", articleRoutes);
   app.use("/api/notifications", notificationRoutes);

@@ -31,7 +31,11 @@ const stripHtmlTags = (input = "") =>
     .replace(/\s+/g, " ")
     .trim();
 
-export const normalizeHttpUrl = (rawUrl = "", baseUrl = "") => {
+export const normalizeHttpUrl = (
+  rawUrl = "",
+  baseUrl = "",
+  maxLength = 600
+) => {
   const trimmed = String(rawUrl || "").trim();
   if (!trimmed) return "";
   try {
@@ -40,14 +44,15 @@ export const normalizeHttpUrl = (rawUrl = "", baseUrl = "") => {
       return "";
     }
     parsed.hash = "";
-    return parsed.toString().slice(0, 600);
+    const normalized = parsed.toString();
+    return maxLength > 0 ? normalized.slice(0, maxLength) : normalized;
   } catch {
     return "";
   }
 };
 
 export const canonicalizeUrlForDedup = (rawUrl = "") => {
-  const normalized = normalizeHttpUrl(rawUrl);
+  const normalized = normalizeHttpUrl(rawUrl, "", 2048);
   if (!normalized) return "";
   try {
     const parsed = new URL(normalized);

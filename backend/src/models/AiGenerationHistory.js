@@ -11,6 +11,7 @@ export const AI_OPERATION_TYPES = Object.freeze([
   "translation",
   "image_suggestion",
   "duplicate_check",
+  "url_extraction",
 ]);
 
 const aiGenerationHistorySchema = new mongoose.Schema(
