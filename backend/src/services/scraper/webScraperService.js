@@ -182,8 +182,12 @@ const resolveConcurrentDuplicateScrapedDraft = async ({
   actorId = null,
   membershipRole = "",
   historyId = null,
+  assertCanWrite = null,
+  signal = null,
 }) => {
   for (let attempt = 0; attempt < 12; attempt += 1) {
+    await ensureCanWrite(assertCanWrite, signal);
+
     const existing = await CollectedNews.findOne({
       organization: organizationId,
       canonicalUrlHash,
@@ -197,6 +201,7 @@ const resolveConcurrentDuplicateScrapedDraft = async ({
         membershipRole,
       });
       if (response) {
+        await ensureCanWrite(assertCanWrite, signal);
         await linkCompletedAiHistorySafely({
           historyId,
           organizationId,
@@ -316,6 +321,79 @@ export const scrapeUrlToNewsroomDraft = async ({
   membershipRole = "",
   payload = {},
 }) => {
+  return runScrapeToDraftCore({
+    organizationId,
+    actorId,
+    membershipRole,
+    payload,
+    mode: "manual",
+  });
+};
+
+/**
+ * Internal/runtime-safe candidate scrape used by Batch 3C website scraping runtime.
+ * Requires a pre-validated designated Admin/Editor author (actorId) and org-scoped source.
+ */
+export const scrapeWebsiteSourceCandidateToDraft = async ({
+  organizationId,
+  actorId,
+  actorRole = "",
+  sourceDoc = null,
+  sourceUrl,
+  allowedOrigin = "",
+  assertCanWrite = null,
+  signal = null,
+}) => {
+  return runScrapeToDraftCore({
+    organizationId,
+    actorId,
+    membershipRole: actorRole,
+    payload: {
+      url: sourceUrl,
+      sourceId: sourceDoc?._id?.toString?.() || "",
+      language: sourceDoc?.language || "",
+      // Runtime uses defaults; no UI-selected newspaper/category.
+    },
+    mode: "scheduled",
+    sourceDocOverride: sourceDoc,
+    allowedOrigin,
+    assertCanWrite,
+    signal,
+  });
+};
+
+const throwIfAborted = (signal) => {
+  if (signal?.aborted) {
+    const reason = signal.reason;
+    if (reason instanceof Error) throw reason;
+    const err = new ApiError(409, "Website scrape run was cancelled.");
+    err.code = "LEASE_ABORTED";
+    throw err;
+  }
+};
+
+const isLeaseControlError = (err) =>
+  err?.code === "LEASE_LOST" || err?.code === "LEASE_ABORTED";
+
+const ensureCanWrite = async (assertCanWrite, signal) => {
+  throwIfAborted(signal);
+  if (typeof assertCanWrite === "function") {
+    await assertCanWrite();
+  }
+  throwIfAborted(signal);
+};
+
+const runScrapeToDraftCore = async ({
+  organizationId,
+  actorId,
+  membershipRole = "",
+  payload = {},
+  mode = "manual",
+  sourceDocOverride = null,
+  allowedOrigin = "",
+  assertCanWrite = null,
+  signal = null,
+}) => {
   const submittedUrl = String(payload.url || "").trim();
   const {
     newspaperId = "",
@@ -330,13 +408,35 @@ export const scrapeUrlToNewsroomDraft = async ({
   } = payload;
 
   // 1. Validate caller-referenced org resources before outbound HTTP or AI usage.
-  const { newspaperDoc, categoryDoc, sourceDoc, availableCategoryNames } =
-    await resolveOrganizationContext({
-      organizationId,
-      newspaperId,
-      categoryId,
-      sourceId,
-    });
+  let newspaperDoc = null;
+  let categoryDoc = null;
+  let sourceDoc = sourceDocOverride || null;
+  let availableCategoryNames = [];
+
+  if (!sourceDocOverride) {
+    ({ newspaperDoc, categoryDoc, sourceDoc, availableCategoryNames } =
+      await resolveOrganizationContext({
+        organizationId,
+        newspaperId,
+        categoryId,
+        sourceId,
+      }));
+  } else {
+    // Runtime path: source is pre-validated/locked by caller. Still resolve optional org context if explicitly supplied.
+    ({ newspaperDoc, categoryDoc, availableCategoryNames } =
+      await resolveOrganizationContext({
+        organizationId,
+        newspaperId,
+        categoryId,
+        sourceId: "",
+      }));
+    // Defensive org-scope check for preloaded source.
+    if (String(sourceDoc.organization?._id || sourceDoc.organization) !== String(organizationId)) {
+      throw new ApiError(403, "News source does not belong to this organization.");
+    }
+  }
+
+  await ensureCanWrite(assertCanWrite, signal);
 
   // 2. Pre-flight SSRF URL validation and pre-fetch canonical duplicate lookup (uncapped URL before dedup).
   const { url: validatedInitialUrl } = await resolveSafeExternalTarget(submittedUrl);
@@ -365,6 +465,8 @@ export const scrapeUrlToNewsroomDraft = async ({
     }
   }
 
+  await ensureCanWrite(assertCanWrite, signal);
+
   // 3. Fetch URL while enforcing SSRF rules and robots.txt on every redirect hop.
   const { finalUrl, rawText } = await fetchWithRobotsCompliance(
     preFetchUncappedUrl,
@@ -373,6 +475,7 @@ export const scrapeUrlToNewsroomDraft = async ({
       timeoutMs: env.rss.fetchTimeoutMs,
       maxBytes: env.rss.maxFeedBytes,
       allowedContentTypes: ["text/html", "application/xhtml+xml", "text/plain"],
+      ...(allowedOrigin ? { allowedOrigin } : {}),
     }
   );
 
@@ -400,6 +503,8 @@ export const scrapeUrlToNewsroomDraft = async ({
     }
   }
 
+  await ensureCanWrite(assertCanWrite, signal);
+
   // 5. Extract readable plain-text article content & metadata from untrusted HTML.
   const extracted = extractArticleFromHtml(rawText, {
     url: resolvedSourceUrl,
@@ -413,6 +518,8 @@ export const scrapeUrlToNewsroomDraft = async ({
     extractedLanguageHint: extracted.languageHint,
     sourceLanguage: sourceDoc?.language || "",
   });
+
+  await ensureCanWrite(assertCanWrite, signal);
 
   // 6. Generate source-grounded structured draft via configured AI provider.
   const aiStartedAt = Date.now();
@@ -435,6 +542,7 @@ export const scrapeUrlToNewsroomDraft = async ({
       additionalInstructions,
     });
 
+    await ensureCanWrite(assertCanWrite, signal);
     historyRecord = await recordAiGeneration({
       organizationId,
       userId: actorId,
@@ -468,31 +576,39 @@ export const scrapeUrlToNewsroomDraft = async ({
       durationMs: Date.now() - aiStartedAt,
     });
   } catch (err) {
-    await recordAiGeneration({
-      organizationId,
-      userId: actorId,
-      newspaperId: newspaperDoc?._id || null,
-      categoryId: categoryDoc?._id || null,
-      operationType: "url_extraction",
-      inputReference: {
-        topic: extracted.headline || resolvedSourceUrl,
-        sourceUrl: resolvedSourceUrl,
+    try {
+      await ensureCanWrite(assertCanWrite, signal);
+      await recordAiGeneration({
+        organizationId,
+        userId: actorId,
+        newspaperId: newspaperDoc?._id || null,
+        categoryId: categoryDoc?._id || null,
+        operationType: "url_extraction",
+        inputReference: {
+          topic: extracted.headline || resolvedSourceUrl,
+          sourceUrl: resolvedSourceUrl,
+          language: resolvedLang.language,
+          tone: writingTone,
+          length: articleLength,
+        },
+        provider: "",
+        model: "",
         language: resolvedLang.language,
-        tone: writingTone,
-        length: articleLength,
-      },
-      provider: "",
-      model: "",
-      language: resolvedLang.language,
-      status: "failed",
-      errorMessage: err.message,
-      durationMs: Date.now() - aiStartedAt,
-    }).catch(() => undefined);
+        status: "failed",
+        errorMessage: err.message,
+        durationMs: Date.now() - aiStartedAt,
+      }).catch(() => undefined);
+    } catch (guardErr) {
+      // Lease loss/abort must win, and must not be followed by further writes.
+      if (isLeaseControlError(guardErr)) throw guardErr;
+    }
 
     throw err;
   }
 
   const aiData = aiResult.data;
+
+  await ensureCanWrite(assertCanWrite, signal);
 
   // 7. Run lexical duplicate assessment against existing organization CollectedNews and Articles.
   const dupEval = await evaluateCollectedItemDuplicates({
@@ -511,6 +627,8 @@ export const scrapeUrlToNewsroomDraft = async ({
       actorId,
       membershipRole,
       historyId: historyRecord?.id || null,
+      assertCanWrite,
+      signal,
     });
   }
 
@@ -596,6 +714,8 @@ export const scrapeUrlToNewsroomDraft = async ({
   let persistedArticle = null;
   let createdNewCollected = false;
 
+  await ensureCanWrite(assertCanWrite, signal);
+
   // 8. Atomically persist CollectedNews + Draft Article without creating duplicates on concurrent retries.
   if (existingCollected) {
     const claimFilter = {
@@ -633,22 +753,30 @@ export const scrapeUrlToNewsroomDraft = async ({
         actorId,
         membershipRole,
         historyId: historyRecord?.id || null,
+        assertCanWrite,
+        signal,
       });
     }
 
     persistedCollected = claimed;
     try {
+      await ensureCanWrite(assertCanWrite, signal);
       persistedArticle = await Article.create(articlePayload);
     } catch (err) {
-      await CollectedNews.updateOne(
-        { _id: existingCollected._id, organization: organizationId },
-        {
-          $set: {
-            linkedArticle: null,
-            importStatus: COLLECTED_IMPORT_STATUSES.COLLECTED,
-          },
-        }
-      ).catch(() => undefined);
+      try {
+        await ensureCanWrite(assertCanWrite, signal);
+        await CollectedNews.updateOne(
+          { _id: existingCollected._id, organization: organizationId },
+          {
+            $set: {
+              linkedArticle: null,
+              importStatus: COLLECTED_IMPORT_STATUSES.COLLECTED,
+            },
+          }
+        ).catch(() => undefined);
+      } catch (guardErr) {
+        if (isLeaseControlError(guardErr)) throw guardErr;
+      }
       throw err;
     }
   } else {
@@ -692,6 +820,7 @@ export const scrapeUrlToNewsroomDraft = async ({
     try {
       const txResult = await runWithOptionalTransaction(async (session) => {
         const sessionOpts = session ? { session } : {};
+        await ensureCanWrite(assertCanWrite, signal);
         const [createdCollected] = await CollectedNews.create(
           [collectedPayload],
           sessionOpts
@@ -699,12 +828,18 @@ export const scrapeUrlToNewsroomDraft = async ({
 
         let createdArticle;
         try {
+          await ensureCanWrite(assertCanWrite, signal);
           [createdArticle] = await Article.create([articlePayload], sessionOpts);
         } catch (articleErr) {
           if (!session) {
-            await CollectedNews.deleteOne({ _id: createdCollected._id }).catch(
-              () => undefined
-            );
+            try {
+              await ensureCanWrite(assertCanWrite, signal);
+              await CollectedNews.deleteOne({ _id: createdCollected._id }).catch(
+                () => undefined
+              );
+            } catch (guardErr) {
+              if (isLeaseControlError(guardErr)) throw guardErr;
+            }
           }
           throw articleErr;
         }
@@ -726,6 +861,8 @@ export const scrapeUrlToNewsroomDraft = async ({
           actorId,
           membershipRole,
           historyId: historyRecord?.id || null,
+          assertCanWrite,
+          signal,
         });
       }
       throw err;
@@ -733,19 +870,24 @@ export const scrapeUrlToNewsroomDraft = async ({
   }
 
   // 9. Link AiGenerationHistory, update source counters, and log append-only EditorialActivity safely.
+  // Every persistence operation is independently lease/abort fenced.
+  await ensureCanWrite(assertCanWrite, signal);
   await linkCompletedAiHistorySafely({
     historyId: historyRecord?.id || null,
     organizationId,
     articleId: persistedArticle._id,
   });
 
-  if (sourceDoc && createdNewCollected) {
+  await ensureCanWrite(assertCanWrite, signal);
+  // RSS collection counters remain independent of runtime website scraping.
+  if (sourceDoc && createdNewCollected && mode !== "scheduled") {
     await NewsSource.updateOne(
       { _id: sourceDoc._id, organization: organizationId },
       { $inc: { totalCollectedCount: 1 } }
     ).catch(() => undefined);
   }
 
+  await ensureCanWrite(assertCanWrite, signal);
   await recordScraperEditorialActivitySafely({
     organization: organizationId,
     actor: actorId,
@@ -753,7 +895,7 @@ export const scrapeUrlToNewsroomDraft = async ({
     action: "scraper.url_extracted",
     toStatus: ARTICLE_STATUSES.DRAFT,
     revisionNumber: 1,
-    summary: `Scraped and created Draft article "${persistedArticle.title.slice(0, 75)}"`,
+    summary: `${mode === "scheduled" ? "Auto-scraped" : "Scraped"} and created Draft article "${persistedArticle.title.slice(0, 75)}"`,
     metadata: {
       collectedNewsId: persistedCollected._id,
       articleId: persistedArticle._id,

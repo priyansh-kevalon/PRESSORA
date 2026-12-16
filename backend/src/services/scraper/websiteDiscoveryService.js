@@ -29,6 +29,12 @@ export const DISCOVERY_LIMITS = Object.freeze({
   DEFAULT_TIMEOUT_MS: 8000,
 });
 
+const clampOptionalDiscoveryLimit = (value, fallback, maximum) => {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(maximum, Math.max(0, parsed));
+};
+
 const EXCLUDED_CONTAINER_SELECTOR = [
   "nav",
   "footer",
@@ -396,6 +402,11 @@ export const discoverWebsiteArticles = async ({
   maxCandidates = DISCOVERY_LIMITS.MAX_CANDIDATE_LINKS,
   timeoutMs = DISCOVERY_LIMITS.DEFAULT_TIMEOUT_MS,
   checkExistingDuplicates = true,
+  // Optional runtime-only budgets; defaults intentionally preserve Batch 3A behavior.
+  useSitemap = true,
+  useHomepage = true,
+  maxSitemapDocuments = DISCOVERY_LIMITS.MAX_SITEMAP_DOCUMENTS,
+  maxHomepagePages = DISCOVERY_LIMITS.MAX_HOMEPAGE_PAGES,
 } = {}) => {
   const { url: validatedBaseUrl } = await resolveSafeExternalTarget(websiteUrl);
   const expectedOrigin = validatedBaseUrl.origin;
@@ -403,6 +414,20 @@ export const discoverWebsiteArticles = async ({
     Math.max(Number.parseInt(maxCandidates, 10) || DISCOVERY_LIMITS.MAX_CANDIDATE_LINKS, 1),
     DISCOVERY_LIMITS.MAX_CANDIDATE_LINKS
   );
+  const effectiveMaxSitemapDocuments = useSitemap
+    ? clampOptionalDiscoveryLimit(
+        maxSitemapDocuments,
+        DISCOVERY_LIMITS.MAX_SITEMAP_DOCUMENTS,
+        DISCOVERY_LIMITS.MAX_SITEMAP_DOCUMENTS
+      )
+    : 0;
+  const effectiveMaxHomepagePages = useHomepage
+    ? clampOptionalDiscoveryLimit(
+        maxHomepagePages,
+        DISCOVERY_LIMITS.MAX_HOMEPAGE_PAGES,
+        DISCOVERY_LIMITS.MAX_HOMEPAGE_PAGES
+      )
+    : 0;
 
   const robotsMeta = await checkRobotsPermission(validatedBaseUrl.toString(), {
     timeoutMs,
@@ -433,10 +458,10 @@ export const discoverWebsiteArticles = async ({
   };
 
   // 1. Fetch & parse up to MAX_SITEMAP_DOCUMENTS exact-origin sitemaps (<= 1 MB each).
-  const initialSitemapQueue = [...(robotsMeta.sitemaps || [])];
+  const initialSitemapQueue = useSitemap ? [...(robotsMeta.sitemaps || [])] : [];
   const fallbackSitemapUrl = `${expectedOrigin}/sitemap.xml`;
   let fallbackQueued = initialSitemapQueue.includes(fallbackSitemapUrl);
-  if (initialSitemapQueue.length === 0) {
+  if (useSitemap && initialSitemapQueue.length === 0) {
     initialSitemapQueue.push(fallbackSitemapUrl);
     fallbackQueued = true;
   }
@@ -448,8 +473,9 @@ export const discoverWebsiteArticles = async ({
   let validSitemapParsed = 0;
 
   while (
+    useSitemap &&
     sitemapQueue.length > 0 &&
-    sitemapsFetched < DISCOVERY_LIMITS.MAX_SITEMAP_DOCUMENTS
+    sitemapsFetched < effectiveMaxSitemapDocuments
   ) {
     const candidateSitemapUrl = sitemapQueue.shift();
     if (!candidateSitemapUrl || visitedSitemaps.has(candidateSitemapUrl)) {
@@ -511,7 +537,7 @@ export const discoverWebsiteArticles = async ({
 
       if (parsedXml.type === "sitemapindex") {
         const remainingBudget =
-          DISCOVERY_LIMITS.MAX_SITEMAP_DOCUMENTS - sitemapsFetched;
+          effectiveMaxSitemapDocuments - sitemapsFetched;
         let acceptedFromIndex = 0;
 
         for (const child of parsedXml.childSitemaps.slice(
@@ -579,10 +605,11 @@ export const discoverWebsiteArticles = async ({
     }
 
     if (
+      useSitemap &&
       sitemapQueue.length === 0 &&
       validSitemapParsed === 0 &&
       !fallbackQueued &&
-      sitemapsFetched < DISCOVERY_LIMITS.MAX_SITEMAP_DOCUMENTS
+      sitemapsFetched < effectiveMaxSitemapDocuments
     ) {
       sitemapQueue.push(fallbackSitemapUrl);
       fallbackQueued = true;
@@ -593,7 +620,7 @@ export const discoverWebsiteArticles = async ({
   let homepageFetched = 0;
   const rssHints = [];
 
-  if (homepageFetched < DISCOVERY_LIMITS.MAX_HOMEPAGE_PAGES) {
+  if (useHomepage && homepageFetched < effectiveMaxHomepagePages) {
     try {
       homepageFetched += 1;
       const { finalUrl, rawText } = await fetchWithRobotsCompliance(
@@ -851,9 +878,9 @@ export const discoverWebsiteArticles = async ({
     websiteUrl: validatedBaseUrl.toString(),
     origin: expectedOrigin,
     limits: {
-      maxSitemapDocuments: DISCOVERY_LIMITS.MAX_SITEMAP_DOCUMENTS,
+      maxSitemapDocuments: effectiveMaxSitemapDocuments,
       maxSitemapBytes: DISCOVERY_LIMITS.MAX_SITEMAP_BYTES,
-      maxHomepagePages: DISCOVERY_LIMITS.MAX_HOMEPAGE_PAGES,
+      maxHomepagePages: effectiveMaxHomepagePages,
       maxCandidateLinks: effectiveMaxCandidates,
     },
     robots: {
