@@ -7,12 +7,14 @@ import {
 import { FETCH_HISTORY_STATUSES } from "../models/NewsFetchHistory.js";
 import {
   NEWS_SOURCE_TYPES,
+  SCRAPE_MODES,
   SOURCE_RELIABILITY_RATINGS,
 } from "../models/NewsSource.js";
 import { handleValidationErrors } from "./validationMiddleware.js";
 
 const SOURCE_TYPES = Object.values(NEWS_SOURCE_TYPES);
 const RELIABILITY_VALUES = Object.values(SOURCE_RELIABILITY_RATINGS);
+const SCRAPE_MODE_VALUES = Object.values(SCRAPE_MODES);
 const VERIFICATION_VALUES = Object.values(COLLECTED_VERIFICATION_STATUSES);
 const DUPLICATE_VALUES = Object.values(COLLECTED_DUPLICATE_STATUSES);
 const IMPORT_STATUS_VALUES = Object.values(COLLECTED_IMPORT_STATUSES);
@@ -27,6 +29,38 @@ export const validateCollectedNewsIdParam = [
   param("id").isMongoId().withMessage("Invalid collected news ID"),
   handleValidationErrors,
 ];
+
+const DISALLOWED_SOURCE_CONTROL_FIELDS = [
+  "isFetching",
+  "fetchLockUntil",
+  "fetchLockOwner",
+  "lastFetchAt",
+  "nextFetchAt",
+  "lastFetchStatus",
+  "lastError",
+  "consecutiveFailures",
+  "successCount",
+  "failureCount",
+  "totalCollectedCount",
+  "isScraping",
+  "scrapeLockUntil",
+  "scrapeLockOwner",
+  "lastScrapeAt",
+  "nextScrapeAt",
+  "lastScrapeStatus",
+  "lastScrapeError",
+  "consecutiveScrapeFailures",
+  "scrapeBackoffUntil",
+];
+
+const rejectInternalSourceControlFields = body().custom((_value, { req }) => {
+  for (const field of DISALLOWED_SOURCE_CONTROL_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) {
+      throw new Error(`${field} cannot be set by clients`);
+    }
+  }
+  return true;
+});
 
 export const validateCreateNewsSource = [
   body("name")
@@ -58,6 +92,73 @@ export const validateCreateNewsSource = [
     .withMessage("Fetch interval must be between 5 and 10080 minutes"),
   body("autoFetchEnabled").optional().isBoolean(),
   body("isActive").optional().isBoolean(),
+  body("scrapingEnabled").optional().isBoolean(),
+  body("scrapeMode")
+    .optional()
+    .isIn(SCRAPE_MODE_VALUES)
+    .withMessage(`Scrape mode must be one of: ${SCRAPE_MODE_VALUES.join(", ")}`),
+  body("scrapeIntervalMinutes")
+    .optional()
+    .isInt({ min: 30, max: 10080 })
+    .withMessage("Scrape interval must be between 30 and 10080 minutes"),
+  body("scrapeMaxPagesPerRun")
+    .optional()
+    .isInt({ min: 1, max: 5 })
+    .withMessage("Scrape max pages per run must be between 1 and 5"),
+  body("scrapeMaxArticleCandidatesPerRun")
+    .optional()
+    .isInt({ min: 1, max: 40 })
+    .withMessage("Scrape max article candidates per run must be between 1 and 40"),
+  body("scrapeUseSitemap").optional().isBoolean(),
+  body("scrapeUseHomepage").optional().isBoolean(),
+  body("scrapeDraftAuthor")
+    .optional({ nullable: true, checkFalsy: true })
+    .isMongoId()
+    .withMessage("Invalid scrape draft author ID"),
+  body("scrapeBackoffBaseMinutes")
+    .optional()
+    .isInt({ min: 1, max: 1440 })
+    .withMessage("Scrape backoff base must be between 1 and 1440 minutes"),
+  body("scrapeBackoffMaxMinutes")
+    .optional()
+    .isInt({ min: 1, max: 10080 })
+    .withMessage("Scrape backoff max must be between 1 and 10080 minutes"),
+  body().custom((_, { req }) => {
+    const baseProvided = Object.prototype.hasOwnProperty.call(req.body || {}, "scrapeBackoffBaseMinutes");
+    const maxProvided = Object.prototype.hasOwnProperty.call(req.body || {}, "scrapeBackoffMaxMinutes");
+    if (baseProvided && maxProvided) {
+      const base = Number(req.body.scrapeBackoffBaseMinutes);
+      const max = Number(req.body.scrapeBackoffMaxMinutes);
+      if (Number.isInteger(base) && Number.isInteger(max) && max < base) {
+        throw new Error("Scrape backoff max must be greater than or equal to the base backoff.");
+      }
+    }
+    return true;
+  }),
+  body("websiteUrl").custom((value, { req }) => {
+    if (req.body?.scrapingEnabled === true || req.body?.scrapingEnabled === "true") {
+      const websiteUrl = String(value || "").trim();
+      if (!websiteUrl) {
+        throw new Error("Website URL is required when website scraping is enabled");
+      }
+    }
+    return true;
+  }),
+  body("scrapeDraftAuthor").custom((value, { req }) => {
+    const enabled = req.body?.scrapingEnabled === true || req.body?.scrapingEnabled === "true";
+    if (enabled && !value) {
+      throw new Error("A designated scrape draft author is required when website scraping is enabled");
+    }
+    return true;
+  }),
+  body("scrapeMode").custom((value, { req }) => {
+    const enabled = req.body?.scrapingEnabled === true || req.body?.scrapingEnabled === "true";
+    if (enabled && String(value || "") === SCRAPE_MODES.DISABLED) {
+      throw new Error("Scrape mode cannot be disabled when website scraping is enabled");
+    }
+    return true;
+  }),
+  rejectInternalSourceControlFields,
   handleValidationErrors,
 ];
 
@@ -88,6 +189,74 @@ export const validateUpdateNewsSource = [
     .withMessage("Fetch interval must be between 5 and 10080 minutes"),
   body("autoFetchEnabled").optional().isBoolean(),
   body("isActive").optional().isBoolean(),
+  body("scrapingEnabled").optional().isBoolean(),
+  body("scrapeMode")
+    .optional()
+    .isIn(SCRAPE_MODE_VALUES)
+    .withMessage(`Scrape mode must be one of: ${SCRAPE_MODE_VALUES.join(", ")}`),
+  body("scrapeIntervalMinutes")
+    .optional()
+    .isInt({ min: 30, max: 10080 })
+    .withMessage("Scrape interval must be between 30 and 10080 minutes"),
+  body("scrapeMaxPagesPerRun")
+    .optional()
+    .isInt({ min: 1, max: 5 })
+    .withMessage("Scrape max pages per run must be between 1 and 5"),
+  body("scrapeMaxArticleCandidatesPerRun")
+    .optional()
+    .isInt({ min: 1, max: 40 })
+    .withMessage("Scrape max article candidates per run must be between 1 and 40"),
+  body("scrapeUseSitemap").optional().isBoolean(),
+  body("scrapeUseHomepage").optional().isBoolean(),
+  body("scrapeDraftAuthor")
+    .optional({ nullable: true, checkFalsy: true })
+    .isMongoId()
+    .withMessage("Invalid scrape draft author ID"),
+  body("scrapeBackoffBaseMinutes")
+    .optional()
+    .isInt({ min: 1, max: 1440 })
+    .withMessage("Scrape backoff base must be between 1 and 1440 minutes"),
+  body("scrapeBackoffMaxMinutes")
+    .optional()
+    .isInt({ min: 1, max: 10080 })
+    .withMessage("Scrape backoff max must be between 1 and 10080 minutes"),
+  body().custom((_, { req }) => {
+    const baseProvided = Object.prototype.hasOwnProperty.call(req.body || {}, "scrapeBackoffBaseMinutes");
+    const maxProvided = Object.prototype.hasOwnProperty.call(req.body || {}, "scrapeBackoffMaxMinutes");
+    if (baseProvided && maxProvided) {
+      const base = Number(req.body.scrapeBackoffBaseMinutes);
+      const max = Number(req.body.scrapeBackoffMaxMinutes);
+      if (Number.isInteger(base) && Number.isInteger(max) && max < base) {
+        throw new Error("Scrape backoff max must be greater than or equal to the base backoff.");
+      }
+    }
+    return true;
+  }),
+  body("websiteUrl").custom((value, { req }) => {
+    const enabled = req.body?.scrapingEnabled;
+    if ((enabled === true || enabled === "true") && Object.prototype.hasOwnProperty.call(req.body || {}, "websiteUrl")) {
+      const websiteUrl = String(value || "").trim();
+      if (!websiteUrl) {
+        throw new Error("Website URL is required when website scraping is enabled");
+      }
+    }
+    return true;
+  }),
+  body("scrapeDraftAuthor").custom((value, { req }) => {
+    const enabled = req.body?.scrapingEnabled;
+    if ((enabled === true || enabled === "true") && Object.prototype.hasOwnProperty.call(req.body || {}, "scrapeDraftAuthor") && !value) {
+      throw new Error("A designated scrape draft author is required when website scraping is enabled");
+    }
+    return true;
+  }),
+  body("scrapeMode").custom((value, { req }) => {
+    const enabled = req.body?.scrapingEnabled === true || req.body?.scrapingEnabled === "true";
+    if (enabled && String(value || "") === SCRAPE_MODES.DISABLED) {
+      throw new Error("Scrape mode cannot be disabled when website scraping is enabled");
+    }
+    return true;
+  }),
+  rejectInternalSourceControlFields,
   handleValidationErrors,
 ];
 

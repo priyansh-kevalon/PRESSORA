@@ -23,6 +23,11 @@ export const SOURCE_FETCH_STATUSES = Object.freeze({
   FAILED: "failed",
 });
 
+export const SCRAPE_MODES = Object.freeze({
+  DISABLED: "disabled",
+  WEBSITE_DISCOVERY: "website_discovery",
+});
+
 const locationSchema = new mongoose.Schema(
   {
     country: { type: String, default: "", trim: true, maxlength: 80 },
@@ -191,6 +196,105 @@ const newsSourceSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    // Batch 3B (config only): website-scraping controls. No runtime scraper/scheduler in 3B.
+    scrapingEnabled: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    scrapeMode: {
+      type: String,
+      enum: Object.values(SCRAPE_MODES),
+      default: SCRAPE_MODES.DISABLED,
+    },
+    scrapeIntervalMinutes: {
+      type: Number,
+      default: 360,
+      min: [30, "Scrape interval must be at least 30 minutes"],
+      max: [10080, "Scrape interval cannot exceed 7 days"],
+    },
+    scrapeMaxPagesPerRun: {
+      type: Number,
+      default: 1,
+      min: [1, "Scrape max pages per run must be at least 1"],
+      max: [5, "Scrape max pages per run cannot exceed 5"],
+    },
+    scrapeMaxArticleCandidatesPerRun: {
+      type: Number,
+      default: 20,
+      min: [1, "Scrape max article candidates must be at least 1"],
+      max: [40, "Scrape max article candidates cannot exceed 40"],
+    },
+    scrapeUseSitemap: {
+      type: Boolean,
+      default: true,
+    },
+    scrapeUseHomepage: {
+      type: Boolean,
+      default: true,
+    },
+    scrapeDraftAuthor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+    lastScrapeAt: {
+      type: Date,
+      default: null,
+    },
+    nextScrapeAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    lastScrapeStatus: {
+      type: String,
+      enum: Object.values(SOURCE_FETCH_STATUSES),
+      default: SOURCE_FETCH_STATUSES.IDLE,
+    },
+    lastScrapeError: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [600, "Last scrape error cannot exceed 600 characters"],
+    },
+    consecutiveScrapeFailures: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    // Capped exponential backoff config for Batch 3C (config/state only in 3B).
+    scrapeBackoffBaseMinutes: {
+      type: Number,
+      default: 30,
+      min: [1, "Scrape backoff base must be at least 1 minute"],
+      max: [1440, "Scrape backoff base cannot exceed 1440 minutes"],
+    },
+    scrapeBackoffMaxMinutes: {
+      type: Number,
+      default: 1440,
+      min: [1, "Scrape backoff max must be at least 1 minute"],
+      max: [10080, "Scrape backoff max cannot exceed 7 days"],
+    },
+    scrapeBackoffUntil: {
+      type: Date,
+      default: null,
+    },
+    // Independent scrape lease (must not collide with RSS fetch lease fields).
+    isScraping: {
+      type: Boolean,
+      default: false,
+    },
+    scrapeLockUntil: {
+      type: Date,
+      default: null,
+    },
+    scrapeLockOwner: {
+      type: String,
+      default: "",
+      trim: true,
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -208,6 +312,7 @@ const newsSourceSchema = new mongoose.Schema(
       transform: (_doc, ret) => {
         delete ret.__v;
         delete ret.fetchLockOwner;
+        delete ret.scrapeLockOwner;
         return ret;
       },
     },
@@ -225,6 +330,12 @@ newsSourceSchema.index(
   }
 );
 newsSourceSchema.index({ isActive: 1, autoFetchEnabled: 1, nextFetchAt: 1 });
+newsSourceSchema.index({
+  isActive: 1,
+  scrapingEnabled: 1,
+  nextScrapeAt: 1,
+  isScraping: 1,
+});
 
 const NewsSource = mongoose.model("NewsSource", newsSourceSchema);
 

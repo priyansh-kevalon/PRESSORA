@@ -7,8 +7,14 @@ import NewsFetchHistory, {
 } from "../../models/NewsFetchHistory.js";
 import NewsSource, {
   NEWS_SOURCE_TYPES,
+  SCRAPE_MODES,
+  SOURCE_FETCH_STATUSES,
   SOURCE_RELIABILITY_RATINGS,
 } from "../../models/NewsSource.js";
+import OrganizationMembership, {
+  MEMBERSHIP_STATUSES,
+} from "../../models/OrganizationMembership.js";
+import User, { USER_ROLES } from "../../models/User.js";
 import ApiError from "../../utils/ApiError.js";
 import { buildSafeRegexFilter } from "../../utils/regexHelper.js";
 import { assertSafeExternalUrl } from "../ai/urlFetcher.js";
@@ -33,6 +39,224 @@ const sanitizeLocation = (location = {}) => ({
       .filter(Boolean)
       .join(", "),
 });
+
+const parseBoolean = (value, fallback) => {
+  if (value === undefined) return fallback;
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return Boolean(value);
+};
+
+const parseBoundedInt = (value, { fallback, min, max, fieldName = "Value" }) => {
+  if (value === undefined || value === null || value === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed)) {
+    throw new ApiError(400, `${fieldName} must be an integer.`);
+  }
+  if (parsed < min || parsed > max) {
+    throw new ApiError(400, `${fieldName} must be between ${min} and ${max}.`);
+  }
+  return parsed;
+};
+
+const ALLOWED_SCRAPE_AUTHOR_ROLES = new Set([USER_ROLES.ADMIN, USER_ROLES.EDITOR]);
+
+const normalizeScrapeMode = (value, fallback = SCRAPE_MODES.DISABLED) => {
+  const raw = value === undefined || value === null ? "" : String(value).trim().toLowerCase();
+  if (!raw) return fallback;
+  if (!Object.values(SCRAPE_MODES).includes(raw)) {
+    throw new ApiError(400, `Scrape mode must be one of: ${Object.values(SCRAPE_MODES).join(", ")}`);
+  }
+  return raw;
+};
+
+const resolveScrapeDraftAuthor = async ({ organizationId, authorId }) => {
+  const normalizedAuthorId = String(authorId || "").trim();
+  if (!normalizedAuthorId) {
+    throw new ApiError(400, "A designated scrape draft author is required when website scraping is enabled.");
+  }
+
+  const user = await User.findById(normalizedAuthorId).select("_id isActive");
+  if (!user) {
+    throw new ApiError(400, "Designated scrape draft author was not found.");
+  }
+  if (user.isActive === false) {
+    throw new ApiError(400, "Designated scrape draft author must be an active user.");
+  }
+
+  const membership = await OrganizationMembership.findOne({
+    organization: organizationId,
+    user: user._id,
+  }).select("role status");
+  if (!membership) {
+    throw new ApiError(400, "Designated scrape draft author must be a member of this organization.");
+  }
+  if (membership.status !== MEMBERSHIP_STATUSES.ACTIVE) {
+    throw new ApiError(400, "Designated scrape draft author must have an active organization membership.");
+  }
+  if (!ALLOWED_SCRAPE_AUTHOR_ROLES.has(membership.role)) {
+    throw new ApiError(400, "Designated scrape draft author must be an active Admin or Editor in this organization.");
+  }
+
+  return user._id;
+};
+
+const buildScrapeConfig = async ({
+  organizationId,
+  payload,
+  existing = null,
+}) => {
+  const existingEnabled = Boolean(existing?.scrapingEnabled);
+  const scrapingEnabled = parseBoolean(payload.scrapingEnabled, existingEnabled);
+  const existingMode = normalizeScrapeMode(existing?.scrapeMode, SCRAPE_MODES.DISABLED);
+  let scrapeMode = normalizeScrapeMode(payload.scrapeMode, existingMode);
+
+  if (scrapingEnabled && scrapeMode === SCRAPE_MODES.DISABLED) {
+    if (payload.scrapeMode !== undefined) {
+      throw new ApiError(400, "Scrape mode cannot be disabled when website scraping is enabled.");
+    }
+    scrapeMode = SCRAPE_MODES.WEBSITE_DISCOVERY;
+  }
+  if (!scrapingEnabled) {
+    // Batch 3B hardening: disabled sources always persist a disabled mode.
+    scrapeMode = SCRAPE_MODES.DISABLED;
+  }
+
+  const websiteUrl = String(
+    payload.websiteUrl !== undefined ? payload.websiteUrl : existing?.websiteUrl || ""
+  ).trim();
+  if (scrapingEnabled && !websiteUrl) {
+    throw new ApiError(400, "Website URL is required when website scraping is enabled.");
+  }
+
+  const scrapeDraftAuthorInput =
+    payload.scrapeDraftAuthor !== undefined
+      ? payload.scrapeDraftAuthor
+      : existing?.scrapeDraftAuthor || null;
+
+  let scrapeDraftAuthor = null;
+  if (scrapingEnabled) {
+    scrapeDraftAuthor = await resolveScrapeDraftAuthor({
+      organizationId,
+      authorId: scrapeDraftAuthorInput,
+    });
+  } else if (scrapeDraftAuthorInput) {
+    // If disabled but author provided, validate it to prevent storing invalid cross-org IDs.
+    scrapeDraftAuthor = await resolveScrapeDraftAuthor({
+      organizationId,
+      authorId: scrapeDraftAuthorInput,
+    });
+  } else {
+    scrapeDraftAuthor = existing?.scrapeDraftAuthor || null;
+  }
+
+  const scrapeIntervalMinutes = parseBoundedInt(payload.scrapeIntervalMinutes, {
+    fallback: Number(existing?.scrapeIntervalMinutes) || 360,
+    min: 30,
+    max: 10080,
+    fieldName: "Scrape interval",
+  });
+  const scrapeMaxPagesPerRun = parseBoundedInt(payload.scrapeMaxPagesPerRun, {
+    fallback: Number(existing?.scrapeMaxPagesPerRun) || 1,
+    min: 1,
+    max: 5,
+    fieldName: "Scrape max pages per run",
+  });
+  const scrapeMaxArticleCandidatesPerRun = parseBoundedInt(
+    payload.scrapeMaxArticleCandidatesPerRun,
+    {
+      fallback: Number(existing?.scrapeMaxArticleCandidatesPerRun) || 20,
+      min: 1,
+      max: 40,
+      fieldName: "Scrape max article candidates per run",
+    }
+  );
+  const scrapeUseSitemap = parseBoolean(payload.scrapeUseSitemap, existing?.scrapeUseSitemap ?? true);
+  const scrapeUseHomepage = parseBoolean(payload.scrapeUseHomepage, existing?.scrapeUseHomepage ?? true);
+  const scrapeBackoffBaseMinutes = parseBoundedInt(payload.scrapeBackoffBaseMinutes, {
+    fallback: Number(existing?.scrapeBackoffBaseMinutes) || 30,
+    min: 1,
+    max: 1440,
+    fieldName: "Scrape backoff base",
+  });
+  const scrapeBackoffMaxMinutes = parseBoundedInt(payload.scrapeBackoffMaxMinutes, {
+    fallback: Number(existing?.scrapeBackoffMaxMinutes) || 1440,
+    min: 1,
+    max: 10080,
+    fieldName: "Scrape backoff max",
+  });
+  if (scrapeBackoffMaxMinutes < scrapeBackoffBaseMinutes) {
+    throw new ApiError(400, "Scrape backoff max must be greater than or equal to the base backoff.");
+  }
+
+  const wasEnabled = existingEnabled;
+  const now = new Date();
+  const relevantConfigChanged =
+    !existing ||
+    scrapingEnabled !== existingEnabled ||
+    scrapeMode !== existingMode ||
+    (payload.websiteUrl !== undefined && websiteUrl !== String(existing?.websiteUrl || "").trim()) ||
+    (payload.scrapeDraftAuthor !== undefined &&
+      String(scrapeDraftAuthor || "") !== String(existing?.scrapeDraftAuthor || "")) ||
+    payload.scrapeIntervalMinutes !== undefined ||
+    payload.scrapeMaxPagesPerRun !== undefined ||
+    payload.scrapeMaxArticleCandidatesPerRun !== undefined ||
+    payload.scrapeUseSitemap !== undefined ||
+    payload.scrapeUseHomepage !== undefined ||
+    payload.scrapeBackoffBaseMinutes !== undefined ||
+    payload.scrapeBackoffMaxMinutes !== undefined;
+
+  let nextScrapeAt = existing?.nextScrapeAt ?? null;
+  let lastScrapeStatus = existing?.lastScrapeStatus || SOURCE_FETCH_STATUSES.IDLE;
+  let lastScrapeError = existing?.lastScrapeError || "";
+  let consecutiveScrapeFailures = Number(existing?.consecutiveScrapeFailures || 0);
+  let scrapeBackoffUntil = existing?.scrapeBackoffUntil ?? null;
+
+  if (scrapingEnabled) {
+    if (!wasEnabled || !nextScrapeAt) {
+      nextScrapeAt = now;
+    }
+    if (!wasEnabled) {
+      lastScrapeStatus = SOURCE_FETCH_STATUSES.IDLE;
+      lastScrapeError = "";
+      consecutiveScrapeFailures = 0;
+      scrapeBackoffUntil = null;
+    } else if (relevantConfigChanged) {
+      // Safe reset on relevant config changes; keeps state predictable for Batch 3C.
+      consecutiveScrapeFailures = 0;
+      scrapeBackoffUntil = null;
+      if (lastScrapeStatus === SOURCE_FETCH_STATUSES.FAILED) {
+        lastScrapeStatus = SOURCE_FETCH_STATUSES.IDLE;
+        lastScrapeError = "";
+      }
+    }
+  } else {
+    nextScrapeAt = null;
+    lastScrapeStatus = SOURCE_FETCH_STATUSES.IDLE;
+    lastScrapeError = "";
+    consecutiveScrapeFailures = 0;
+    scrapeBackoffUntil = null;
+  }
+
+  return {
+    scrapingEnabled,
+    scrapeMode,
+    scrapeIntervalMinutes,
+    scrapeMaxPagesPerRun,
+    scrapeMaxArticleCandidatesPerRun,
+    scrapeUseSitemap,
+    scrapeUseHomepage,
+    scrapeDraftAuthor,
+    nextScrapeAt,
+    lastScrapeStatus,
+    lastScrapeError,
+    consecutiveScrapeFailures,
+    scrapeBackoffBaseMinutes,
+    scrapeBackoffMaxMinutes,
+    scrapeBackoffUntil,
+  };
+};
 
 export const getNewsSourcesStats = async (organizationId) => {
   const [
@@ -239,6 +463,12 @@ export const createNewsSource = async ({ organizationId, actorId, payload }) => 
     10080
   );
 
+  const scrapeConfig = await buildScrapeConfig({
+    organizationId,
+    payload: { ...payload, websiteUrl: rawWebsiteUrl },
+    existing: null,
+  });
+
   // RSS/external sources start as "pending" reliability until explicitly reviewed by an Editor/Admin.
   const source = await NewsSource.create({
     organization: organizationId,
@@ -261,6 +491,7 @@ export const createNewsSource = async ({ organizationId, actorId, payload }) => 
         : Boolean(rawFeedUrl),
     fetchIntervalMinutes,
     nextFetchAt: new Date(),
+    ...scrapeConfig,
     createdBy: actorId,
   });
 
@@ -361,6 +592,17 @@ export const updateNewsSource = async ({
       10080
     );
   }
+
+  const scrapeConfig = await buildScrapeConfig({
+    organizationId,
+    payload: {
+      ...payload,
+      // Use the normalized/effective website URL so validation reflects final state.
+      websiteUrl: source.websiteUrl,
+    },
+    existing: source,
+  });
+  Object.assign(source, scrapeConfig);
 
   source.updatedBy = actorId;
   await source.save();
