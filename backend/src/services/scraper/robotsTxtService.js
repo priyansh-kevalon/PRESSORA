@@ -20,6 +20,8 @@ const MAX_CACHE_ENTRIES = 500;
 const MAX_ROBOTS_BYTES = 128 * 1024;
 const DEFAULT_ROBOTS_TIMEOUT_MS = 5000;
 const MAX_CRAWL_DELAY_MS = 60000;
+const MAX_ROBOTS_SITEMAPS = 10;
+const MAX_SITEMAP_URL_LENGTH = 2000;
 
 const robotsCache = new Map();
 const inFlightRobots = new Map();
@@ -138,8 +140,46 @@ const getOrLoadRobotsRules = async (origin, timeoutMs) => {
   return pending;
 };
 
+const sanitizeExactOriginSitemaps = async (rawSitemaps = [], expectedOrigin = "") => {
+  if (!Array.isArray(rawSitemaps) || !expectedOrigin) {
+    return [];
+  }
+
+  const seen = new Set();
+  const sanitized = [];
+
+  for (const rawCandidate of rawSitemaps.slice(0, 25)) {
+    const trimmed = String(rawCandidate || "").trim();
+    if (!trimmed || trimmed.length > MAX_SITEMAP_URL_LENGTH) {
+      continue;
+    }
+
+    try {
+      const { url: parsed } = await resolveSafeExternalTarget(trimmed);
+      if (parsed.origin !== expectedOrigin) {
+        continue;
+      }
+      parsed.hash = "";
+      const cleanUrl = parsed.toString();
+      if (cleanUrl.length > MAX_SITEMAP_URL_LENGTH || seen.has(cleanUrl)) {
+        continue;
+      }
+      seen.add(cleanUrl);
+      sanitized.push(cleanUrl);
+      if (sanitized.length >= MAX_ROBOTS_SITEMAPS) {
+        break;
+      }
+    } catch {
+      // Ignore malformed, off-origin, credentialed, private-IP, or non-standard-port sitemap URLs.
+    }
+  }
+
+  return sanitized;
+};
+
 /**
- * Checks robots.txt permission and crawl-delay for a validated external URL.
+ * Checks robots.txt permission, crawl-delay, and SSRF-validated exact-origin
+ * sitemap directives for a validated external URL.
  */
 export const checkRobotsPermission = async (
   rawUrl,
@@ -157,6 +197,7 @@ export const checkRobotsPermission = async (
       crawlDelayMs: 0,
       robotsUrl: entry.robotsUrl,
       status: entry.status,
+      sitemaps: [],
     };
   }
 
@@ -166,6 +207,7 @@ export const checkRobotsPermission = async (
       crawlDelayMs: 0,
       robotsUrl: entry.robotsUrl,
       status: entry.status,
+      sitemaps: [],
       errorCode:
         entry.status === "access_restricted"
           ? ROBOTS_ERROR_CODES.DISALLOWED
@@ -179,12 +221,18 @@ export const checkRobotsPermission = async (
     Number.isFinite(rawCrawlDelay) && rawCrawlDelay > 0
       ? Math.min(Math.round(rawCrawlDelay * 1000), MAX_CRAWL_DELAY_MS)
       : 0;
+  const rawSitemaps =
+    typeof entry.parser.getSitemaps === "function"
+      ? entry.parser.getSitemaps()
+      : [];
+  const sitemaps = await sanitizeExactOriginSitemaps(rawSitemaps, origin);
 
   return {
     allowed: decision !== false,
     crawlDelayMs,
     robotsUrl: entry.robotsUrl,
     status: entry.status,
+    sitemaps,
   };
 };
 
@@ -219,8 +267,27 @@ export const fetchWithRobotsCompliance = async (
     allowedContentTypes = ["text/html", "text/plain"],
     userAgent = SCRAPER_USER_AGENT,
     robotsTimeoutMs = DEFAULT_ROBOTS_TIMEOUT_MS,
+    allowedOrigin = "",
+    onRedirect = null,
   } = {}
 ) => {
+  if (allowedOrigin) {
+    let initialOrigin = "";
+    try {
+      initialOrigin = new URL(rawUrl).origin;
+    } catch {
+      initialOrigin = "";
+    }
+    if (!initialOrigin || initialOrigin !== allowedOrigin) {
+      const originErr = new ApiError(
+        400,
+        `Target URL origin (${initialOrigin || "invalid"}) does not match allowed origin (${allowedOrigin}).`
+      );
+      originErr.errorCode = "DISCOVERY_OFF_ORIGIN";
+      throw originErr;
+    }
+  }
+
   let latestRobots = await assertRobotsAllowed(rawUrl, {
     timeoutMs: robotsTimeoutMs,
     userAgent,
@@ -232,11 +299,27 @@ export const fetchWithRobotsCompliance = async (
     ...(maxBytes !== undefined ? { maxBytes } : {}),
     allowedContentTypes,
     userAgent,
-    onRedirect: async ({ toUrl }) => {
-      latestRobots = await assertRobotsAllowed(toUrl, {
+    onRedirect: async (redirectInfo) => {
+      if (allowedOrigin && redirectInfo.toOrigin !== allowedOrigin) {
+        const redirectErr = new ApiError(
+          400,
+          `Redirect target origin (${redirectInfo.toOrigin}) does not match allowed origin (${allowedOrigin}).`
+        );
+        redirectErr.errorCode = "DISCOVERY_OFF_ORIGIN_REDIRECT";
+        throw redirectErr;
+      }
+
+      latestRobots = await assertRobotsAllowed(redirectInfo.toUrl, {
         timeoutMs: robotsTimeoutMs,
         userAgent,
       });
+
+      if (typeof onRedirect === "function") {
+        await onRedirect({
+          ...redirectInfo,
+          robots: latestRobots,
+        });
+      }
     },
   });
 
