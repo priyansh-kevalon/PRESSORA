@@ -20,7 +20,9 @@
   ],
   "license": "ISC",
   "dependencies": {
+    "@mozilla/readability": "^0.6.0",
     "bcrypt": "^6.0.0",
+    "cheerio": "^1.2.0",
     "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -30,10 +32,12 @@
     "express-validator": "^7.3.2",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.3",
+    "linkedom": "^0.18.15",
     "mongoose": "^8.9.5",
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
     "nodemailer": "^10.6.2",
+    "robots-parser": "^3.1.2",
     "rss-parser": "^3.13.0"
   },
   "devDependencies": {
