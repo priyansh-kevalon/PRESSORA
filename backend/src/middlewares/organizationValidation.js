@@ -2,7 +2,7 @@ import { body, param } from "express-validator";
 import { handleValidationErrors } from "./validationMiddleware.js";
 import { ORGANIZATION_STATUSES } from "../models/Organization.js";
 import { MEMBERSHIP_STATUSES } from "../models/OrganizationMembership.js";
-import { USER_ROLES } from "../models/User.js";
+import { ASSIGNABLE_ORG_ROLES } from "../config/roles.js";
 import { ARTICLE_STATUSES } from "../models/Article.js";
 
 const STRONG_PASSWORD_REGEX =
@@ -42,13 +42,37 @@ export const validateUpdateOrganization = [
     .isLength({ max: 500 })
     .withMessage("Logo URL cannot exceed 500 characters"),
   body("status")
-    .optional()
-    .isIn(Object.values(ORGANIZATION_STATUSES))
-    .withMessage("Invalid organization status"),
+    .not()
+    .exists()
+    .withMessage("Organization status must be changed through the owner-only status action"),
   body("editorialPolicy.requireVerificationSignOffForApproval")
     .optional()
     .isBoolean()
     .withMessage("requireVerificationSignOffForApproval must be boolean"),
+  handleValidationErrors,
+];
+
+export const validateUpdateOrganizationStatus = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  body("status")
+    .isIn([ORGANIZATION_STATUSES.ACTIVE, ORGANIZATION_STATUSES.SUSPENDED])
+    .withMessage("Status must be active or suspended"),
+  handleValidationErrors,
+];
+
+export const validateTransferOrganizationOwnership = [
+  param("id").isMongoId().withMessage("Invalid organization ID"),
+  body("targetMembershipId")
+    .isMongoId()
+    .withMessage("Select a valid organization Admin"),
+  body("currentPassword")
+    .isString()
+    .notEmpty()
+    .isLength({ max: 128 })
+    .withMessage("Current password is required"),
+  body("confirmation")
+    .equals("TRANSFER OWNERSHIP")
+    .withMessage("Enter TRANSFER OWNERSHIP to confirm this action"),
   handleValidationErrors,
 ];
 
@@ -63,8 +87,8 @@ export const validateAddMember = [
     .normalizeEmail(),
   body("role")
     .optional()
-    .isIn(Object.values(USER_ROLES))
-    .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+    .isIn(ASSIGNABLE_ORG_ROLES)
+    .withMessage(`Role must be one of: ${ASSIGNABLE_ORG_ROLES.join(", ")}`),
   body("status")
     .optional()
     .isIn([MEMBERSHIP_STATUSES.ACTIVE, MEMBERSHIP_STATUSES.SUSPENDED])
@@ -83,8 +107,8 @@ export const validateUpdateMember = [
   param("membershipId").isMongoId().withMessage("Invalid membership ID"),
   body("role")
     .optional()
-    .isIn(Object.values(USER_ROLES))
-    .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+    .isIn(ASSIGNABLE_ORG_ROLES)
+    .withMessage(`Role must be one of: ${ASSIGNABLE_ORG_ROLES.join(", ")}`),
   body("status")
     .optional()
     .isIn([MEMBERSHIP_STATUSES.ACTIVE, MEMBERSHIP_STATUSES.SUSPENDED])
@@ -108,8 +132,8 @@ export const validateCreateInvitation = [
     .normalizeEmail(),
   body("role")
     .optional()
-    .isIn(Object.values(USER_ROLES))
-    .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+    .isIn(ASSIGNABLE_ORG_ROLES)
+    .withMessage(`Role must be one of: ${ASSIGNABLE_ORG_ROLES.join(", ")}`),
   handleValidationErrors,
 ];
 

@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { USER_ROLES } from "./User.js";
+import { ORG_MEMBERSHIP_ROLES, USER_ROLES } from "../config/roles.js";
 
 export const MEMBERSHIP_STATUSES = Object.freeze({
   ACTIVE: "active",
@@ -23,7 +23,7 @@ const organizationMembershipSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: Object.values(USER_ROLES),
+      enum: ORG_MEMBERSHIP_ROLES,
       default: USER_ROLES.JOURNALIST,
       required: true,
     },

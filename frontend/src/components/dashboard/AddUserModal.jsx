@@ -4,8 +4,9 @@ import {
   addOrganizationMember,
   createOrganizationInvitation,
 } from "../../services/organizationService.js";
+import { getRoleLabel, ORG_ROLES } from "../../config/roles.js";
 
-const ROLES = ["Journalist", "Editor", "Admin"];
+const ROLES = ORG_ROLES;
 
 const AddUserModal = ({
   open,
@@ -236,7 +237,7 @@ const AddUserModal = ({
               >
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {r}
+                    {getRoleLabel(r)}
                   </option>
                 ))}
               </select>

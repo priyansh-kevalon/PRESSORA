@@ -22,6 +22,7 @@ import MemberDetailDrawer from "../components/dashboard/MemberDetailDrawer.jsx";
 import ActivityTimeline from "../components/dashboard/ActivityTimeline.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 import { useOrganization } from "../hooks/useOrganization.js";
+import { getRoleLabel, ORG_ROLES } from "../config/roles.js";
 import {
   cancelOrganizationInvitation,
   fetchManagedMembers,
@@ -33,7 +34,7 @@ import {
 } from "../services/organizationService.js";
 import { fetchDashboardActivity } from "../services/dashboardService.js";
 
-const ROLES = ["Journalist", "Editor", "Admin"];
+const ROLES = ORG_ROLES;
 
 const UserManagementPage = () => {
   const { user: currentUser } = useAuth();
@@ -503,7 +504,7 @@ const UserManagementPage = () => {
                 <option value="">All Roles</option>
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {r}
+                    {getRoleLabel(r)}
                   </option>
                 ))}
               </select>
@@ -604,6 +605,7 @@ const UserManagementPage = () => {
                                   {member.user.isEmailVerified
                                     ? "Verified"
                                     : "Unverified"}
+                                  {member.isOrganizationOwner ? " · Organization owner" : ""}
                                 </p>
                               </div>
                             </div>
@@ -618,14 +620,15 @@ const UserManagementPage = () => {
                             <select
                               aria-label={`Role for ${member.user.fullName}`}
                               value={member.role}
+                              disabled={member.isOrganizationOwner}
                               onChange={(e) =>
                                 handleRoleChange(member, e.target.value)
                               }
-                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-[#0B132B]"
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-[#0B132B] disabled:bg-slate-100 disabled:opacity-70"
                             >
                               {ROLES.map((r) => (
                                 <option key={r} value={r}>
-                                  {r}
+                                  {getRoleLabel(r)}
                                 </option>
                               ))}
                             </select>
@@ -686,7 +689,8 @@ const UserManagementPage = () => {
                                     ? `Suspend ${member.user.fullName}`
                                     : `Reactivate ${member.user.fullName}`
                                 }
-                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-amber-50 hover:text-amber-800"
+                                disabled={member.isOrganizationOwner}
+                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-amber-50 hover:text-amber-800 disabled:cursor-not-allowed disabled:opacity-40"
                               >
                                 {member.status === "active" ? (
                                   <Ban className="h-3.5 w-3.5" />
@@ -694,7 +698,7 @@ const UserManagementPage = () => {
                                   <UserCheck className="h-3.5 w-3.5" />
                                 )}
                               </button>
-                              {!isSelf && (
+                              {!isSelf && !member.isOrganizationOwner && (
                                 <button
                                   type="button"
                                   onClick={() => openRemoveConfirm(member)}

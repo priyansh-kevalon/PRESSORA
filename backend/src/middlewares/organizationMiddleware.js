@@ -1,6 +1,10 @@
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { roleHasPermission } from "../config/permissions.js";
+import Organization, { ORGANIZATION_STATUSES } from "../models/Organization.js";
+import OrganizationMembership, {
+  MEMBERSHIP_STATUSES,
+} from "../models/OrganizationMembership.js";
 import {
   resolveDefaultOrganizationForUser,
   validateOrganizationAccess,
@@ -76,6 +80,52 @@ export const authorizeOrganizationRoles = (...allowedRoles) => (req, _res, next)
 
   return next();
 };
+
+export const requireOrganizationOwner = (req, _res, next) => {
+  if (
+    !req.organization ||
+    !req.user ||
+    req.organization.owner?.toString() !== req.user._id.toString()
+  ) {
+    return next(new ApiError(403, "Only the organization owner can perform this action."));
+  }
+
+  return next();
+};
+
+export const requireOrganizationOwnerStatusAccess = asyncHandler(
+  async (req, _res, next) => {
+    if (!req.user) {
+      throw new ApiError(401, "Authentication required.");
+    }
+
+    const organization = await Organization.findById(req.params.id);
+    if (
+      !organization ||
+      organization.status === ORGANIZATION_STATUSES.ARCHIVED
+    ) {
+      throw new ApiError(404, "Organization not found.");
+    }
+
+    if (organization.owner?.toString() !== req.user._id.toString()) {
+      throw new ApiError(403, "Only the organization owner can change its status.");
+    }
+
+    const membership = await OrganizationMembership.findOne({
+      user: req.user._id,
+      organization: organization._id,
+      status: MEMBERSHIP_STATUSES.ACTIVE,
+    });
+
+    if (!membership) {
+      throw new ApiError(403, "Active organization membership is required.");
+    }
+
+    req.organization = organization;
+    req.membership = membership;
+    return next();
+  }
+);
 
 /**
  * Enforces centralized fine-grained organization permissions on the backend.

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   addOrganizationMember,
+  changeOrganizationStatus,
   cancelInvitation,
   createInvitation,
   createOrganization,
@@ -14,12 +15,15 @@ import {
   resendInvitation,
   updateOrganization,
   updateOrganizationMember,
+  transferOwnership,
 } from "../controllers/organizationController.js";
 import { PERMISSIONS } from "../config/permissions.js";
 import { protect } from "../middlewares/authMiddleware.js";
 import { verifyCsrf } from "../middlewares/csrfMiddleware.js";
 import {
   authorizeOrganizationPermissions,
+  requireOrganizationOwner,
+  requireOrganizationOwnerStatusAccess,
   requireOrganization,
 } from "../middlewares/organizationMiddleware.js";
 import {
@@ -30,6 +34,8 @@ import {
   validateMemberIdParam,
   validateUpdateMember,
   validateUpdateOrganization,
+  validateUpdateOrganizationStatus,
+  validateTransferOrganizationOwnership,
 } from "../middlewares/organizationValidation.js";
 
 const router = Router();
@@ -48,6 +54,21 @@ router.patch(
   authorizeOrganizationPermissions(PERMISSIONS.ORG_SETTINGS_MANAGE),
   validateUpdateOrganization,
   updateOrganization
+);
+router.patch(
+  "/:id/status",
+  verifyCsrf,
+  validateUpdateOrganizationStatus,
+  requireOrganizationOwnerStatusAccess,
+  changeOrganizationStatus
+);
+router.post(
+  "/:id/ownership",
+  verifyCsrf,
+  requireOrganization(),
+  requireOrganizationOwner,
+  validateTransferOrganizationOwnership,
+  transferOwnership
 );
 
 router.get(

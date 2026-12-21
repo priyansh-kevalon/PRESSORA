@@ -65,6 +65,7 @@ export const OrganizationProvider = ({ children }) => {
     if (createdOrg) {
       const enriched = {
         ...createdOrg,
+        isOwner: membership?.isOwner === true,
         membershipRole: membership?.role || "Admin",
         membershipStatus: membership?.status || "active",
         membershipId: membership?.id,

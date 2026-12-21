@@ -10,7 +10,9 @@ import {
   listOrganizationsForUser,
   removeMemberFromOrganization,
   updateOrganizationDetails,
+  updateOrganizationStatus,
   updateOrganizationMemberRole,
+  transferOrganizationOwnership,
 } from "../services/organizationService.js";
 import {
   cancelOrganizationInvitation,
@@ -98,6 +100,7 @@ export const getOrganizationById = asyncHandler(async (req, res) => {
           id: req.membership._id.toString(),
           role: req.membership.role,
           status: req.membership.status,
+          isOwner: req.organization.owner?.toString() === req.user._id.toString(),
         },
       },
       "Organization retrieved."
@@ -124,6 +127,32 @@ export const updateOrganization = asyncHandler(async (req, res) => {
         "Organization updated successfully."
       )
     );
+});
+
+export const changeOrganizationStatus = asyncHandler(async (req, res) => {
+  const updated = await updateOrganizationStatus({
+    organization: req.organization,
+    status: req.body.status,
+    actorId: req.user._id,
+  });
+
+  res.status(200).json(
+    new ApiResponse(200, { organization: updated }, "Organization status updated.")
+  );
+});
+
+export const transferOwnership = asyncHandler(async (req, res) => {
+  const result = await transferOrganizationOwnership({
+    organization: req.organization,
+    actorId: req.user._id,
+    targetMembershipId: req.body.targetMembershipId,
+    currentPassword: req.body.currentPassword,
+    confirmation: req.body.confirmation,
+  });
+
+  res.status(200).json(
+    new ApiResponse(200, result, "Organization ownership transferred.")
+  );
 });
 
 /**

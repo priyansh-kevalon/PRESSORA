@@ -7,12 +7,14 @@ import OrganizationMembership, {
 import OrganizationInvitation, {
   INVITATION_STATUSES,
 } from "../models/OrganizationInvitation.js";
-import User, { USER_ROLES } from "../models/User.js";
+import User from "../models/User.js";
+import { ASSIGNABLE_ORG_ROLES, USER_ROLES } from "../config/roles.js";
 import Article from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
 import { stripMediaFileSignature } from "../utils/mediaAccessUrl.js";
 import { resolveSignedProfileImagesForEntries } from "./mediaService.js";
+import { runWithOptionalTransaction } from "../utils/transactionHelper.js";
 
 const slugify = (text) =>
   String(text || "")
@@ -84,6 +86,7 @@ export const createOrganizationForUser = async ({
       id: membership._id.toString(),
       role: membership.role,
       status: membership.status,
+      isOwner: true,
     },
   };
 };
@@ -104,6 +107,8 @@ export const listOrganizationsForUser = async (userId) => {
     )
     .map((m) => ({
       ...m.organization.toSafeObject(),
+      isOwner: m.organization.owner?.equals?.(userId) ||
+        m.organization.owner?.toString() === userId.toString(),
       membershipRole: m.role,
       membershipStatus: m.status,
       membershipId: m._id.toString(),
@@ -176,9 +181,6 @@ export const updateOrganizationDetails = async (organization, updates, actorId) 
       updates.logo === null ? "" : String(updates.logo)
     );
   }
-  if (updates.status !== undefined) {
-    organization.status = updates.status;
-  }
   if (
     updates.editorialPolicy &&
     typeof updates.editorialPolicy === "object" &&
@@ -206,6 +208,138 @@ export const updateOrganizationDetails = async (organization, updates, actorId) 
   return organization.toSafeObject();
 };
 
+export const updateOrganizationStatus = async ({
+  organization,
+  status,
+  actorId,
+}) => {
+  if (organization.owner?.toString() !== actorId.toString()) {
+    throw new ApiError(403, "Only the organization owner can change its status.");
+  }
+
+  if (![ORGANIZATION_STATUSES.ACTIVE, ORGANIZATION_STATUSES.SUSPENDED].includes(status)) {
+    throw new ApiError(400, "Organization status must be active or suspended.");
+  }
+
+  if (organization.status === ORGANIZATION_STATUSES.ARCHIVED) {
+    throw new ApiError(400, "Archived organizations cannot be reactivated here.");
+  }
+
+  const previousStatus = organization.status;
+  return runWithOptionalTransaction(async (session) => {
+    const updatedOrganization = await Organization.findOneAndUpdate(
+      {
+        _id: organization._id,
+        owner: actorId,
+        status: previousStatus,
+      },
+      { $set: { status } },
+      { new: true, runValidators: true, session }
+    );
+
+    if (!updatedOrganization) {
+      throw new ApiError(409, "Organization status changed. Reload and try again.");
+    }
+
+    if (previousStatus !== status) {
+      await EditorialActivity.create(
+        [
+          {
+            organization: organization._id,
+            actor: actorId,
+            action: status === ORGANIZATION_STATUSES.SUSPENDED
+              ? "organization_suspended"
+              : "organization_reactivated",
+            fromStatus: previousStatus,
+            toStatus: status,
+            summary: `${status === ORGANIZATION_STATUSES.SUSPENDED ? "Suspended" : "Reactivated"} organization "${organization.name}"`,
+          },
+        ],
+        session ? { session } : undefined
+      );
+    }
+
+    return updatedOrganization.toSafeObject();
+  });
+};
+
+export const transferOrganizationOwnership = async ({
+  organization,
+  actorId,
+  targetMembershipId,
+  currentPassword,
+  confirmation,
+}) => {
+  if (organization.owner?.toString() !== actorId.toString()) {
+    throw new ApiError(403, "Only the current organization owner can transfer ownership.");
+  }
+
+  if (confirmation !== "TRANSFER OWNERSHIP") {
+    throw new ApiError(400, "Enter TRANSFER OWNERSHIP to confirm this action.");
+  }
+
+  const owner = await User.findById(actorId).select("+passwordHash");
+  if (!owner || !(await owner.comparePassword(currentPassword))) {
+    throw new ApiError(401, "Current password is incorrect.");
+  }
+
+  return runWithOptionalTransaction(async (session) => {
+    let targetQuery = OrganizationMembership.findOne({
+      _id: targetMembershipId,
+      organization: organization._id,
+      role: USER_ROLES.ADMIN,
+      status: MEMBERSHIP_STATUSES.ACTIVE,
+    }).populate("user", "fullName email isActive");
+    if (session) targetQuery = targetQuery.session(session);
+    const targetMembership = await targetQuery;
+
+    if (!targetMembership?.user || !targetMembership.user.isActive) {
+      throw new ApiError(400, "Select an active Admin in this organization.");
+    }
+
+    if (targetMembership.user._id.equals(actorId)) {
+      throw new ApiError(400, "The current owner is already the organization owner.");
+    }
+
+    const updatedOrganization = await Organization.findOneAndUpdate(
+      { _id: organization._id, owner: actorId },
+      { $set: { owner: targetMembership.user._id } },
+      { new: true, runValidators: true, session }
+    );
+
+    if (!updatedOrganization) {
+      throw new ApiError(409, "Organization ownership changed. Reload and try again.");
+    }
+
+    await EditorialActivity.create(
+      [
+        {
+          organization: organization._id,
+          actor: actorId,
+          targetUser: targetMembership.user._id,
+          action: "organization_ownership_transferred",
+          summary: `Transferred organization ownership to ${targetMembership.user.fullName} (${targetMembership.user.email})`,
+          metadata: {
+            previousOwnerId: actorId.toString(),
+            newOwnerId: targetMembership.user._id.toString(),
+          },
+        },
+      ],
+      session ? { session } : undefined
+    );
+
+    return {
+      organization: updatedOrganization.toSafeObject(),
+      previousOwnerId: actorId.toString(),
+      newOwner: {
+        id: targetMembership.user._id.toString(),
+        fullName: targetMembership.user.fullName,
+        email: targetMembership.user.email,
+      },
+    };
+  });
+};
+
 const enrichAndFilterMemberships = async ({
   organizationIds,
   search = "",
@@ -223,7 +357,7 @@ const enrichAndFilterMemberships = async ({
       "user",
       "fullName email profileImage jobTitle isEmailVerified isActive lastLoginAt"
     )
-    .populate("organization", "name slug status")
+    .populate("organization", "name slug status owner")
     .sort({ createdAt: 1 });
 
   const validMemberships = memberships.filter(
@@ -297,6 +431,8 @@ const enrichAndFilterMemberships = async ({
       id: m._id.toString(),
       role: m.role,
       status: m.status,
+      isOrganizationOwner: m.organization.owner?.equals?.(m.user._id) ||
+        m.organization.owner?.toString() === m.user._id.toString(),
       createdAt: m.createdAt,
       updatedAt: m.updatedAt,
       lastActivityAt,
@@ -305,6 +441,8 @@ const enrichAndFilterMemberships = async ({
         id: m.organization._id.toString(),
         name: m.organization.name,
         slug: m.organization.slug,
+        isOwner: m.organization.owner?.equals?.(m.user._id) ||
+          m.organization.owner?.toString() === m.user._id.toString(),
       },
       user: {
         id: m.user._id.toString(),
@@ -313,6 +451,7 @@ const enrichAndFilterMemberships = async ({
         profileImage: signedProfileImages[idx] ?? "",
         jobTitle: m.user.jobTitle || "",
         isEmailVerified: m.user.isEmailVerified,
+        isActive: m.user.isActive,
       },
     };
   });
@@ -337,7 +476,7 @@ const enrichAndFilterMemberships = async ({
     );
   }
 
-  if (role && Object.values(USER_ROLES).includes(role)) {
+  if (role && ASSIGNABLE_ORG_ROLES.includes(role)) {
     filtered = filtered.filter((m) => m.role === role);
   }
 
@@ -488,6 +627,7 @@ export const getOrganizationMemberDetails = async ({
       id: membership._id.toString(),
       role: membership.role,
       status: membership.status,
+      isOrganizationOwner: organization.owner?.toString() === membership.user._id.toString(),
       createdAt: membership.createdAt,
       updatedAt: membership.updatedAt,
       organization: organization.toSafeObject(),
@@ -656,6 +796,16 @@ export const updateOrganizationMemberRole = async ({
     await ensureAnotherActiveAdminExists(organization._id, membership._id);
   }
 
+  if (
+    organization.owner?.toString() === membership.user._id.toString() &&
+    willLoseAdmin
+  ) {
+    throw new ApiError(
+      409,
+      "Transfer organization ownership before changing the owner's Admin membership."
+    );
+  }
+
   const previousRole = membership.role;
   const previousStatus = membership.status;
 
@@ -740,6 +890,13 @@ export const removeMemberFromOrganization = async ({
     membership.status === MEMBERSHIP_STATUSES.ACTIVE
   ) {
     await ensureAnotherActiveAdminExists(organization._id, membership._id);
+  }
+
+  if (organization.owner?.toString() === membership.user._id.toString()) {
+    throw new ApiError(
+      409,
+      "Transfer organization ownership before removing the current owner."
+    );
   }
 
   await OrganizationMembership.deleteOne({ _id: membership._id });

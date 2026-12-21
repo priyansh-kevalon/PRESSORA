@@ -1,11 +1,9 @@
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
 
-export const USER_ROLES = Object.freeze({
-  ADMIN: "Admin",
-  EDITOR: "Editor",
-  JOURNALIST: "Journalist",
-});
+import { USER_ROLES as LEGACY_USER_ROLES } from "../config/roles.js";
+
+export const USER_ROLES = LEGACY_USER_ROLES;
 
 const BCRYPT_SALT_ROUNDS = 12;
 

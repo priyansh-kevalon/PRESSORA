@@ -1,6 +1,6 @@
 import { body, param, validationResult } from "express-validator";
 import ApiError from "../utils/ApiError.js";
-import { USER_ROLES } from "../models/User.js";
+import { ASSIGNABLE_ORG_ROLES } from "../config/roles.js";
 
 const STRONG_PASSWORD_REGEX =
   /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
@@ -110,8 +110,8 @@ export const validateTokenParam = [
 export const validateRoleUpdate = [
   param("userId").isMongoId().withMessage("Invalid user ID"),
   body("role")
-    .isIn(Object.values(USER_ROLES))
-    .withMessage(`Role must be one of: ${Object.values(USER_ROLES).join(", ")}`),
+    .isIn(ASSIGNABLE_ORG_ROLES)
+    .withMessage(`Role must be one of: ${ASSIGNABLE_ORG_ROLES.join(", ")}`),
   handleValidationErrors,
 ];
 

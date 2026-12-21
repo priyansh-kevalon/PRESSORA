@@ -7,10 +7,12 @@ import { useAuth } from "../hooks/useAuth.js";
 import { useOrganization } from "../hooks/useOrganization.js";
 import { fetchLanguages } from "../services/metaService.js";
 import { fetchNewspapers } from "../services/newspaperService.js";
+import { getRoleLabel, ORG_ROLES } from "../config/roles.js";
 import {
   addOrganizationMember,
   fetchOrganizationMembers,
   updateOrganization,
+  updateOrganizationStatus,
   updateOrganizationMember,
 } from "../services/organizationService.js";
 import {
@@ -19,7 +21,7 @@ import {
 } from "../utils/bharatMeta.js";
 import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
-const ROLES = ["Journalist", "Editor", "Admin"];
+const ROLES = ORG_ROLES;
 
 const OrganizationSettingsPage = () => {
   const { user } = useAuth();
@@ -33,6 +35,7 @@ const OrganizationSettingsPage = () => {
   const { openCreateOrgModal } = useOutletContext() || {};
 
   const isOrgAdmin = activeRole === "Admin";
+  const isOrgOwner = activeOrganization?.isOwner === true;
 
   const [name, setName] = useState("");
   const [logo, setLogo] = useState("");
@@ -126,12 +129,37 @@ const OrganizationSettingsPage = () => {
       await updateOrganization(activeOrganization.id, {
         name: name.trim(),
         logo: logo.trim(),
-        status,
       });
       await refreshOrganizations();
       setOrgMessage("Organization settings updated.");
     } catch (err) {
       setOrgMessage(err.message || "Unable to update organization.");
+    } finally {
+      setSavingOrg(false);
+    }
+  };
+
+  const handleOrganizationStatusChange = async () => {
+    if (!activeOrganization?.id || !isOrgOwner || savingOrg) return;
+    const nextStatus = status === "active" ? "suspended" : "active";
+    const action = nextStatus === "suspended" ? "suspend" : "reactivate";
+    if (
+      !window.confirm(
+        `Are you sure you want to ${action} ${activeOrganization.name}? Organization members will ${nextStatus === "suspended" ? "lose access until it is reactivated" : "regain access"}.`
+      )
+    ) {
+      return;
+    }
+
+    setSavingOrg(true);
+    setOrgMessage("");
+    try {
+      await updateOrganizationStatus(activeOrganization.id, nextStatus);
+      setStatus(nextStatus);
+      await refreshOrganizations();
+      setOrgMessage(`Organization ${nextStatus === "suspended" ? "suspended" : "reactivated"}.`);
+    } catch (err) {
+      setOrgMessage(err.message || "Unable to update organization status.");
     } finally {
       setSavingOrg(false);
     }
@@ -311,23 +339,21 @@ const OrganizationSettingsPage = () => {
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="edit-org-status"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Status
-                </label>
-                <select
-                  id="edit-org-status"
-                  disabled={!isOrgAdmin}
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0B132B] disabled:bg-slate-50"
-                >
-                  <option value="active">Active</option>
-                  <option value="suspended">Suspended</option>
-                </select>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div>
+                  <p className="text-xs font-semibold text-slate-700">Organization status</p>
+                  <p className="mt-1 text-xs capitalize text-slate-600">{status}</p>
+                </div>
+                {isOrgOwner && (
+                  <button
+                    type="button"
+                    onClick={handleOrganizationStatusChange}
+                    disabled={savingOrg}
+                    className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50 disabled:opacity-60"
+                  >
+                    {status === "active" ? "Suspend organization" : "Reactivate organization"}
+                  </button>
+                )}
               </div>
 
               {isOrgAdmin ? (
@@ -382,7 +408,7 @@ const OrganizationSettingsPage = () => {
                 >
                   {ROLES.map((r) => (
                     <option key={r} value={r}>
-                      {r}
+                      {getRoleLabel(r)}
                     </option>
                   ))}
                 </select>
@@ -431,7 +457,7 @@ const OrganizationSettingsPage = () => {
                             {m.status}
                           </td>
                           <td className="py-3">
-                            {isOrgAdmin ? (
+                            {isOrgAdmin && !m.isOrganizationOwner ? (
                               <select
                                 aria-label={`Organization role for ${m.user.fullName}`}
                                 value={m.role}
@@ -443,13 +469,15 @@ const OrganizationSettingsPage = () => {
                               >
                                 {ROLES.map((r) => (
                                   <option key={r} value={r}>
-                                    {r}
+                                    {getRoleLabel(r)}
                                   </option>
                                 ))}
                               </select>
                             ) : (
                               <span className="font-semibold text-[#0B132B]">
-                                {m.role}
+                                {m.isOrganizationOwner
+                                  ? "Owner · Admin"
+                                  : getRoleLabel(m.role)}
                               </span>
                             )}
                           </td>

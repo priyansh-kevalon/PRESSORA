@@ -446,5 +446,145 @@ test("Multi-tenant Organizations & Newsroom Dashboard APIs", async (t) => {
     assert.ok(ovAdmin.body.data.newspaperStats);
     assert.ok(ovAdmin.body.data.editionStats);
     assert.ok(Array.isArray(ovAdmin.body.data.recentEditions));
+
+    const clientD = createClient(baseUrl);
+    await clientD.initCsrf();
+    const regD = await clientD.request("POST", "/api/auth/register", {
+      fullName: "Dana Admin",
+      email: "dana.owner@pressora.org",
+      password,
+      confirmPassword: password,
+      acceptTerms: true,
+    });
+    assert.equal(regD.status, 201);
+
+    const addDana = await clientA.request(
+      "POST",
+      `/api/organizations/${orgAId}/members`,
+      { email: "dana.owner@pressora.org", role: USER_ROLES.ADMIN }
+    );
+    assert.equal(addDana.status, 201);
+    const danaMembershipId = addDana.body.data.member.id;
+
+    const bobOrganizations = await clientB.request("GET", "/api/organizations");
+    const orgBMembershipId = bobOrganizations.body.data.organizations.find(
+      (org) => org.id === orgBId
+    ).membershipId;
+
+    const crossOrganizationTransfer = await clientA.request(
+      "POST",
+      `/api/organizations/${orgAId}/ownership`,
+      {
+        targetMembershipId: orgBMembershipId,
+        currentPassword: password,
+        confirmation: "TRANSFER OWNERSHIP",
+      }
+    );
+    assert.equal(crossOrganizationTransfer.status, 400);
+
+    const wrongPasswordTransfer = await clientA.request(
+      "POST",
+      `/api/organizations/${orgAId}/ownership`,
+      {
+        targetMembershipId: danaMembershipId,
+        currentPassword: "WrongPassword!2026",
+        confirmation: "TRANSFER OWNERSHIP",
+      }
+    );
+    assert.equal(wrongPasswordTransfer.status, 401);
+
+    const wrongConfirmationTransfer = await clientA.request(
+      "POST",
+      `/api/organizations/${orgAId}/ownership`,
+      {
+        targetMembershipId: danaMembershipId,
+        currentPassword: password,
+        confirmation: "transfer ownership",
+      }
+    );
+    assert.equal(wrongConfirmationTransfer.status, 400);
+
+    const transfer = await clientA.request(
+      "POST",
+      `/api/organizations/${orgAId}/ownership`,
+      {
+        targetMembershipId: danaMembershipId,
+        currentPassword: password,
+        confirmation: "TRANSFER OWNERSHIP",
+      }
+    );
+    assert.equal(transfer.status, 200);
+    assert.equal(transfer.body.data.newOwner.email, "dana.owner@pressora.org");
+
+    const ordinaryAdminTransfer = await clientA.request(
+      "POST",
+      `/api/organizations/${orgAId}/ownership`,
+      {
+        targetMembershipId: danaMembershipId,
+        currentPassword: password,
+        confirmation: "TRANSFER OWNERSHIP",
+      }
+    );
+    assert.equal(ordinaryAdminTransfer.status, 403);
+
+    const ownershipAudit = await EditorialActivity.findOne({
+      organization: orgAId,
+      action: "organization_ownership_transferred",
+    });
+    assert.ok(ownershipAudit);
+    assert.match(ownershipAudit.summary, /dana\.owner@pressora\.org/);
+
+    const aliceOrganizations = await clientA.request("GET", "/api/organizations");
+    const aliceOrgA = aliceOrganizations.body.data.organizations.find(
+      (org) => org.id === orgAId
+    );
+    assert.equal(aliceOrgA.isOwner, false);
+    assert.equal(aliceOrgA.membershipRole, USER_ROLES.ADMIN);
+
+    const danaOrganizations = await clientD.request("GET", "/api/organizations");
+    const danaOrgA = danaOrganizations.body.data.organizations.find(
+      (org) => org.id === orgAId
+    );
+    assert.equal(danaOrgA.isOwner, true);
+
+    const formerOwnerStatusChange = await clientA.request(
+      "PATCH",
+      `/api/organizations/${orgAId}/status`,
+      { status: "suspended" }
+    );
+    assert.equal(formerOwnerStatusChange.status, 403);
+
+    const ownerMembershipDemotion = await clientA.request(
+      "PATCH",
+      `/api/organizations/${orgAId}/members/${danaMembershipId}`,
+      { role: USER_ROLES.EDITOR }
+    );
+    assert.equal(ownerMembershipDemotion.status, 409);
+
+    const ownerMembershipRemoval = await clientA.request(
+      "DELETE",
+      `/api/organizations/${orgAId}/members/${danaMembershipId}`
+    );
+    assert.equal(ownerMembershipRemoval.status, 409);
+
+    const suspendOrganization = await clientD.request(
+      "PATCH",
+      `/api/organizations/${orgAId}/status`,
+      { status: "suspended" }
+    );
+    assert.equal(suspendOrganization.status, 200);
+
+    const suspendedOrganizationAccess = await clientD.request(
+      "GET",
+      `/api/organizations/${orgAId}/members`
+    );
+    assert.equal(suspendedOrganizationAccess.status, 403);
+
+    const reactivateOrganization = await clientD.request(
+      "PATCH",
+      `/api/organizations/${orgAId}/status`,
+      { status: "active" }
+    );
+    assert.equal(reactivateOrganization.status, 200);
   });
 });

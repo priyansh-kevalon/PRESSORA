@@ -16,6 +16,14 @@ export const updateOrganization = async (orgId, payload) => {
   return authApiClient.patch(`/organizations/${orgId}`, payload);
 };
 
+export const updateOrganizationStatus = async (orgId, status) => {
+  return authApiClient.patch(`/organizations/${orgId}/status`, { status });
+};
+
+export const transferOrganizationOwnership = async (orgId, payload) => {
+  return authApiClient.post(`/organizations/${orgId}/ownership`, payload);
+};
+
 export const fetchOrganizationMembers = async (orgId, params = {}) => {
   return authApiClient.get(`/organizations/${orgId}/members`, { params });
 };
