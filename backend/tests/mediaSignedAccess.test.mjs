@@ -338,8 +338,10 @@ test("2. GET /api/media/files/:filename enforces signed URLs, tenant ownership, 
     organizationId: tenantB.org.id,
   });
   assert.equal((await fetch(`${baseUrl}${crossOrgSigned}`)).status, 403);
+  const tamperedChar = signedUrl.endsWith("f") ? "e" : "f";
+  const tamperedSignedUrl = `${signedUrl.slice(0, -1)}${tamperedChar}`;
   assert.equal(
-    (await fetch(`${baseUrl}${signedUrl.slice(0, -1)}f`)).status,
+    (await fetch(`${baseUrl}${tamperedSignedUrl}`)).status,
     403
   );
 

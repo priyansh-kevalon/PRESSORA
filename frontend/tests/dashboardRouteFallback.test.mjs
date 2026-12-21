@@ -56,10 +56,9 @@ test("dashboard router includes a protected dashboard catch-all route", () => {
   );
 
   assert.match(routerSource, /DashboardNotFoundPage/);
-  assert.match(
-    routerSource,
-    /<Route path="\*" element=\{<DashboardNotFoundPage \/>\} \/>\s*<\/Route>\s*<\/Routes>/
-  );
+  assert.match(routerSource, /<Route path="\*" element=\{<DashboardNotFoundPage \/>} \/>/);
+  assert.match(routerSource, /path="\/dashboard"\s+element=\{<DashboardRouteGate \/>}/);
+  assert.match(routerSource, /const DashboardRouteGate =[\s\S]*?<ProtectedRoute>[\s\S]*?<DashboardLayout \/>/);
 });
 
 test("dashboard not-found page renders recovery actions", () => {

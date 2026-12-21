@@ -8,6 +8,7 @@ import apiRoutes from "./routes/index.js";
 import authRoutes from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import organizationRoutes from "./routes/organizationRoutes.js";
+import scopedAssignmentRoutes from "./routes/scopedAssignmentRoutes.js";
 import invitationRoutes from "./routes/invitationRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 import newspaperRoutes from "./routes/newspaperRoutes.js";
@@ -24,6 +25,12 @@ import verificationRoutes from "./routes/verificationRoutes.js";
 import articleRoutes from "./routes/articleRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import metaRoutes from "./routes/metaRoutes.js";
+import platformSuperAdminRoutes from "./routes/platformSuperAdminRoutes.js";
+import advertisingRoutes from "./routes/advertisingRoutes.js";
+import collectionWorkspaceRoutes from "./routes/collectionWorkspaceRoutes.js";
+import auditHistoryRoutes from "./routes/auditHistoryRoutes.js";
+import drawOperationsRoutes from "./routes/drawOperationsRoutes.js";
+import audienceRoutes from "./routes/audienceRoutes.js";
 import notFound from "./middlewares/notFound.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -85,6 +92,10 @@ const createApp = () => {
 
   app.use("/api/auth", authRoutes);
   app.use("/api/users", userRoutes);
+  app.use(
+    "/api/organizations/:organizationId/scoped-assignments",
+    scopedAssignmentRoutes
+  );
   app.use("/api/organizations", organizationRoutes);
   app.use("/api/invitations", invitationRoutes);
   app.use("/api/dashboard", dashboardRoutes);
@@ -102,6 +113,12 @@ const createApp = () => {
   app.use("/api/articles", articleRoutes);
   app.use("/api/notifications", notificationRoutes);
   app.use("/api/meta", metaRoutes);
+  app.use("/api/platform/super-admin", platformSuperAdminRoutes);
+  app.use("/api/advertising", advertisingRoutes);
+  app.use("/api/collection", collectionWorkspaceRoutes);
+  app.use("/api/audit", auditHistoryRoutes);
+  app.use("/api/draw", drawOperationsRoutes);
+  app.use("/api/audience", audienceRoutes);
   app.use(env.apiPrefix, apiRoutes);
 
   app.use(notFound);

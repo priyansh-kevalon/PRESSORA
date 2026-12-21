@@ -1,10 +1,15 @@
 ﻿import { Suspense, lazy } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import AppLayout from "../components/layout/AppLayout.jsx";
 import DashboardLayout from "../components/dashboard/DashboardLayout.jsx";
 import ProtectedRoute from "../components/auth/ProtectedRoute.jsx";
 import RoleProtectedRoute from "../components/auth/RoleProtectedRoute.jsx";
+import PlatformSuperAdminRoute from "../components/platform/PlatformSuperAdminRoute.jsx";
+import PlatformSuperAdminLayout from "../components/platform/PlatformSuperAdminLayout.jsx";
+import OrganizationOwnerRoute from "../components/dashboard/OrganizationOwnerRoute.jsx";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
+import { LEGACY_WORKSPACE_ROLES } from "../data/dashboardNavData.js";
+import { AudienceProvider } from "../context/AudienceContext.jsx";
 
 import HomePage from "../pages/HomePage.jsx";
 import LoginPage from "../pages/LoginPage.jsx";
@@ -26,6 +31,36 @@ const DashboardRedirectPage = lazy(() => import("../pages/DashboardRedirectPage.
 const AdminDashboardPage = lazy(() => import("../pages/AdminDashboardPage.jsx"));
 const EditorDashboardPage = lazy(() => import("../pages/EditorDashboardPage.jsx"));
 const JournalistDashboardPage = lazy(() => import("../pages/JournalistDashboardPage.jsx"));
+const ScopedManagerDashboardPage = lazy(() =>
+  import("../pages/ScopedManagerDashboardPage.jsx")
+);
+const DesignerDashboardPage = lazy(() =>
+  import("../pages/DesignerDashboardPage.jsx")
+);
+const PrepressDashboardPage = lazy(() =>
+  import("../pages/PrepressDashboardPage.jsx")
+);
+const AdvertisingDashboardPage = lazy(() =>
+  import("../pages/AdvertisingDashboardPage.jsx")
+);
+const CollectionManagerDashboardPage = lazy(() =>
+  import("../pages/CollectionManagerDashboardPage.jsx")
+);
+const CollectionOperatorDashboardPage = lazy(() =>
+  import("../pages/CollectionOperatorDashboardPage.jsx")
+);
+const VerificationOfficerDashboardPage = lazy(() =>
+  import("../pages/VerificationOfficerDashboardPage.jsx")
+);
+const VerificationSupervisorDashboardPage = lazy(() =>
+  import("../pages/VerificationSupervisorDashboardPage.jsx")
+);
+const AuditorDashboardPage = lazy(() =>
+  import("../pages/AuditorDashboardPage.jsx")
+);
+const DrawOfficerDashboardPage = lazy(() =>
+  import("../pages/DrawOfficerDashboardPage.jsx")
+);
 const DashboardArticlesPage = lazy(() => import("../pages/DashboardArticlesPage.jsx"));
 const ArticleWorkflowWorkspacePage = lazy(() =>
   import("../pages/ArticleWorkflowWorkspacePage.jsx")
@@ -34,6 +69,9 @@ const DashboardReviewPage = lazy(() => import("../pages/DashboardReviewPage.jsx"
 const DashboardAnalyticsPage = lazy(() => import("../pages/DashboardAnalyticsPage.jsx"));
 const DashboardNewsroomPage = lazy(() => import("../pages/DashboardNewsroomPage.jsx"));
 const OrganizationSettingsPage = lazy(() => import("../pages/OrganizationSettingsPage.jsx"));
+const OrganizationOwnerControlsPage = lazy(() =>
+  import("../pages/OrganizationOwnerControlsPage.jsx")
+);
 const UserManagementPage = lazy(() => import("../pages/UserManagementPage.jsx"));
 const UserProfilePage = lazy(() => import("../pages/UserProfilePage.jsx"));
 const NewspapersPage = lazy(() => import("../pages/NewspapersPage.jsx"));
@@ -58,6 +96,45 @@ const VerificationReportWorkspacePage = lazy(() =>
 const DashboardNotFoundPage = lazy(() =>
   import("../pages/DashboardNotFoundPage.jsx")
 );
+const PlatformSuperAdminDashboardPage = lazy(() =>
+  import("../pages/PlatformSuperAdminDashboardPage.jsx")
+);
+const PlatformOrganizationsPage = lazy(() =>
+  import("../pages/PlatformOrganizationsPage.jsx")
+);
+const PlatformAccountsPage = lazy(() =>
+  import("../pages/PlatformAccountsPage.jsx")
+);
+const PlatformAuditActivityPage = lazy(() =>
+  import("../pages/PlatformAuditActivityPage.jsx")
+);
+const ChiefEditorDashboardPage = lazy(() =>
+  import("../pages/ChiefEditorDashboardPage.jsx")
+);
+const AudienceAuthPage = lazy(() => import("../pages/AudienceAuthPage.jsx"));
+const AudienceDashboardPage = lazy(() => import("../pages/AudienceDashboardPage.jsx"));
+const AudienceLayout = lazy(() =>
+  import("../components/audience/AudienceLayout.jsx")
+);
+const AudienceProtectedRoute = lazy(() =>
+  import("../components/audience/AudienceProtectedRoute.jsx")
+);
+
+const DashboardRouteGate = () => {
+  const { pathname } = useLocation();
+  const isAudienceWorkspace =
+    pathname.startsWith("/dashboard/reader") ||
+    pathname.startsWith("/dashboard/participant");
+  return isAudienceWorkspace ? (
+    <AudienceProvider>
+      <AudienceLayout />
+    </AudienceProvider>
+  ) : (
+    <ProtectedRoute>
+      <DashboardLayout />
+    </ProtectedRoute>
+  );
+};
 
 const RouteFallback = () => (
   <div className="flex min-h-[260px] items-center justify-center p-8">
@@ -90,16 +167,90 @@ const AppRouter = () => (
         <Route path="*" element={<NotFoundPage />} />
       </Route>
 
+      <Route
+        path="/platform/super-admin"
+        element={
+          <PlatformSuperAdminRoute>
+            <PlatformSuperAdminLayout />
+          </PlatformSuperAdminRoute>
+        }
+      >
+        <Route index element={<PlatformSuperAdminDashboardPage />} />
+        <Route path="organizations" element={<PlatformOrganizationsPage />} />
+        <Route path="accounts" element={<PlatformAccountsPage />} />
+        <Route path="activity" element={<PlatformAuditActivityPage />} />
+      </Route>
+
       {/* Authenticated Multi-Tenant Newsroom Dashboard */}
       <Route
         path="/dashboard"
-        element={
-          <ProtectedRoute>
-            <DashboardLayout />
-          </ProtectedRoute>
-        }
+        element={<DashboardRouteGate />}
       >
         <Route index element={<DashboardRedirectPage />} />
+        <Route
+          path="reader"
+          element={
+            <AudienceProtectedRoute accountType="Reader">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
+        <Route
+          path="reader/bookmarks"
+          element={
+            <AudienceProtectedRoute accountType="Reader">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
+        <Route
+          path="reader/history"
+          element={
+            <AudienceProtectedRoute accountType="Reader">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
+        <Route
+          path="reader/profile"
+          element={
+            <AudienceProtectedRoute accountType="Reader">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
+        <Route
+          path="participant"
+          element={
+            <AudienceProtectedRoute accountType="Participant">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
+        <Route
+          path="participant/bookmarks"
+          element={
+            <AudienceProtectedRoute accountType="Participant">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
+        <Route
+          path="participant/history"
+          element={
+            <AudienceProtectedRoute accountType="Participant">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
+        <Route
+          path="participant/profile"
+          element={
+            <AudienceProtectedRoute accountType="Participant">
+              <AudienceDashboardPage />
+            </AudienceProtectedRoute>
+          }
+        />
         <Route
           path="admin"
           element={
@@ -124,10 +275,127 @@ const AppRouter = () => (
             </RoleProtectedRoute>
           }
         />
+        <Route
+          path="chief-editor"
+          element={
+            <RoleProtectedRoute allowedRoles={["ChiefEditor"]}>
+              <ChiefEditorDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="state-manager"
+          element={
+            <RoleProtectedRoute allowedRoles={["StateManager"]}>
+              <ScopedManagerDashboardPage role="StateManager" />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="edition-manager"
+          element={
+            <RoleProtectedRoute allowedRoles={["EditionManager"]}>
+              <ScopedManagerDashboardPage role="EditionManager" />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="designer"
+          element={
+            <RoleProtectedRoute allowedRoles={["Designer"]}>
+              <DesignerDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="prepress"
+          element={
+            <RoleProtectedRoute allowedRoles={["PrepressOperator"]}>
+              <PrepressDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="advertising"
+          element={
+            <RoleProtectedRoute allowedRoles={["Admin", "AdvertisingManager"]}>
+              <AdvertisingDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="collection-manager"
+          element={
+            <RoleProtectedRoute allowedRoles={["CollectionManager"]}>
+              <CollectionManagerDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="collection-operator"
+          element={
+            <RoleProtectedRoute allowedRoles={["CollectionOperator"]}>
+              <CollectionOperatorDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="verification-officer"
+          element={
+            <RoleProtectedRoute allowedRoles={["VerificationOfficer"]}>
+              <VerificationOfficerDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="verification-supervisor"
+          element={
+            <RoleProtectedRoute allowedRoles={["VerificationSupervisor"]}>
+              <VerificationSupervisorDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="auditor"
+          element={
+            <RoleProtectedRoute allowedRoles={["Admin", "Auditor"]}>
+              <AuditorDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="draw-officer"
+          element={
+            <RoleProtectedRoute allowedRoles={["DrawOfficer"]}>
+              <DrawOfficerDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
 
-        <Route path="newsroom" element={<DashboardNewsroomPage />} />
-        <Route path="articles" element={<DashboardArticlesPage />} />
-        <Route path="articles/:articleId" element={<ArticleWorkflowWorkspacePage />} />
+        <Route
+          path="newsroom"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <DashboardNewsroomPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="articles"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <DashboardArticlesPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="articles/:articleId"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <ArticleWorkflowWorkspacePage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route
           path="review"
           element={
@@ -138,41 +406,84 @@ const AppRouter = () => (
         />
         <Route
           path="verification"
-          element={<VerificationWorkbenchPage initialTab="overview" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationWorkbenchPage initialTab="overview" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports"
-          element={<VerificationWorkbenchPage initialTab="reports" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationWorkbenchPage initialTab="reports" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports/:reportId"
-          element={<VerificationReportWorkspacePage section="overview" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationReportWorkspacePage section="overview" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports/:reportId/claims"
-          element={<VerificationReportWorkspacePage section="claims" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationReportWorkspacePage section="claims" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports/:reportId/evidence"
-          element={<VerificationReportWorkspacePage section="evidence" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationReportWorkspacePage section="evidence" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports/:reportId/disagreements"
-          element={<VerificationReportWorkspacePage section="disagreements" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationReportWorkspacePage section="disagreements" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports/:reportId/requests"
-          element={<VerificationReportWorkspacePage section="requests" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationReportWorkspacePage section="requests" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports/:reportId/editorial-review"
-          element={<VerificationReportWorkspacePage section="editorial-review" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationReportWorkspacePage section="editorial-review" />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="verification/reports/:reportId/history"
-          element={<VerificationReportWorkspacePage section="history" />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+              <VerificationReportWorkspacePage section="history" />
+            </RoleProtectedRoute>
+          }
         />
-        <Route path="analytics" element={<DashboardAnalyticsPage />} />
+        <Route
+          path="analytics"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <DashboardAnalyticsPage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route
           path="users"
           element={
@@ -181,32 +492,119 @@ const AppRouter = () => (
             </RoleProtectedRoute>
           }
         />
-        <Route path="profile" element={<UserProfilePage />} />
+        <Route
+          path="profile"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <UserProfilePage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route
           path="settings/organization"
-          element={<OrganizationSettingsPage />}
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <OrganizationSettingsPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="organization-owner"
+          element={
+            <OrganizationOwnerRoute>
+              <OrganizationOwnerControlsPage />
+            </OrganizationOwnerRoute>
+          }
         />
 
-        <Route path="ai-newsroom" element={<AiNewsroomPage />} />
+        <Route
+          path="ai-newsroom"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <AiNewsroomPage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route
           path="ai-generator"
-          element={<Navigate to="/dashboard/ai-newsroom" replace />}
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <Navigate to="/dashboard/ai-newsroom" replace />
+            </RoleProtectedRoute>
+          }
         />
         <Route
           path="sources"
-          element={<Navigate to="/dashboard/news-sources" replace />}
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <Navigate to="/dashboard/news-sources" replace />
+            </RoleProtectedRoute>
+          }
         />
-        <Route path="news-sources" element={<NewsSourcesPage />} />
-        <Route path="news-sources/:id" element={<NewsSourceDetailPage />} />
-        <Route path="news-sources/:id/history" element={<NewsSourceHistoryPage />} />
-        <Route path="collected-news" element={<CollectedNewsPage />} />
-        <Route path="news-import" element={<NewsImportPage />} />
-        <Route path="newspapers" element={<NewspapersPage />} />
+        <Route
+          path="news-sources"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <NewsSourcesPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="news-sources/:id"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <NewsSourceDetailPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="news-sources/:id/history"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <NewsSourceHistoryPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="collected-news"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <CollectedNewsPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="news-import"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <NewsImportPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="newspapers"
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+              <NewspapersPage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route
           path="newspapers/:newspaperId"
-          element={<NewspaperDetailsPage />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+              <NewspaperDetailsPage />
+            </RoleProtectedRoute>
+          }
         />
-        <Route path="editions" element={<EditionsPage />} />
+        <Route
+          path="editions"
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+              <EditionsPage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route
           path="editions/create"
           element={
@@ -217,20 +615,59 @@ const AppRouter = () => (
         />
         <Route
           path="editions/:editionId/pages"
-          element={<NewspaperPageDesignerPage />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer"]}>
+              <NewspaperPageDesignerPage />
+            </RoleProtectedRoute>
+          }
         />
-        <Route path="templates" element={<NewspaperTemplatesPage />} />
+        <Route
+          path="templates"
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer"]}>
+              <NewspaperTemplatesPage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route
           path="editions/:editionId/print"
-          element={<EditionPrintPreviewPage />}
+          element={
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+              <EditionPrintPreviewPage />
+            </RoleProtectedRoute>
+          }
         />
-        <Route path="editions/:editionId" element={<EditionDetailPage />} />
-        <Route path="media" element={<MediaLibraryPage />} />
+        <Route
+          path="editions/:editionId"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <EditionDetailPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="media"
+          element={
+            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+              <MediaLibraryPage />
+            </RoleProtectedRoute>
+          }
+        />
         <Route path="*" element={<DashboardNotFoundPage />} />
+      </Route>
+
+      <Route
+        element={
+          <AudienceProvider>
+            <AppLayout />
+          </AudienceProvider>
+        }
+      >
+        <Route path="/reader/login" element={<AudienceAuthPage mode="login" />} />
+        <Route path="/reader/register" element={<AudienceAuthPage mode="register" />} />
       </Route>
     </Routes>
   </Suspense>
 );
 
 export default AppRouter;
-
