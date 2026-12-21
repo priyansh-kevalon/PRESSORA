@@ -5,6 +5,7 @@ export const NAV_ITEMS = [
   { label: "About", to: "/about" },
   { label: "Pricing", to: "/pricing" },
   { label: "Contact", to: "/contact" },
+  { label: "Reader", to: "/reader/login" },
 ];
 
 export const FOOTER_PLATFORM_LINKS = [
@@ -19,4 +20,5 @@ export const FOOTER_ACCOUNT_LINKS = [
   { label: "Contact & Enquiries", to: "/contact" },
   { label: "Workspace Login", to: "/login" },
   { label: "Create Account", to: "/register" },
+  { label: "Reader Account", to: "/reader/login" },
 ];
