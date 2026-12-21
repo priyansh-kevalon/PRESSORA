@@ -71,6 +71,8 @@ test("dedicated scoped manager routes are role-protected", () => {
   assert.match(router, /allowedRoles=\{\["StateManager"\]\}/);
   assert.match(router, /path="edition-manager"/);
   assert.match(router, /allowedRoles=\{\["EditionManager"\]\}/);
+  assert.match(router, /path="reporter"[\s\S]{0,200}?allowedRoles=\{\["Reporter"\]\}/);
+  assert.match(router, /<ReporterDashboardPage \/>/);
   assert.match(router, /ScopedManagerDashboardPage role="StateManager"/);
   assert.match(router, /ScopedManagerDashboardPage role="EditionManager"/);
 });
@@ -283,4 +285,152 @@ test("RoleProtectedRoute aligns ChiefEditor and Reporter access with sidebar nav
   );
   assert.match(verificationDenied, /Access Restricted/);
   assert.doesNotMatch(verificationDenied, /WORKSPACE_ALLOWED/);
+
+  // /dashboard/reporter allows Reporter only (denies Admin, Editor, Journalist, ChiefEditor, Designer)
+  assert.match(
+    renderGuard("Reporter", ["Reporter"], "/dashboard/reporter"),
+    /WORKSPACE_ALLOWED/
+  );
+  for (const otherRole of ["Admin", "Editor", "Journalist", "ChiefEditor", "Designer"]) {
+    const html = renderGuard(otherRole, ["Reporter"], "/dashboard/reporter");
+    assert.match(html, /Access Restricted/, `${otherRole} should not access Reporter-only dashboard`);
+    assert.doesNotMatch(html, /WORKSPACE_ALLOWED/);
+  }
+});
+
+test("logout clears cross-session redirect state and preserves intended deep links when unauthenticated", async () => {
+  const navSpyPlugin = {
+    name: "mock-router-navigate-spy",
+    enforce: "pre",
+    resolveId(id) {
+      if (id === "react-router-dom") return "/__mock-router-dom.js";
+      return null;
+    },
+    load(id) {
+      if (id === "/__mock-router-dom.js") {
+        return `
+          import React from "react";
+          export const Link = ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children);
+          export const useLocation = () => ({ pathname: "/dashboard/admin", search: "" });
+          export const Navigate = ({ to, state, replace }) =>
+            React.createElement(
+              "div",
+              null,
+              \`NAVIGATE:\${to}|FROM:\${state?.from?.pathname || "NONE"}|REPLACE:\${String(Boolean(replace))}\`
+            );
+        `;
+      }
+      return null;
+    },
+  };
+
+  const navViteServer = await createViteServer({
+    root: frontendRoot,
+    configFile: false,
+    cacheDir: null,
+    plugins: [navSpyPlugin, reactPlugin()],
+    logLevel: "silent",
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    ssr: { noExternal: ["react-router-dom"] },
+    appType: "custom",
+    optimizeDeps: { noDiscovery: true },
+  });
+
+  try {
+    const spyAuthHelpers = await navViteServer.ssrLoadModule(
+      "/src/context/authContextValue.js"
+    );
+    const { AuthContext: SpyAuthContext, getDashboardPathForRole } = spyAuthHelpers;
+    const { OrganizationContext: SpyOrgContext } = await navViteServer.ssrLoadModule(
+      "/src/context/organizationContextValue.js"
+    );
+    const SpyProtectedRoute = (
+      await navViteServer.ssrLoadModule("/src/components/auth/ProtectedRoute.jsx")
+    ).default;
+    const SpyRoleProtectedRoute = (
+      await navViteServer.ssrLoadModule("/src/components/auth/RoleProtectedRoute.jsx")
+    ).default;
+
+    assert.equal(getDashboardPathForRole("Admin"), "/dashboard/admin");
+    assert.equal(getDashboardPathForRole("ChiefEditor"), "/dashboard/chief-editor");
+    assert.equal(getDashboardPathForRole("Editor"), "/dashboard/editor");
+    assert.equal(getDashboardPathForRole("Journalist"), "/dashboard/journalist");
+    assert.equal(getDashboardPathForRole("Reporter"), "/dashboard/reporter");
+
+    const renderWithGuard = (Component, { isAuthenticated, suppressAuthRedirect }, extraProps = {}) =>
+      renderToStaticMarkup(
+        React.createElement(
+          SpyAuthContext.Provider,
+          {
+            value: {
+              user: isAuthenticated ? { id: "u-1", role: "Journalist" } : null,
+              isAuthenticated,
+              loading: false,
+              suppressAuthRedirect,
+              getDashboardPathForRole,
+            },
+          },
+          React.createElement(
+            SpyOrgContext.Provider,
+            { value: { activeRole: "Journalist", loading: false } },
+            React.createElement(
+              Component,
+              extraProps,
+              React.createElement("div", null, "SECRET_ADMIN")
+            )
+          )
+        )
+      );
+
+    // Explicit logout suppresses stale from-route redirect state in both ProtectedRoute & RoleProtectedRoute
+    for (const [Guard, props] of [
+      [SpyProtectedRoute, {}],
+      [SpyRoleProtectedRoute, { allowedRoles: ["Admin"] }],
+    ]) {
+      const postLogoutHtml = renderWithGuard(
+        Guard,
+        { isAuthenticated: false, suppressAuthRedirect: true },
+        props
+      );
+      assert.match(postLogoutHtml, /NAVIGATE:\/login\|FROM:NONE\|REPLACE:true/);
+      assert.doesNotMatch(postLogoutHtml, /SECRET_ADMIN/);
+
+      // Normal unauthenticated deep-link retains intended destination
+      const deepLinkHtml = renderWithGuard(
+        Guard,
+        { isAuthenticated: false, suppressAuthRedirect: false },
+        props
+      );
+      assert.match(deepLinkHtml, /NAVIGATE:\/login\|FROM:\/dashboard\/admin\|REPLACE:true/);
+      assert.doesNotMatch(deepLinkHtml, /SECRET_ADMIN/);
+    }
+
+    // Authenticated authorized state renders protected content
+    assert.match(
+      renderWithGuard(SpyProtectedRoute, {
+        isAuthenticated: true,
+        suppressAuthRedirect: false,
+      }),
+      /SECRET_ADMIN/
+    );
+  } finally {
+    await navViteServer.close();
+  }
+
+  const authCtxSrc = readSrc("src/context/AuthContext.jsx");
+  assert.match(authCtxSrc, /setSuppressAuthRedirect\(true\)/);
+  assert.match(authCtxSrc, /setActiveOrganizationId\(""\)/);
+  assert.match(authCtxSrc, /setSuppressAuthRedirect\(false\)/);
+
+  for (const rel of [
+    "src/components/dashboard/DashboardTopbar.jsx",
+    "src/components/platform/PlatformSuperAdminLayout.jsx",
+    "src/components/layout/Header.jsx",
+  ]) {
+    assert.match(
+      readSrc(rel),
+      /navigate\("\/login",\s*\{\s*replace:\s*true,\s*state:\s*null\s*\}\)/,
+      `${rel} must clear router state on logout`
+    );
+  }
 });

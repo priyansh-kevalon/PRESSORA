@@ -9,7 +9,8 @@ const RoleProtectedRoute = ({
   scope = "organization",
   children,
 }) => {
-  const { user, isAuthenticated, loading, getDashboardPathForRole } = useAuth();
+  const { user, isAuthenticated, loading, suppressAuthRedirect, getDashboardPathForRole } =
+    useAuth();
   const { activeRole, loading: orgLoading } = useOrganization();
   const location = useLocation();
 
@@ -22,7 +23,13 @@ const RoleProtectedRoute = ({
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return (
+      <Navigate
+        to="/login"
+        state={suppressAuthRedirect ? null : { from: location }}
+        replace
+      />
+    );
   }
 
   const effectiveRole = scope === "global" ? user?.role : activeRole;

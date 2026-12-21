@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AuthContext, getDashboardPathForRole } from "./authContextValue.js";
+import { setActiveOrganizationId } from "../services/apiClient.js";
 import {
   fetchCsrfToken,
   fetchCurrentUser,
@@ -11,11 +12,15 @@ import {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [suppressAuthRedirect, setSuppressAuthRedirect] = useState(false);
 
   const refreshUser = useCallback(async () => {
     try {
       const response = await fetchCurrentUser();
       const fetchedUser = response?.data?.user || null;
+      if (fetchedUser) {
+        setSuppressAuthRedirect(false);
+      }
       setUser(fetchedUser);
       return fetchedUser;
     } catch {
@@ -37,7 +42,11 @@ export const AuthProvider = ({ children }) => {
       try {
         const response = await fetchCurrentUser();
         if (active) {
-          setUser(response?.data?.user || null);
+          const bootstrappedUser = response?.data?.user || null;
+          if (bootstrappedUser) {
+            setSuppressAuthRedirect(false);
+          }
+          setUser(bootstrappedUser);
         }
       } catch {
         if (active) {
@@ -59,6 +68,7 @@ export const AuthProvider = ({ children }) => {
   const login = useCallback(async (credentials) => {
     const response = await loginUser(credentials);
     const authenticatedUser = response?.data?.user || null;
+    setSuppressAuthRedirect(false);
     setUser(authenticatedUser);
     return response;
   }, []);
@@ -66,14 +76,17 @@ export const AuthProvider = ({ children }) => {
   const register = useCallback(async (registrationData) => {
     const response = await registerUser(registrationData);
     const registeredUser = response?.data?.user || null;
+    setSuppressAuthRedirect(false);
     setUser(registeredUser);
     return response;
   }, []);
 
   const logout = useCallback(async () => {
+    setSuppressAuthRedirect(true);
     try {
       await logoutUser();
     } finally {
+      setActiveOrganizationId("");
       setUser(null);
     }
   }, []);
@@ -83,13 +96,14 @@ export const AuthProvider = ({ children }) => {
       user,
       loading,
       isAuthenticated: Boolean(user),
+      suppressAuthRedirect,
       login,
       register,
       logout,
       refreshUser,
       getDashboardPathForRole,
     }),
-    [user, loading, login, register, logout, refreshUser]
+    [user, loading, suppressAuthRedirect, login, register, logout, refreshUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

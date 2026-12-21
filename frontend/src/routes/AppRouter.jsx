@@ -31,6 +31,7 @@ const DashboardRedirectPage = lazy(() => import("../pages/DashboardRedirectPage.
 const AdminDashboardPage = lazy(() => import("../pages/AdminDashboardPage.jsx"));
 const EditorDashboardPage = lazy(() => import("../pages/EditorDashboardPage.jsx"));
 const JournalistDashboardPage = lazy(() => import("../pages/JournalistDashboardPage.jsx"));
+const ReporterDashboardPage = lazy(() => import("../pages/ReporterDashboardPage.jsx"));
 const ScopedManagerDashboardPage = lazy(() =>
   import("../pages/ScopedManagerDashboardPage.jsx")
 );
@@ -272,6 +273,14 @@ const AppRouter = () => (
           element={
             <RoleProtectedRoute allowedRoles={["Admin", "Editor", "Journalist"]}>
               <JournalistDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="reporter"
+          element={
+            <RoleProtectedRoute allowedRoles={["Reporter"]}>
+              <ReporterDashboardPage />
             </RoleProtectedRoute>
           }
         />

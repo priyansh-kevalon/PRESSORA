@@ -27,7 +27,7 @@ const Header = () => {
   const handleLogout = async () => {
     setMobileOpen(false);
     await logout();
-    navigate("/login", { replace: true });
+    navigate("/login", { replace: true, state: null });
   };
 
   const dashboardPath = getDashboardPathForRole(user?.role);

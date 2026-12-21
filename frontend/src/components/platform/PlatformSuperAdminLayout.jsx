@@ -19,7 +19,7 @@ const PlatformSuperAdminLayout = () => {
     try {
       await logout();
     } finally {
-      navigate("/login", { replace: true });
+      navigate("/login", { replace: true, state: null });
     }
   };
 

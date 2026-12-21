@@ -3,7 +3,7 @@ import LoadingSpinner from "../common/LoadingSpinner.jsx";
 import { useAuth } from "../../hooks/useAuth.js";
 
 const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, suppressAuthRedirect } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -15,7 +15,13 @@ const ProtectedRoute = ({ children }) => {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return (
+      <Navigate
+        to="/login"
+        state={suppressAuthRedirect ? null : { from: location }}
+        replace
+      />
+    );
   }
 
   return children;
