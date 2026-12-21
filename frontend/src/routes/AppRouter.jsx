@@ -375,7 +375,7 @@ const AppRouter = () => (
         <Route
           path="newsroom"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <DashboardNewsroomPage />
             </RoleProtectedRoute>
           }
@@ -383,7 +383,7 @@ const AppRouter = () => (
         <Route
           path="articles"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Reporter"]}>
               <DashboardArticlesPage />
             </RoleProtectedRoute>
           }
@@ -391,7 +391,7 @@ const AppRouter = () => (
         <Route
           path="articles/:articleId"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Reporter"]}>
               <ArticleWorkflowWorkspacePage />
             </RoleProtectedRoute>
           }
