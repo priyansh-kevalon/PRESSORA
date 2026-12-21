@@ -12,6 +12,16 @@ import {
   reorderEditionArticles,
   updateEditionInOrganization,
 } from "../services/editionService.js";
+import {
+  getEditionProductionStatus,
+  reportEditionProductionIssue,
+  runEditionProductionCheck,
+} from "../services/editionProductionService.js";
+
+const scopedIdsFor = (req, key) =>
+  req.scopedPanelFilter && !req.scopedPanelFilter.bypass
+    ? req.scopedPanelFilter[key] || []
+    : null;
 
 /**
  * GET /api/editions
@@ -19,6 +29,9 @@ import {
 export const getEditions = asyncHandler(async (req, res) => {
   const result = await listEditionsInOrganization({
     organizationId: req.organization._id,
+    scopeNewspaperIds: scopedIdsFor(req, "newspaperIds"),
+    scopeEditionIds: scopedIdsFor(req, "editionIds"),
+    productionOnly: req.membership.role === "PrepressOperator",
     newspaperId: req.query.newspaperId || "",
     status: req.query.status || "",
     language: req.query.language || "",
@@ -37,6 +50,33 @@ export const getEditions = asyncHandler(async (req, res) => {
   res
     .status(200)
     .json(new ApiResponse(200, result, "Editions retrieved successfully."));
+});
+
+export const getEditionProductionStatusController = asyncHandler(async (req, res) => {
+  const data = await getEditionProductionStatus({
+    organizationId: req.organization._id,
+    editionId: req.params.editionId,
+  });
+  res.status(200).json(new ApiResponse(200, data, "Production status retrieved."));
+});
+
+export const runEditionProductionCheckController = asyncHandler(async (req, res) => {
+  const data = await runEditionProductionCheck({
+    organizationId: req.organization._id,
+    editionId: req.params.editionId,
+    userId: req.user._id,
+  });
+  res.status(200).json(new ApiResponse(200, data, "Production readiness check completed."));
+});
+
+export const reportEditionProductionIssueController = asyncHandler(async (req, res) => {
+  const data = await reportEditionProductionIssue({
+    organizationId: req.organization._id,
+    editionId: req.params.editionId,
+    user: req.user,
+    description: req.body.description,
+  });
+  res.status(201).json(new ApiResponse(201, data, "Production issue reported."));
 });
 
 /**

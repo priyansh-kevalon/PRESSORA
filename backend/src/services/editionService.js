@@ -309,6 +309,9 @@ const formatEditionDetails = (edition) => {
 
 export const listEditionsInOrganization = async ({
   organizationId,
+  scopeNewspaperIds = null,
+  scopeEditionIds = null,
+  productionOnly = false,
   newspaperId = "",
   status = "",
   language = "",
@@ -324,6 +327,19 @@ export const listEditionsInOrganization = async ({
   limit = 10,
 }) => {
   const baseMatch = { organization: organizationId };
+  if (productionOnly) {
+    baseMatch.status = {
+      $in: [EDITION_STATUSES.APPROVED, EDITION_STATUSES.SCHEDULED],
+    };
+  }
+  if (Array.isArray(scopeNewspaperIds) || Array.isArray(scopeEditionIds)) {
+    // Publication/state assignments include their editions; edition assignments
+    // remain limited to the explicit edition IDs. Empty arrays fail closed.
+    baseMatch.$or = [
+      { newspaper: { $in: scopeNewspaperIds || [] } },
+      { _id: { $in: scopeEditionIds || [] } },
+    ];
+  }
 
   const allEditions = await Edition.find(baseMatch).select("status language");
   const stats = {
@@ -358,7 +374,14 @@ export const listEditionsInOrganization = async ({
     query.newspaper = newspaperId.trim();
   }
   if (status && Object.values(EDITION_STATUSES).includes(status)) {
-    query.status = status;
+    if (
+      productionOnly &&
+      ![EDITION_STATUSES.APPROVED, EDITION_STATUSES.SCHEDULED].includes(status)
+    ) {
+      query._id = { $in: [] };
+    } else {
+      query.status = status;
+    }
   }
   if (language && language.trim()) {
     query.language = new RegExp(`^${escapeRegex(language.trim())}$`, "i");

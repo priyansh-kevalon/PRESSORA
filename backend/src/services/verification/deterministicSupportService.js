@@ -178,6 +178,7 @@ export const runDeterministicVerificationSupport = async ({
     userId,
     membershipRole,
     action: reportId ? "run" : "view",
+    reportId,
   });
 
   const snapshotHash = computeArticleSnapshotHash(article);

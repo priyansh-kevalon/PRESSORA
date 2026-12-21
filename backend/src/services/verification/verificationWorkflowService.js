@@ -7,6 +7,7 @@ import ArticleClaim, {
 } from "../../models/ArticleClaim.js";
 import EditorialActivity from "../../models/EditorialActivity.js";
 import { USER_ROLES } from "../../models/User.js";
+import { ORG_ROLE_KEYS } from "../../config/roles.js";
 import VerificationActivity from "../../models/VerificationActivity.js";
 import VerificationEvidence from "../../models/VerificationEvidence.js";
 import VerificationReport, {
@@ -898,6 +899,9 @@ export const getLatestArticleVerification = async ({
   const latestReport = await VerificationReport.findOne({
     organization: organizationId,
     article: article._id,
+    ...(membershipRole === ORG_ROLE_KEYS.VERIFICATION_OFFICER
+      ? { assignedOfficer: userId }
+      : {}),
   })
     .populate("triggeredBy", "fullName email")
     .populate("humanReviewedBy", "fullName email")
@@ -971,6 +975,7 @@ export const getVerificationReportDetails = async ({
     userId,
     membershipRole,
     action: "view",
+    reportId: report._id,
   });
 
   const [claims, evidence, activity] = await Promise.all([
@@ -1034,6 +1039,20 @@ export const listVerificationReports = async ({
     } else {
       query.article = { $in: ownedIds };
     }
+  } else if (membershipRole === ORG_ROLE_KEYS.VERIFICATION_OFFICER) {
+    query.assignedOfficer = userId;
+    if (articleId) {
+      assertValidObjectId(articleId, "Article");
+      const assignedReport = await VerificationReport.exists({
+        organization: organizationId,
+        article: articleId,
+        assignedOfficer: userId,
+      });
+      if (!assignedReport) {
+        throw new ApiError(403, "Article has no verification report assigned to this officer.");
+      }
+      query.article = articleId;
+    }
   } else if (articleId) {
     assertValidObjectId(articleId, "Article");
     query.article = articleId;
@@ -1056,6 +1075,7 @@ export const listVerificationReports = async ({
   const docs = await VerificationReport.find(query)
     .populate("article", "title status section")
     .populate("triggeredBy", "fullName email")
+    .populate("assignedOfficer", "fullName email")
     .sort({ createdAt: -1 })
     .skip((currentPage - 1) * safeLimit)
     .limit(safeLimit);
@@ -1093,6 +1113,7 @@ export const retryVerificationReport = async ({
     userId,
     membershipRole,
     action: "run",
+    reportId: report._id,
   });
 
   if (

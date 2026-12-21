@@ -1,5 +1,10 @@
 import { Router } from "express";
+import { body } from "express-validator";
+import { handleValidationErrors } from "../middlewares/validationMiddleware.js";
 import {
+  getEditionProductionStatusController,
+  reportEditionProductionIssueController,
+  runEditionProductionCheckController,
   addEditionArticle,
   createEdition,
   deleteEdition,
@@ -27,27 +32,72 @@ import {
   validateReorderEditionArticles,
   validateUpdateEdition,
 } from "../middlewares/newspaperValidation.js";
+import {
+  attachScopedPanelAccess,
+  requireScopedEditionAccess,
+  requireScopedEditionCreateAccess,
+  denyScopedEditionMetadataMutation,
+} from "../middlewares/scopedResourceMiddleware.js";
 
 const router = Router();
 
-router.use(protect, requireOrganization());
+const validateProductionIssue = [
+  body("description")
+    .isString()
+    .withMessage("Issue description is required")
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage("Issue description is required")
+    .isLength({ max: 1000 })
+    .withMessage("Issue description cannot exceed 1000 characters"),
+  handleValidationErrors,
+];
+
+router.use(protect, requireOrganization(), attachScopedPanelAccess);
 
 router.get(
   "/",
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_VIEW),
   getEditions
 );
+router.get(
+  "/:editionId/production",
+  authorizeOrganizationPermissions(PERMISSIONS.PRODUCTION_REPORTS_VIEW),
+  validateEditionIdParam,
+  requireScopedEditionAccess,
+  getEditionProductionStatusController
+);
+router.post(
+  "/:editionId/production/check",
+  verifyCsrf,
+  authorizeOrganizationPermissions(PERMISSIONS.PRODUCTION_CHECK_RUN),
+  validateEditionIdParam,
+  requireScopedEditionAccess,
+  runEditionProductionCheckController
+);
+router.post(
+  "/:editionId/production/issues",
+  verifyCsrf,
+  authorizeOrganizationPermissions(PERMISSIONS.PRODUCTION_ISSUES_REPORT),
+  validateEditionIdParam,
+  requireScopedEditionAccess,
+  validateProductionIssue,
+  reportEditionProductionIssueController
+);
 router.post(
   "/",
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
   validateCreateEdition,
+  requireScopedEditionCreateAccess,
   createEdition
 );
 router.get(
   "/:editionId",
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_VIEW),
   validateEditionIdParam,
+  requireScopedEditionAccess,
   getEditionById
 );
 router.patch(
@@ -55,6 +105,8 @@ router.patch(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
   validateUpdateEdition,
+  requireScopedEditionAccess,
+  denyScopedEditionMetadataMutation,
   updateEdition
 );
 router.post(
@@ -62,6 +114,8 @@ router.post(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
   validateDuplicateEdition,
+  requireScopedEditionAccess,
+  denyScopedEditionMetadataMutation,
   duplicateEdition
 );
 router.delete(
@@ -69,6 +123,8 @@ router.delete(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
   validateEditionIdParam,
+  requireScopedEditionAccess,
+  denyScopedEditionMetadataMutation,
   deleteEdition
 );
 
@@ -77,6 +133,7 @@ router.get(
   "/:editionId/articles",
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_VIEW),
   validateEditionIdParam,
+  requireScopedEditionAccess,
   getEditionArticles
 );
 router.post(
@@ -84,6 +141,8 @@ router.post(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
   validateAddEditionArticle,
+  requireScopedEditionAccess,
+  denyScopedEditionMetadataMutation,
   addEditionArticle
 );
 router.patch(
@@ -91,6 +150,8 @@ router.patch(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
   validateReorderEditionArticles,
+  requireScopedEditionAccess,
+  denyScopedEditionMetadataMutation,
   reorderArticlesInEdition
 );
 router.delete(
@@ -98,6 +159,8 @@ router.delete(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
   validateEditionArticleParams,
+  requireScopedEditionAccess,
+  denyScopedEditionMetadataMutation,
   deleteEditionArticle
 );
 

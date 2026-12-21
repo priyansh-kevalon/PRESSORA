@@ -443,6 +443,7 @@ export const listReportClaims = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -516,6 +517,7 @@ export const getReportClaimDetails = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -626,6 +628,7 @@ export const reviewArticleClaimDecision = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -835,6 +838,7 @@ export const reviewReportEvidence = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -1002,6 +1006,7 @@ export const getReportReviewSummary = async ({
   const article = await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -1102,6 +1107,7 @@ export const addReportEditorialNote = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -1171,6 +1177,7 @@ export const requestAdditionalEvidenceForReport = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -1263,6 +1270,7 @@ export const resolveAdditionalEvidenceRequest = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -1327,6 +1335,7 @@ export const markReportReadyForSignOff = async ({
   const article = await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -1437,6 +1446,7 @@ export const signOffVerificationReport = async ({
   const article = await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",
@@ -1651,6 +1661,7 @@ export const listReportActivities = async ({
   await assertVerificationArticleAccess({
     organizationId,
     articleId: report.article,
+    reportId: report._id,
     userId,
     membershipRole,
     action: "view",

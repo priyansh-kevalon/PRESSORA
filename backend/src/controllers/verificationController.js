@@ -21,6 +21,30 @@ import {
   requestArticleVerification,
   retryVerificationReport,
 } from "../services/verification/verificationWorkflowService.js";
+import {
+  assignVerificationReport,
+  listAssignableVerificationOfficers,
+} from "../services/verification/verificationAssignmentService.js";
+
+export const listAssignableVerificationOfficersController = asyncHandler(async (req, res) => {
+  const officers = await listAssignableVerificationOfficers({
+    organizationId: req.organization._id,
+    role: req.membership.role,
+  });
+  res.status(200).json(new ApiResponse(200, { officers }, "Verification officers loaded."));
+});
+
+export const assignVerificationReportController = asyncHandler(async (req, res) => {
+  const report = await assignVerificationReport({
+    organizationId: req.organization._id,
+    actorId: req.user._id,
+    role: req.membership.role,
+    reportId: req.params.reportId,
+    officerId: req.body.officerId,
+    expectedVersion: req.body.expectedVersion,
+  });
+  res.status(200).json(new ApiResponse(200, { report }, "Verification report assigned."));
+});
 
 /**
  * POST /api/verification/articles/:articleId/run

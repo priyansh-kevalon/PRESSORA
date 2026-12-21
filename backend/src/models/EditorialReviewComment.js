@@ -1,5 +1,5 @@
-import mongoose from "mongoose";
-import { USER_ROLES } from "./User.js";
+﻿import mongoose from "mongoose";
+import { ORG_MEMBERSHIP_ROLES } from "../config/roles.js";
 
 export const EDITORIAL_COMMENT_TYPES = Object.freeze({
   FEEDBACK: "feedback",
@@ -42,7 +42,7 @@ const editorialReviewCommentSchema = new mongoose.Schema(
     },
     actorRole: {
       type: String,
-      enum: Object.values(USER_ROLES),
+      enum: [...ORG_MEMBERSHIP_ROLES],
       required: [true, "Actor role is required"],
       immutable: true,
     },

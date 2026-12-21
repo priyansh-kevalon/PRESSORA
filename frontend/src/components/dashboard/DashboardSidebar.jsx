@@ -3,14 +3,19 @@ import {
   BarChart3,
   Building2,
   ClipboardCheck,
+  Crown,
   FileText,
   Image,
   Layers,
   LayoutDashboard,
   LayoutTemplate,
+  Megaphone,
+  Palette,
+  MapPin,
   Newspaper,
   Rss,
   Settings,
+  Printer,
   ShieldCheck,
   Sparkles,
   Users,
@@ -32,10 +37,15 @@ const ICON_MAP = {
   Newspaper,
   Layers,
   LayoutTemplate,
+  Megaphone,
+  MapPin,
+  Palette,
+  Printer,
   Image,
   BarChart3,
   Users,
   Settings,
+  Crown,
 };
 
 const SidebarContent = ({ onClose }) => {
@@ -65,8 +75,9 @@ const SidebarContent = ({ onClose }) => {
 
       <nav aria-label="Dashboard navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
         {DASHBOARD_NAV_GROUPS.map((group, idx) => {
-          const visibleItems = group.items.filter(
-            (item) => !item.roles || item.roles.includes(effectiveRole)
+          const visibleItems = group.items.filter((item) =>
+            (!item.roles || item.roles.includes(effectiveRole)) &&
+              (!item.ownerOnly || activeOrganization?.isOwner)
           );
 
           if (visibleItems.length === 0) return null;

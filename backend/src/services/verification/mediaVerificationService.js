@@ -302,6 +302,7 @@ export const inspectArticleMedia = async ({
     userId,
     membershipRole,
     action: reportId ? "run" : "view",
+    reportId,
   });
 
   if (reportId) {

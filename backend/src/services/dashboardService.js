@@ -1,3 +1,4 @@
+﻿import mongoose from "mongoose";
 import Article, { ARTICLE_STATUSES } from "../models/Article.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import Newspaper, { NEWSPAPER_STATUSES } from "../models/Newspaper.js";
@@ -6,6 +7,7 @@ import OrganizationMembership, {
   MEMBERSHIP_STATUSES,
 } from "../models/OrganizationMembership.js";
 import { USER_ROLES } from "../models/User.js";
+import { ORG_ROLE_KEYS } from "../config/roles.js";
 import {
   createWorkflowArticle,
   dispatchCanonicalStatusTransition,
@@ -22,6 +24,77 @@ const WORKFLOW_ORDER = [
 ];
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const hasScopedDashboardFilter = (scopeFilter) =>
+  Boolean(scopeFilter && !scopeFilter.bypass);
+
+const objectIdStrings = (values) =>
+  Array.isArray(values)
+    ? values.map((value) => String(value)).filter(Boolean)
+    : [];
+
+// Mongoose aggregate pipelines do not cast string IDs the way find() does.
+const objectIds = (values) =>
+  objectIdStrings(values).map((value) => new mongoose.Types.ObjectId(value));
+
+/**
+ * Resolves the article IDs a scoped dashboard role is allowed to see.
+ * StateManager articles come from assigned publications/states; EditionManager
+ * articles come from selectedArticles on assigned editions. Empty assignments
+ * resolve to an empty list so every downstream query fails closed.
+ */
+const resolveScopedDashboardArticleIds = async ({ organization, scopeFilter }) => {
+  if (!hasScopedDashboardFilter(scopeFilter) || !organization?._id) return null;
+
+  const articleIds = new Set();
+  const newspaperIds = objectIdStrings(scopeFilter.newspaperIds);
+  const editionIds = objectIdStrings(scopeFilter.editionIds);
+
+  if (newspaperIds.length > 0) {
+    const newspaperArticles = await Article.find({
+      organization: organization._id,
+      newspaper: { $in: newspaperIds },
+    })
+      .select("_id")
+      .lean();
+    newspaperArticles.forEach((article) => articleIds.add(String(article._id)));
+  }
+
+  if (editionIds.length > 0) {
+    const editions = await Edition.find({
+      organization: organization._id,
+      _id: { $in: editionIds },
+    })
+      .select("selectedArticles.article")
+      .lean();
+    editions.forEach((edition) => {
+      (edition.selectedArticles || []).forEach((entry) => {
+        if (entry?.article) articleIds.add(String(entry.article));
+      });
+    });
+  }
+
+  return [...articleIds];
+};
+
+const scopedNewspaperMatch = (scopeFilter) =>
+  hasScopedDashboardFilter(scopeFilter)
+    ? { _id: { $in: objectIds(scopeFilter.newspaperIds) } }
+    : {};
+
+const scopedEditionMatch = ({ membershipRole, scopeFilter }) => {
+  if (!hasScopedDashboardFilter(scopeFilter)) return {};
+
+  if (membershipRole === ORG_ROLE_KEYS.EDITION_MANAGER) {
+    return { _id: { $in: objectIds(scopeFilter.editionIds) } };
+  }
+  if (membershipRole === ORG_ROLE_KEYS.STATE_MANAGER) {
+    return { newspaper: { $in: objectIds(scopeFilter.newspaperIds) } };
+  }
+
+  // Unknown scoped roles fail closed.
+  return { _id: { $in: [] } };
+};
 
 const buildEmptyOverview = (user) => ({
   hasOrganization: false,
@@ -62,6 +135,7 @@ export const fetchDashboardOverview = async ({
   organization,
   membership,
   user,
+  scopeFilter = null,
 }) => {
   if (!organization) {
     return buildEmptyOverview(user);
@@ -70,13 +144,28 @@ export const fetchDashboardOverview = async ({
   const orgMatch = { organization: organization._id };
   const personalMatch = { organization: organization._id, author: user._id };
 
+  const isScoped = hasScopedDashboardFilter(scopeFilter);
+  const scopedArticleIds = isScoped
+    ? await resolveScopedDashboardArticleIds({ organization, scopeFilter })
+    : null;
+  const scopedArticleMatch = isScoped
+    ? { _id: { $in: objectIds(scopedArticleIds || []) } }
+    : {};
+  const articleOrgMatch = { ...orgMatch, ...scopedArticleMatch };
+  const articlePersonalMatch = { ...personalMatch, ...scopedArticleMatch };
+  const newspaperMatch = { ...orgMatch, ...scopedNewspaperMatch(scopeFilter) };
+  const editionMatch = {
+    ...orgMatch,
+    ...scopedEditionMatch({ membershipRole: membership.role, scopeFilter }),
+  };
+
   const toMap = (rows) =>
     rows.reduce((acc, row) => {
       acc[row._id] = row.count;
       return acc;
     }, {});
 
-  if (membership.role === USER_ROLES.JOURNALIST) {
+  if (membership.role === USER_ROLES.JOURNALIST || membership.role === ORG_ROLE_KEYS.REPORTER) {
     const personalCounts = await Article.aggregate([
       { $match: personalMatch },
       { $group: { _id: "$status", count: { $sum: 1 } } },
@@ -113,26 +202,28 @@ export const fetchDashboardOverview = async ({
     recentEditions,
   ] = await Promise.all([
     Article.aggregate([
-      { $match: orgMatch },
+      { $match: articleOrgMatch },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     Article.aggregate([
-      { $match: personalMatch },
+      { $match: articlePersonalMatch },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
-    OrganizationMembership.countDocuments({
-      organization: organization._id,
-      status: MEMBERSHIP_STATUSES.ACTIVE,
-    }),
+    isScoped
+      ? Promise.resolve(0)
+      : OrganizationMembership.countDocuments({
+          organization: organization._id,
+          status: MEMBERSHIP_STATUSES.ACTIVE,
+        }),
     Newspaper.aggregate([
-      { $match: orgMatch },
+      { $match: newspaperMatch },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
     Edition.aggregate([
-      { $match: orgMatch },
+      { $match: editionMatch },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
-    Edition.find(orgMatch)
+    Edition.find(editionMatch)
       .populate("newspaper", "name slug primaryColor")
       .sort({ publicationDate: -1, updatedAt: -1 })
       .limit(5),
@@ -234,6 +325,7 @@ export const fetchRecentArticles = async ({
   search = "",
   status = "",
   limit = 10,
+  scopeFilter = null,
 }) => {
   if (!organization) {
     return { hasOrganization: false, articles: [] };
@@ -241,8 +333,16 @@ export const fetchRecentArticles = async ({
 
   const query = { organization: organization._id };
 
-  if (membership.role === USER_ROLES.JOURNALIST) {
+  if (membership.role === USER_ROLES.JOURNALIST || membership.role === ORG_ROLE_KEYS.REPORTER) {
     query.author = user._id;
+  }
+
+  if (hasScopedDashboardFilter(scopeFilter)) {
+    const articleIds = await resolveScopedDashboardArticleIds({
+      organization,
+      scopeFilter,
+    });
+    query._id = { $in: articleIds || [] };
   }
 
   if (status && Object.values(ARTICLE_STATUSES).includes(status)) {
@@ -346,13 +446,21 @@ export const fetchDashboardActivity = async ({
   membership,
   user,
   limit = 12,
+  scopeFilter = null,
 }) => {
   if (!organization) {
     return { hasOrganization: false, activities: [] };
   }
 
   const query = { organization: organization._id };
-  if (membership.role === USER_ROLES.JOURNALIST) {
+  if (hasScopedDashboardFilter(scopeFilter)) {
+    const articleIds = await resolveScopedDashboardArticleIds({
+      organization,
+      scopeFilter,
+    });
+    query.article = { $in: articleIds || [] };
+  }
+  if (membership.role === USER_ROLES.JOURNALIST || membership.role === ORG_ROLE_KEYS.REPORTER) {
     const myArticleIds = await Article.find({
       organization: organization._id,
       author: user._id,
@@ -400,6 +508,7 @@ export const fetchDashboardWorkflow = async ({
   organization,
   membership,
   user,
+  scopeFilter = null,
 }) => {
   const emptyStages = WORKFLOW_ORDER.map((stage) => ({ stage, count: 0 }));
 
@@ -426,8 +535,15 @@ export const fetchDashboardWorkflow = async ({
   }
 
   const matchScope = { organization: organization._id };
-  if (membership.role === USER_ROLES.JOURNALIST) {
+  if (membership.role === USER_ROLES.JOURNALIST || membership.role === ORG_ROLE_KEYS.REPORTER) {
     matchScope.author = user._id;
+  }
+  if (hasScopedDashboardFilter(scopeFilter)) {
+    const articleIds = await resolveScopedDashboardArticleIds({
+      organization,
+      scopeFilter,
+    });
+    matchScope._id = { $in: objectIds(articleIds || []) };
   }
 
   const startDate = new Date(`${days[0]}T00:00:00.000Z`);

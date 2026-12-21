@@ -125,6 +125,7 @@ export const ensureNewspaperInOrganization = async (
 
 export const listNewspapersInOrganization = async ({
   organizationId,
+  scopeNewspaperIds = null,
   search = "",
   status = "",
   language = "",
@@ -137,6 +138,11 @@ export const listNewspapersInOrganization = async ({
   limit = 10,
 }) => {
   const baseMatch = { organization: organizationId };
+  if (Array.isArray(scopeNewspaperIds)) {
+    // Scoped roles only ever see explicitly assigned publications. An empty
+    // list intentionally resolves to no rows (fail closed).
+    baseMatch._id = { $in: scopeNewspaperIds };
+  }
 
   const allOrgsNewspapers = await Newspaper.find(baseMatch).select("status language");
   const stats = {

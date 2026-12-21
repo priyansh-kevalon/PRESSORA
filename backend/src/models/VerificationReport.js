@@ -255,6 +255,26 @@ const verificationReportSchema = new mongoose.Schema(
       ref: "User",
       required: [true, "Triggering user is required"],
     },
+    assignedOfficer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+    assignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    assignedAt: {
+      type: Date,
+      default: null,
+    },
+    assignmentVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     triggerMode: {
       type: String,
       enum: Object.values(VERIFICATION_TRIGGER_MODES),
@@ -494,6 +514,12 @@ verificationReportSchema.index({
   createdAt: -1,
 });
 verificationReportSchema.index({ organization: 1, jobStatus: 1, lockUntil: 1 });
+verificationReportSchema.index({
+  organization: 1,
+  assignedOfficer: 1,
+  reviewStatus: 1,
+  createdAt: -1,
+});
 
 const VerificationReport = mongoose.model(
   "VerificationReport",

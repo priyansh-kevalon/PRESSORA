@@ -79,12 +79,17 @@ export const evaluateCollectedItemDuplicates = async ({
   content = "",
   canonicalUrlHash = "",
   excludeCollectedId = null,
+  collectionCenterId = null,
 }) => {
   const candidateBody = excerpt || content;
+  const centerFilter = collectionCenterId
+    ? { collectionCenter: collectionCenterId }
+    : {};
 
   if (canonicalUrlHash) {
     const exactQuery = {
       organization: organizationId,
+      ...centerFilter,
       canonicalUrlHash,
     };
     if (excludeCollectedId) {
@@ -117,7 +122,7 @@ export const evaluateCollectedItemDuplicates = async ({
     }
   }
 
-  const collectedQuery = { organization: organizationId };
+  const collectedQuery = { organization: organizationId, ...centerFilter };
   if (excludeCollectedId) {
     collectedQuery._id = { $ne: excludeCollectedId };
   }
@@ -127,7 +132,9 @@ export const evaluateCollectedItemDuplicates = async ({
       .select("headline excerpt duplicateGroupId")
       .sort({ createdAt: -1 })
       .limit(120),
-    Article.find({ organization: organizationId })
+    collectionCenterId
+      ? Promise.resolve([])
+      : Article.find({ organization: organizationId })
       .select("title summary")
       .sort({ updatedAt: -1 })
       .limit(100),
@@ -206,7 +213,11 @@ export const evaluateCollectedItemDuplicates = async ({
 
   if (collectedIdsToGroup.length > 0) {
     await CollectedNews.updateMany(
-      { _id: { $in: collectedIdsToGroup }, organization: organizationId },
+      {
+        _id: { $in: collectedIdsToGroup },
+        organization: organizationId,
+        ...centerFilter,
+      },
       {
         $set: {
           duplicateGroupId: groupId,

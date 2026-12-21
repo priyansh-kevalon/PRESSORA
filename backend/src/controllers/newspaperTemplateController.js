@@ -11,8 +11,13 @@ import {
 
 export const getTemplatesController = asyncHandler(async (req, res) => {
   const { search, category, pageSize, orientation, status, sort } = req.query;
+  const role = req.membership?.role;
+  const scoped = req.scopedPanelFilter && !req.scopedPanelFilter.bypass;
+  // Designers/Prepress need built-ins; State/Edition managers remain built-in only.
+  const builtInOnly = scoped && !["Designer", "PrepressOperator"].includes(role);
   const templates = await listTemplates({
     organizationId: req.organization._id,
+    builtInOnly,
     search,
     category,
     pageSize,

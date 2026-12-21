@@ -24,4 +24,13 @@ export const {
   listReportActivities,
 } = verificationApi;
 
+export const listAssignableVerificationOfficers = () =>
+  authApiClient.get("/verification/reports/assignable-officers");
+
+export const assignVerificationReport = (reportId, officerId, expectedVersion) =>
+  authApiClient.post(`/verification/reports/${reportId}/assignment`, {
+    officerId,
+    expectedVersion,
+  });
+
 export default verificationApi;

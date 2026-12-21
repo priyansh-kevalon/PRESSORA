@@ -242,6 +242,7 @@ const getTemplateUsageMap = async (organizationId) => {
 
 export const listTemplates = async ({
   organizationId,
+  builtInOnly = false,
   search = "",
   category = "All",
   pageSize = "All",
@@ -252,14 +253,16 @@ export const listTemplates = async ({
   await ensureBuiltInTemplates();
   const orgObjectId = ensureObjectId(organizationId, "organization ID");
 
-  const andClauses = [
-    {
-      $or: [
-        { isBuiltIn: true },
-        { organization: orgObjectId },
-      ],
-    },
-  ];
+  const andClauses = builtInOnly
+    ? [{ isBuiltIn: true }]
+    : [
+        {
+          $or: [
+            { isBuiltIn: true },
+            { organization: orgObjectId },
+          ],
+        },
+      ];
 
   if (status && status !== "All") {
     andClauses.push({ status });

@@ -10,6 +10,7 @@ export const NOTIFICATION_TYPES = Object.freeze({
   ARTICLE_PUBLISHED: "article.published",
   ARTICLE_REOPENED: "article.reopened",
   ARTICLE_COMMENT_ADDED: "article.comment_added",
+  PRODUCTION_ISSUE_REPORTED: "production.issue_reported",
 });
 
 const notificationSchema = new mongoose.Schema(

@@ -90,9 +90,12 @@ const EDITORIAL_MODIFIABLE_STATUSES = new Set([
   ARTICLE_STATUSES.CHANGES_REQUESTED,
 ]);
 
+// Roles eligible for editorial assignment/review actions (must also hold
+// the corresponding permission at the route layer).
 const REVIEWER_ELIGIBLE_ROLES = new Set([
   USER_ROLES.ADMIN,
   USER_ROLES.EDITOR,
+  "ChiefEditor",
 ]);
 
 const POPULATE_WORKFLOW_ARTICLE_FIELDS = [

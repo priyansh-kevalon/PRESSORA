@@ -13,11 +13,34 @@ import {
   authorizeOrganizationPermissions,
   requireOrganization,
 } from "../middlewares/organizationMiddleware.js";
+import ApiError from "../utils/ApiError.js";
+import { roleHasPermission } from "../config/permissions.js";
+
+const authorizePageDesignPermission = (req, _res, next) => {
+  const role = req.membership?.role;
+  if (
+    roleHasPermission(role, PERMISSIONS.EDITIONS_MANAGE) ||
+    roleHasPermission(role, PERMISSIONS.ASSIGNED_PAGES_MANAGE)
+  ) {
+    return next();
+  }
+  return next(new ApiError(403, "You do not have permission to manage page layouts"));
+};
 import { PERMISSIONS } from "../config/permissions.js";
+import {
+  attachScopedPanelAccess,
+  requireScopedEditionAccess,
+  denyScopedEditionMutation,
+} from "../middlewares/scopedResourceMiddleware.js";
 
 const router = Router({ mergeParams: true });
 
-router.use(protect, requireOrganization());
+router.use(
+  protect,
+  requireOrganization(),
+  attachScopedPanelAccess,
+  requireScopedEditionAccess
+);
 
 router.get(
   "/",
@@ -40,21 +63,24 @@ router.get(
 router.post(
   "/",
   verifyCsrf,
-  authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
+  authorizePageDesignPermission,
+  denyScopedEditionMutation,
   createPage
 );
 
 router.patch(
   "/:pageId",
   verifyCsrf,
-  authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
+  authorizePageDesignPermission,
+  denyScopedEditionMutation,
   updatePage
 );
 
 router.delete(
   "/:pageId",
   verifyCsrf,
-  authorizeOrganizationPermissions(PERMISSIONS.EDITIONS_MANAGE),
+  authorizePageDesignPermission,
+  denyScopedEditionMutation,
   deletePage
 );
 

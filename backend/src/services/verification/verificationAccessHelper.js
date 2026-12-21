@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { PERMISSIONS, roleHasPermission } from "../../config/permissions.js";
+import { ORG_ROLE_KEYS } from "../../config/roles.js";
 import Article, { ARTICLE_STATUSES } from "../../models/Article.js";
 import { isValidHostname } from "../../models/SourceCredibility.js";
 import { USER_ROLES } from "../../models/User.js";
@@ -58,6 +59,7 @@ export const assertVerificationArticleAccess = async ({
   userId,
   membershipRole,
   action = "view",
+  reportId = null,
 }) => {
   assertValidObjectId(organizationId, "Organization");
   assertValidObjectId(articleId, "Article");
@@ -84,11 +86,27 @@ export const assertVerificationArticleAccess = async ({
     throw new ApiError(404, "Article not found in this organization.");
   }
 
-  const isPrivileged = [USER_ROLES.ADMIN, USER_ROLES.EDITOR].includes(
+  const isPrivileged = [
+    USER_ROLES.ADMIN,
+    USER_ROLES.EDITOR,
+    ORG_ROLE_KEYS.CHIEF_EDITOR,
+    ORG_ROLE_KEYS.VERIFICATION_SUPERVISOR,
+  ].includes(
     membershipRole
   );
 
-  if (!isPrivileged) {
+  if (membershipRole === ORG_ROLE_KEYS.VERIFICATION_OFFICER) {
+    if (reportId) assertValidObjectId(reportId, "Verification report");
+    const assigned = await VerificationReport.exists({
+      ...(reportId ? { _id: reportId } : {}),
+      organization: organizationId,
+      article: article._id,
+      assignedOfficer: userId,
+    });
+    if (!assigned) {
+      throw new ApiError(403, "Verification report is not assigned to this officer.");
+    }
+  } else if (!isPrivileged) {
     if (!article.author.equals(userId)) {
       throw new ApiError(
         403,

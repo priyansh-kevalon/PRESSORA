@@ -57,6 +57,9 @@ const EditionsPage = () => {
     activeRole,
     PERMISSIONS.EDITIONS_MANAGE
   );
+  const canDesignPages =
+    hasRolePermission(activeRole, PERMISSIONS.EDITIONS_MANAGE) ||
+    hasRolePermission(activeRole, PERMISSIONS.ASSIGNED_PAGES_MANAGE);
   const canApproveEditions = hasRolePermission(
     activeRole,
     PERMISSIONS.EDITIONS_APPROVE
@@ -531,7 +534,7 @@ const EditionsPage = () => {
                           <Eye className="h-3 w-3" />
                           <span>Open</span>
                         </Link>
-                        {canManageEditions && (
+                        {canDesignPages && (
                           <button
                             type="button"
                             disabled={busyId === ed.id}

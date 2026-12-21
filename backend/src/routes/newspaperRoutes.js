@@ -29,10 +29,15 @@ import {
   validateUpdateCategory,
   validateUpdateNewspaper,
 } from "../middlewares/newspaperValidation.js";
+import {
+  attachScopedPanelAccess,
+  requireScopedNewspaperAccess,
+  requireScopedNewspaperCreateAccess,
+} from "../middlewares/scopedResourceMiddleware.js";
 
 const router = Router();
 
-router.use(protect, requireOrganization());
+router.use(protect, requireOrganization(), attachScopedPanelAccess);
 
 router.get(
   "/",
@@ -44,12 +49,14 @@ router.post(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.NEWSPAPERS_MANAGE),
   validateCreateNewspaper,
+  requireScopedNewspaperCreateAccess,
   createNewspaper
 );
 router.get(
   "/:newspaperId",
   authorizeOrganizationPermissions(PERMISSIONS.NEWSPAPERS_VIEW),
   validateNewspaperIdParam,
+  requireScopedNewspaperAccess,
   getNewspaperById
 );
 router.patch(
@@ -57,6 +64,7 @@ router.patch(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.NEWSPAPERS_MANAGE),
   validateUpdateNewspaper,
+  requireScopedNewspaperAccess,
   updateNewspaper
 );
 router.delete(
@@ -64,6 +72,7 @@ router.delete(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.NEWSPAPERS_MANAGE),
   validateNewspaperIdParam,
+  requireScopedNewspaperAccess,
   deleteNewspaper
 );
 
@@ -72,6 +81,7 @@ router.get(
   "/:newspaperId/categories",
   authorizeOrganizationPermissions(PERMISSIONS.CATEGORIES_VIEW),
   validateNewspaperIdParam,
+  requireScopedNewspaperAccess,
   getNewspaperCategories
 );
 router.post(
@@ -79,6 +89,7 @@ router.post(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.CATEGORIES_MANAGE),
   validateCreateCategory,
+  requireScopedNewspaperAccess,
   createNewspaperCategory
 );
 router.patch(
@@ -86,6 +97,7 @@ router.patch(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.CATEGORIES_MANAGE),
   validateReorderCategories,
+  requireScopedNewspaperAccess,
   reorderCategories
 );
 router.patch(
@@ -93,6 +105,7 @@ router.patch(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.CATEGORIES_MANAGE),
   validateUpdateCategory,
+  requireScopedNewspaperAccess,
   updateNewspaperCategory
 );
 router.delete(
@@ -100,6 +113,7 @@ router.delete(
   verifyCsrf,
   authorizeOrganizationPermissions(PERMISSIONS.CATEGORIES_MANAGE),
   validateCategoryParams,
+  requireScopedNewspaperAccess,
   deleteNewspaperCategory
 );
 

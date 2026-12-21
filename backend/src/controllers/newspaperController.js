@@ -8,12 +8,18 @@ import {
   updateNewspaperInOrganization,
 } from "../services/newspaperService.js";
 
+const scopedIdsFor = (req, key) =>
+  req.scopedPanelFilter && !req.scopedPanelFilter.bypass
+    ? req.scopedPanelFilter[key] || []
+    : null;
+
 /**
  * GET /api/newspapers
  */
 export const getNewspapers = asyncHandler(async (req, res) => {
   const result = await listNewspapersInOrganization({
     organizationId: req.organization._id,
+    scopeNewspaperIds: scopedIdsFor(req, "newspaperIds"),
     search: req.query.search || "",
     status: req.query.status || "",
     language: req.query.language || "",

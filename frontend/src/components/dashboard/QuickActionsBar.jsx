@@ -98,6 +98,50 @@ const buildEditorShortcuts = (recentEditionId = "") => [
   },
 ];
 
+
+const REPORTER_SHORTCUTS = [
+  {
+    label: "Create Article",
+    description: "Start a new draft",
+    action: "create-article",
+    icon: FilePlus2,
+  },
+  {
+    label: "My Articles",
+    description: "Edit and track your stories",
+    to: "/dashboard/articles?mine=true",
+    icon: FileText,
+    iconTint: "bg-blue-50 text-blue-700 ring-blue-100",
+  },
+  {
+    label: "My Drafts",
+    description: "Continue unfinished drafts",
+    to: "/dashboard/articles?status=Draft&mine=true",
+    icon: FilePlus2,
+    iconTint: "bg-slate-100 text-slate-700 ring-slate-200",
+  },
+  {
+    label: "Submitted",
+    description: "Stories awaiting editorial review",
+    to: "/dashboard/articles?status=Submitted&mine=true",
+    icon: Newspaper,
+    iconTint: "bg-sky-50 text-sky-700 ring-sky-100",
+  },
+  {
+    label: "Changes Requested",
+    description: "Review feedback to address",
+    to: "/dashboard/articles?status=Changes+Requested&mine=true",
+    icon: MessageSquareText,
+    iconTint: "bg-orange-50 text-orange-700 ring-orange-100",
+  },
+  {
+    label: "Approved / Published",
+    description: "See approved and published work",
+    to: "/dashboard/articles?status=Approved&mine=true",
+    icon: Image,
+    iconTint: "bg-emerald-50 text-emerald-700 ring-emerald-100",
+  },
+];
 const JOURNALIST_SHORTCUTS = [
   {
     label: "Create Article",
@@ -148,6 +192,8 @@ const ROLE_SUBTITLES = {
     "Editorial desk shortcuts for article review, edition planning, and page production",
   Journalist:
     "Personal reporting shortcuts for drafting stories, wire feeds, and editor feedback",
+  Reporter:
+    "Reporter shortcuts for drafting stories, submitting for review, and tracking editorial feedback",
 };
 
 const ShortcutCard = ({ item, hasOrganization, onCreateArticle }) => {
@@ -223,7 +269,9 @@ const QuickActionsBar = ({
       ? ADMIN_SHORTCUTS
       : role === "Editor"
         ? buildEditorShortcuts(recentEditionId)
-        : JOURNALIST_SHORTCUTS;
+        : role === "Reporter"
+          ? REPORTER_SHORTCUTS
+          : JOURNALIST_SHORTCUTS;
 
   const showHeaderCreateButton = role === "Editor" && Boolean(onCreateArticle);
 

@@ -251,6 +251,12 @@ const NewspaperPageDesignerPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeRole } = useOrganization();
   const canManageEditions = hasRolePermission(activeRole, PERMISSIONS.EDITIONS_MANAGE);
+  const canManageAssignedPages = hasRolePermission(
+    activeRole,
+    PERMISSIONS.ASSIGNED_PAGES_MANAGE
+  );
+  const canDesignPages = canManageEditions || canManageAssignedPages;
+  const canManageTemplates = canManageEditions;
 
   const [workspace, setWorkspace] = useState(null);
   const [pages, setPages] = useState([]);
@@ -274,7 +280,7 @@ const NewspaperPageDesignerPage = () => {
 
   const edition = workspace?.edition || null;
   const isEditableEdition = !!edition && !["Published", "Archived"].includes(edition.status);
-  const canEdit = canManageEditions && isEditableEdition;
+  const canEdit = canDesignPages && isEditableEdition;
 
   const activePage = useMemo(() => pages.find((p) => p._id === activePageId) || null, [pages, activePageId]);
   const selectedElement = useMemo(() => activePage?.elements?.find((e) => e._cid === selectedElementId) || null, [activePage, selectedElementId]);
@@ -793,17 +799,17 @@ const NewspaperPageDesignerPage = () => {
           >
             <LayoutTemplate className="h-4 w-4 text-[#2A9D8F]" /> Templates
           </button>
-          <button
+          {canManageTemplates ? <button
             type="button"
             onClick={() => {
               setSaveTemplateError("");
               setSaveAsTemplateOpen(true);
             }}
-            disabled={!canManageEditions || !activePage || saving}
+            disabled={!canEdit || !activePage || saving}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <BookmarkPlus className="h-4 w-4 text-[#0B132B]" /> Save as Template
-          </button>
+          </button> : null}
           <Link
             to={`/dashboard/editions/${editionId}/print`}
             onClick={(e) => handleExportNavigate(e, `/dashboard/editions/${editionId}/print`)}
@@ -836,12 +842,12 @@ const NewspaperPageDesignerPage = () => {
         </div>
       </div>
 
-      {!canManageEditions && (
+      {!canDesignPages && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          You have view access only. Page creation and editing require edition management permission.
+          You have view access only. Page creation and editing require assigned page-design permission.
         </div>
       )}
-      {canManageEditions && !isEditableEdition && (
+      {canDesignPages && !isEditableEdition && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
           This edition is {edition?.status || "not editable"}. Published or archived editions cannot be modified.
         </div>
@@ -1286,14 +1292,14 @@ const NewspaperPageDesignerPage = () => {
         onApplyTemplate={applyTemplateToDesigner}
       />
 
-      <SaveAsTemplateModal
+      {canManageTemplates ? <SaveAsTemplateModal
         isOpen={saveAsTemplateOpen}
         activePage={activePage}
         isSaving={saveTemplateBusy}
         error={saveTemplateError}
         onClose={() => setSaveAsTemplateOpen(false)}
         onSave={handleSaveAsTemplate}
-      />
+      /> : null}
     </div>
   );
 };

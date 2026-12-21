@@ -27,6 +27,14 @@ export const COLLECTED_IMPORT_STATUSES = Object.freeze({
   ARCHIVED: "archived",
 });
 
+export const COLLECTION_WORK_STATUSES = Object.freeze([
+  "submitted",
+  "triaged",
+  "accepted",
+  "rejected",
+  "sent_to_newsroom",
+]);
+
 const duplicateMatchSchema = new mongoose.Schema(
   {
     targetType: {
@@ -81,6 +89,30 @@ const collectedNewsSchema = new mongoose.Schema(
       required: [true, "Organization is required"],
       index: true,
     },
+    collectionCenter: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "CollectionCenter",
+      default: null,
+      index: true,
+    },
+    collectionStatus: {
+      type: String,
+      enum: COLLECTION_WORK_STATUSES,
+      default: null,
+      index: true,
+    },
+    collectionAssignedTo: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+    collectionAssignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    collectionAssignedAt: { type: Date, default: null },
     source: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "NewsSource",
@@ -275,6 +307,12 @@ const collectedNewsSchema = new mongoose.Schema(
 );
 
 collectedNewsSchema.index({ organization: 1, createdAt: -1 });
+collectedNewsSchema.index({
+  organization: 1,
+  collectionCenter: 1,
+  collectionStatus: 1,
+  createdAt: -1,
+});
 collectedNewsSchema.index(
   { organization: 1, canonicalUrlHash: 1 },
   {

@@ -23,3 +23,12 @@ export const deleteNewspaperPage = async (editionId, pageId) => {
 export const fetchEditionPrintExportData = async (editionId, params = {}) => {
   return authApiClient.get(`/editions/${editionId}/pages/export`, { params });
 };
+
+export const fetchEditionProductionStatus = async (editionId) =>
+  authApiClient.get(`/editions/${editionId}/production`);
+
+export const runEditionProductionCheck = async (editionId) =>
+  authApiClient.post(`/editions/${editionId}/production/check`);
+
+export const reportEditionProductionIssue = async (editionId, description) =>
+  authApiClient.post(`/editions/${editionId}/production/issues`, { description });

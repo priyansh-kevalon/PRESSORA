@@ -17,6 +17,7 @@ export const getDashboardOverview = asyncHandler(async (req, res) => {
     organization: req.organization,
     membership: req.membership,
     user: req.user,
+    scopeFilter: req.scopedPanelFilter || null,
   });
 
   res
@@ -35,6 +36,7 @@ export const getRecentArticles = asyncHandler(async (req, res) => {
     search: req.query.search || "",
     status: req.query.status || "",
     limit: req.query.limit || 10,
+    scopeFilter: req.scopedPanelFilter || null,
   });
 
   res
@@ -51,6 +53,7 @@ export const getDashboardActivity = asyncHandler(async (req, res) => {
     membership: req.membership,
     user: req.user,
     limit: req.query.limit || 12,
+    scopeFilter: req.scopedPanelFilter || null,
   });
 
   res
@@ -66,6 +69,7 @@ export const getDashboardWorkflow = asyncHandler(async (req, res) => {
     organization: req.organization,
     membership: req.membership,
     user: req.user,
+    scopeFilter: req.scopedPanelFilter || null,
   });
 
   res

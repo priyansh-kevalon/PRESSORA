@@ -214,7 +214,9 @@ const VerificationWorkbenchPage = ({ initialTab = "overview" }) => {
                 : "Editorial Fact-Checking & Verification Overview"}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              {isJournalist
+              {activeRole === "VerificationOfficer"
+                ? `Review only reports assigned to you in ${activeOrganization.name}. You can review claims and evidence but cannot sign off or publish articles.`
+                : isJournalist
                 ? `Inspect verification reports and evidence status for your own articles in ${activeOrganization.name}.`
                 : `Verify extracted claims, inspect grounded evidence, resolve AI-human disagreements, and complete authoritative editorial sign-offs for ${activeOrganization.name}.`}
             </p>

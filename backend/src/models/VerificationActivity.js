@@ -28,6 +28,8 @@ export const VERIFICATION_ACTIVITY_ACTIONS = Object.freeze([
   "report.ready_for_signoff",
   "report.signed_off",
   "report.signoff_invalidated",
+  "report.assigned",
+  "report.unassigned",
 ]);
 
 const verificationActivitySchema = new mongoose.Schema(

@@ -5,6 +5,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardCheck,
+  Crown,
   FilePlus2,
   MailWarning,
   PenLine,
@@ -17,6 +18,10 @@ import {
 import AdminDashboardWorkspace from "./AdminDashboardWorkspace.jsx";
 import EditorDashboardWorkspace from "./EditorDashboardWorkspace.jsx";
 import JournalistDashboardWorkspace from "./JournalistDashboardWorkspace.jsx";
+import ReporterDashboardWorkspace from "./ReporterDashboardWorkspace.jsx";
+import ChiefEditorDashboardWorkspace from "./ChiefEditorDashboardWorkspace.jsx";
+import DesignerDashboardWorkspace from "./DesignerDashboardWorkspace.jsx";
+import PrepressDashboardWorkspace from "./PrepressDashboardWorkspace.jsx";
 import CreateArticleModal from "./CreateArticleModal.jsx";
 import EditorialActionModal from "./EditorialActionModal.jsx";
 import WorkflowAlertBanner from "./WorkflowAlertBanner.jsx";
@@ -48,6 +53,8 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
   const rawRole = dashboardRole || activeRole || user?.role || "Journalist";
   const effectiveRole =
     activeRole === "Journalist" ? "Journalist" : rawRole;
+  const isEditorialManager =
+    effectiveRole === "Editor" || effectiveRole === "ChiefEditor";
   const orgId = activeOrganization?.id || "";
 
   const [overview, setOverview] = useState(null);
@@ -132,7 +139,7 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
         }
         setPendingReviewArticles([]);
         setRoleArticlesPool([]);
-      } else if (effectiveRole === "Editor") {
+      } else if (isEditorialManager) {
         const [memResult, subResult, revResult, poolResult] =
           await Promise.allSettled([
             fetchOrganizationMembers(orgId),
@@ -187,7 +194,7 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
     } finally {
       setLoading(false);
     }
-  }, [effectiveRole, orgId]);
+  }, [effectiveRole, isEditorialManager, orgId]);
 
   useEffect(() => {
     loadDashboardData();
@@ -281,10 +288,19 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
                 <Settings className="h-3.5 w-3.5" />
                 <span>Organization Settings</span>
               </Link>
+              {activeOrganization?.isOwner && (
+                <Link
+                  to="/dashboard/organization-owner"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+                >
+                  <Crown className="h-3.5 w-3.5" />
+                  <span>Owner Controls</span>
+                </Link>
+              )}
             </>
           )}
 
-          {effectiveRole === "Editor" && (
+          {isEditorialManager && (
             <>
               <button
                 type="button"
@@ -324,6 +340,17 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
                 <span>Create New Article</span>
               </button>
             </>
+          )}
+          {effectiveRole === "Reporter" && (
+            <button
+              type="button"
+              disabled={!hasOrganization}
+              onClick={() => setCreateArticleOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B132B] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-[#132043] disabled:opacity-50"
+            >
+              <PenLine className="h-3.5 w-3.5" />
+              <span>Create New Article</span>
+            </button>
           )}
         </div>
       </div>
@@ -420,15 +447,47 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
           activeOrganization={activeOrganization}
           hasOrganization={hasOrganization}
         />
-      ) : effectiveRole === "Editor" ? (
-        <EditorDashboardWorkspace
+      ) : isEditorialManager ? (
+        effectiveRole === "ChiefEditor" ? (
+          <ChiefEditorDashboardWorkspace
+            overview={overview}
+            workflow={workflow}
+            pendingReviewArticles={pendingReviewArticles}
+            articles={articles}
+            decisionPool={roleArticlesPool}
+            newspapers={newspapers}
+            members={members}
+            activities={activities}
+            currentUserId={user?.id || ""}
+            hasOrganization={hasOrganization}
+            onCreateArticle={() => setCreateArticleOpen(true)}
+            onWorkflowAction={triggerWorkflowAction}
+            busyArticleId={submittingArticleId}
+          />
+        ) : (
+          <EditorDashboardWorkspace
+            overview={overview}
+            workflow={workflow}
+            pendingReviewArticles={pendingReviewArticles}
+            articles={articles}
+            decisionPool={roleArticlesPool}
+            newspapers={newspapers}
+            members={members}
+            activities={activities}
+            currentUserId={user?.id || ""}
+            hasOrganization={hasOrganization}
+            onCreateArticle={() => setCreateArticleOpen(true)}
+            onWorkflowAction={triggerWorkflowAction}
+            busyArticleId={submittingArticleId}
+          />
+        )
+      ) : effectiveRole === "Reporter" ? (
+        <ReporterDashboardWorkspace
           overview={overview}
           workflow={workflow}
-          pendingReviewArticles={pendingReviewArticles}
           articles={articles}
-          decisionPool={roleArticlesPool}
+          personalArticlesPool={roleArticlesPool}
           newspapers={newspapers}
-          members={members}
           activities={activities}
           currentUserId={user?.id || ""}
           hasOrganization={hasOrganization}
@@ -436,6 +495,10 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
           onWorkflowAction={triggerWorkflowAction}
           busyArticleId={submittingArticleId}
         />
+      ) : effectiveRole === "Designer" ? (
+        <DesignerDashboardWorkspace hasOrganization={hasOrganization} />
+      ) : effectiveRole === "PrepressOperator" ? (
+        <PrepressDashboardWorkspace hasOrganization={hasOrganization} />
       ) : (
         <JournalistDashboardWorkspace
           overview={overview}

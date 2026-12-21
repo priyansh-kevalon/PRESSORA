@@ -2,6 +2,7 @@ import { Router } from "express";
 import { PERMISSIONS } from "../config/permissions.js";
 import {
   addReportEditorialNoteController,
+  assignVerificationReportController,
   getArticleVerificationController,
   getReportClaimDetailsController,
   getReportClaimHistoryController,
@@ -10,6 +11,7 @@ import {
   listReportActivitiesController,
   listReportClaimsController,
   listVerificationReportsController,
+  listAssignableVerificationOfficersController,
   markReportReadyForSignOffController,
   requestAdditionalEvidenceController,
   resolveAdditionalEvidenceController,
@@ -71,6 +73,19 @@ router.get(
   authorizeOrganizationPermissions(PERMISSIONS.VERIFICATION_VIEW),
   validateListVerificationReportsQuery,
   listVerificationReportsController
+);
+
+router.get(
+  "/reports/assignable-officers",
+  authorizeOrganizationPermissions(PERMISSIONS.VERIFICATION_ASSIGN),
+  listAssignableVerificationOfficersController
+);
+router.post(
+  "/reports/:reportId/assignment",
+  verifyCsrf,
+  authorizeOrganizationPermissions(PERMISSIONS.VERIFICATION_ASSIGN),
+  validateVerificationReportParam,
+  assignVerificationReportController
 );
 
 router.get(

@@ -642,6 +642,7 @@ export const listArticleEvidence = async ({
     userId,
     membershipRole,
     action: "view",
+    reportId,
   });
 
   const query = {
