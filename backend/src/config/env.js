@@ -191,14 +191,6 @@ const env = {
     expiresIn: process.env.JWT_EXPIRES_IN || "1d",
     rememberExpiresIn: process.env.JWT_REMEMBER_EXPIRES_IN || "7d",
   },
-  smtp: {
-    host: process.env.SMTP_HOST || "",
-    port: Number.parseInt(process.env.SMTP_PORT || "587", 10),
-    secure: process.env.SMTP_SECURE === "true",
-    user: process.env.SMTP_USER || "",
-    password: process.env.SMTP_PASSWORD || "",
-    from: process.env.EMAIL_FROM || "",
-  },
   ai: {
     provider: (process.env.AI_PROVIDER || "").trim().toLowerCase(),
     apiKey: (process.env.AI_API_KEY || "").trim(),

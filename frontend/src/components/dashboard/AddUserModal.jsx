@@ -15,7 +15,7 @@ const AddUserModal = ({
   onClose,
   onSuccess,
 }) => {
-  const [mode, setMode] = useState("invite");
+  const [mode, setMode] = useState("direct");
   const [organizationId, setOrganizationId] = useState(defaultOrgId);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -127,21 +127,6 @@ const AddUserModal = ({
           <button
             type="button"
             onClick={() => {
-              setMode("invite");
-              setError("");
-            }}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
-              mode === "invite"
-                ? "bg-[#0B132B] text-white"
-                : "text-slate-600 hover:text-[#0B132B]"
-            }`}
-          >
-            <Mail className="h-3.5 w-3.5" />
-            <span>Send Email Invitation</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               setMode("direct");
               setError("");
             }}
@@ -154,9 +139,31 @@ const AddUserModal = ({
             <UserPlus className="h-3.5 w-3.5" />
             <span>Add Existing User</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode("invite");
+              setError("");
+            }}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+              mode === "invite"
+                ? "bg-[#0B132B] text-white"
+                : "text-slate-600 hover:text-[#0B132B]"
+            }`}
+          >
+            <Mail className="h-3.5 w-3.5" />
+            <span>Pending Invitation</span>
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {mode === "invite" && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+              Automated email invitations are unavailable because email delivery is disabled.
+              Ask your teammate to register with email and password first, then use{" "}
+              <strong>Add Existing User</strong>.
+            </div>
+          )}
           {error && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
               {error}
@@ -282,7 +289,7 @@ const AddUserModal = ({
                 {submitting
                   ? "Processing..."
                   : mode === "invite"
-                  ? "Send Invitation"
+                  ? "Save Pending Invitation"
                   : "Add Member"}
               </span>
             </button>

@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { AlertCircle, CheckCircle2, Loader2, Mail } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import AuthLayout from "../components/auth/AuthLayout.jsx";
-import {
-  resendVerificationEmail,
-  verifyEmailToken,
-} from "../services/authService.js";
+import { verifyEmailToken } from "../services/authService.js";
 import { useAuth } from "../hooks/useAuth.js";
 
 // Deduplicates single-use token verification across React StrictMode double-mounts.
@@ -19,9 +16,6 @@ const VerifyEmailPage = () => {
 
   const [verifying, setVerifying] = useState(Boolean(token));
   const [verifyResult, setVerifyResult] = useState(null);
-  const [resendEmail, setResendEmail] = useState("");
-  const [resendStatus, setResendStatus] = useState(null);
-  const [resending, setResending] = useState(false);
 
   useEffect(() => {
     if (!token) {
@@ -65,37 +59,6 @@ const VerifyEmailPage = () => {
       active = false;
     };
   }, [token]);
-
-  const handleResend = async (event) => {
-    event.preventDefault();
-    setResendStatus(null);
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resendEmail.trim())) {
-      setResendStatus({
-        type: "error",
-        message: "Please enter a valid email address.",
-      });
-      return;
-    }
-
-    setResending(true);
-    try {
-      const response = await resendVerificationEmail(resendEmail.trim());
-      setResendStatus({
-        type: "success",
-        message:
-          response?.message ||
-          "If an unverified account matches that email, a verification link has been sent.",
-      });
-    } catch (err) {
-      setResendStatus({
-        type: "error",
-        message: err.message || "Unable to resend verification email.",
-      });
-    } finally {
-      setResending(false);
-    }
-  };
 
   return (
     <AuthLayout
@@ -150,46 +113,21 @@ const VerifyEmailPage = () => {
 
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
           <h2 className="font-serif text-lg font-semibold text-[#0B132B]">
-            Need a new verification link?
+            Email Verification Delivery Unavailable
           </h2>
-          <p className="mt-1 text-xs text-slate-600">
-            Enter your registered email address to request a fresh verification email.
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            Automated verification email delivery is disabled in this environment. Normal
+            newsroom and audience accounts sign in directly using their registered email
+            address and password.
           </p>
-
-          {resendStatus && (
-            <p
-              className={`mt-3 text-xs font-medium ${
-                resendStatus.type === "success"
-                  ? "text-emerald-700"
-                  : "text-rose-700"
-              }`}
+          <div className="mt-4">
+            <Link
+              to={isAuthenticated ? getDashboardPathForRole(user?.role) : "/login"}
+              className="inline-block rounded-lg bg-[#0B132B] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#132043]"
             >
-              {resendStatus.message}
-            </p>
-          )}
-
-          <form onSubmit={handleResend} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-            <div className="relative flex-1">
-              <Mail
-                className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-slate-400"
-                aria-hidden="true"
-              />
-              <input
-                type="email"
-                value={resendEmail}
-                onChange={(e) => setResendEmail(e.target.value)}
-                placeholder="editor@publication.org"
-                className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-3 pl-9 text-sm text-[#0B132B] focus:border-blue-700 focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={resending}
-              className="rounded-lg bg-[#0B132B] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#132043] disabled:opacity-60"
-            >
-              {resending ? "Sending..." : "Resend Link"}
-            </button>
-          </form>
+              {isAuthenticated ? "Go to Dashboard" : "Sign In"}
+            </Link>
+          </div>
         </div>
       </div>
     </AuthLayout>

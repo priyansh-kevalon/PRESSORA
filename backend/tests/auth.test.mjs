@@ -335,9 +335,10 @@ test("Auth & RBAC end-to-end security suite", async (t) => {
     const knownForgot = await recoveryClient.request("POST", "/api/auth/forgot-password", {
       email: journalistEmail,
     });
-    assert.equal(unknownForgot.status, 200);
-    assert.equal(knownForgot.status, 200);
+    assert.equal(unknownForgot.status, 503);
+    assert.equal(knownForgot.status, 503);
     assert.equal(unknownForgot.body.message, knownForgot.body.message);
+    assert.match(knownForgot.body.message, /unavailable/i);
 
     // Expired reset token test
     const expiredPair = generateOpaqueToken();

@@ -55,7 +55,7 @@ Copy the example files and fill in environment-specific values. Do **not** commi
    - Proxy/cookies (Render): `TRUST_PROXY`, `COOKIE_SAME_SITE` (`none` for cross-origin HTTPS, `lax` for same-origin/local)
    - Auth: `JWT_SECRET`, `JWT_EXPIRES_IN`, `JWT_REMEMBER_EXPIRES_IN`, rate-limit vars
    - Contact/public: `CONTACT_RATE_LIMIT_MAX`
-   - Optional integrations: SMTP, AI provider, RSS, verification scheduler/settings
+   - Optional integrations: AI provider, RSS, verification scheduler/settings
 2. **Frontend**: copy `frontend/.env.example` to `frontend/.env`.
    - `VITE_APP_NAME` - UI display name
    - `VITE_BACKEND_ORIGIN` - backend origin for split-origin deployment (e.g. `https://<backend>.onrender.com`); leave empty for same-origin/local proxy
@@ -135,7 +135,7 @@ This is the documented current state for compatibility. Any API path migration s
 
 - **Frontend (Render Static Site):** root `frontend`, build `npm install && npm run build`, publish `dist`, add SPA rewrite `/* -> /index.html`. Set `VITE_BACKEND_ORIGIN=https://<backend>.onrender.com`.
 - **Backend (Render Web Service):** root `backend`, build `npm install`, start `npm start`, health check `/api/v1/health`. Set `NODE_ENV=production`, `TRUST_PROXY=1`, `COOKIE_SAME_SITE=none`, `CLIENT_ORIGIN`/`FRONTEND_URL=https://<frontend>.onrender.com`, `BACKEND_URL=https://<backend>.onrender.com`, strong `JWT_SECRET`, and Atlas `MONGODB_URI`.
-- **Secrets:** do not put SMTP/AI/JWT/Mongo secrets in `VITE_*` frontend vars. Use Render secret env vars.
+- **Secrets:** do not put AI/JWT/Mongo secrets in `VITE_*` frontend vars. Use Render secret env vars.
 
 ## Continuous Integration
 

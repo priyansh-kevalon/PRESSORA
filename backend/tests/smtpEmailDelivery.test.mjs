@@ -3,32 +3,17 @@ import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import createApp from "../src/app.js";
 import User, { USER_ROLES } from "../src/models/User.js";
+import { ORG_ROLE_KEYS } from "../src/config/roles.js";
 import Organization from "../src/models/Organization.js";
 import OrganizationMembership from "../src/models/OrganizationMembership.js";
 import OrganizationInvitation from "../src/models/OrganizationInvitation.js";
 import EditorialActivity from "../src/models/EditorialActivity.js";
-import {
-  EMAIL_DELIVERY_STATUSES,
-  setEmailRuntimeConfigForTesting,
-  setEmailTransportForTesting,
-} from "../src/services/emailService.js";
+import PlatformSuperAdmin from "../src/models/PlatformSuperAdmin.js";
+import { grantPlatformSuperAdmin } from "../src/services/platformSuperAdminService.js";
 
 const TEST_MONGODB_URI =
   process.env.TEST_MONGODB_URI ||
-  "mongodb://127.0.0.1:27017/pressora_smtp_delivery_test";
-
-const CONFIGURED_SMTP_ENV = {
-  isProduction: true,
-  frontendUrl: "https://pressora.example.test",
-  smtp: {
-    host: "smtp.example.test",
-    port: 587,
-    secure: false,
-    user: "mailer@example.test",
-    password: "super-secret-smtp-password",
-    from: "noreply@example.test",
-  },
-};
+  "mongodb://127.0.0.1:27017/pressora_no_smtp_regression_test";
 
 const createClient = (baseUrl) => {
   const cookies = new Map();
@@ -95,6 +80,7 @@ const clearAll = async () => {
     OrganizationMembership.deleteMany({}),
     OrganizationInvitation.deleteMany({}),
     EditorialActivity.deleteMany({}),
+    PlatformSuperAdmin.deleteMany({}),
   ]);
 };
 
@@ -114,11 +100,6 @@ test.before(async () => {
   });
 });
 
-test.afterEach(() => {
-  setEmailTransportForTesting(null);
-  setEmailRuntimeConfigForTesting(null);
-});
-
 test.after(async () => {
   await clearAll();
   if (server) {
@@ -127,39 +108,52 @@ test.after(async () => {
   await mongoose.disconnect();
 });
 
-test("SMTP Delivery Reliability across Auth & Invitation Flows", async (t) => {
+test("SMTP-free authentication, dashboard access, unavailable email flows, and Super Admin guard", async (t) => {
   const strongPassword = "Pressora!2026User";
-  const adminEmail = "smtp-admin@pressora.org";
-  const unverifiedEmail = "smtp-user@pressora.org";
+  const adminEmail = "nosmtp-admin@pressora.org";
+  const directUserEmail = "nosmtp-member@pressora.org";
 
   const adminClient = createClient(baseUrl);
   await adminClient.initCsrf();
-  const adminReg = await adminClient.request("POST", "/api/auth/register", {
-    fullName: "SMTP Admin",
+
+  const regRes = await adminClient.request("POST", "/api/auth/register", {
+    fullName: "No SMTP Admin",
     email: adminEmail,
     password: strongPassword,
     confirmPassword: strongPassword,
     acceptTerms: true,
   });
-  assert.equal(adminReg.status, 201);
-  assert.equal(
-    adminReg.body.data.emailDeliveryStatus,
-    EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED
-  );
-  assert.equal(adminReg.body.data.verificationEmailSent, false);
+  assert.equal(regRes.status, 201);
+  assert.equal(regRes.body.data.user.isEmailVerified, false);
+  assert.equal(regRes.body.data.emailDeliveryStatus, undefined);
+  assert.doesNotMatch(regRes.body.message, /verification email/i);
+  assert.ok(adminClient.cookies.has("pressora_token"));
 
   const orgRes = await adminClient.request("POST", "/api/organizations", {
-    name: "SMTP Test Newsroom",
+    name: "SMTP Free Newsroom",
   });
   assert.equal(orgRes.status, 201);
   const org = orgRes.body.data.organization;
 
-  await t.test("1. Unconfigured SMTP reports SMTP_NOT_CONFIGURED cleanly and protects account enumeration", async () => {
-    setEmailRuntimeConfigForTesting({
-      isProduction: false,
-      smtp: { host: "", user: "", password: "", from: "" },
+  await t.test("1. Direct password login and dashboard access work without email verification", async () => {
+    const freshClient = createClient(baseUrl);
+    await freshClient.initCsrf();
+    const loginRes = await freshClient.request("POST", "/api/auth/login", {
+      email: adminEmail,
+      password: strongPassword,
     });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.data.user.isEmailVerified, false);
 
+    const dashRes = await freshClient.request(
+      "GET",
+      `/api/dashboard/overview?organizationId=${org.id}`
+    );
+    assert.equal(dashRes.status, 200);
+    assert.equal(dashRes.body.data.hasOrganization, true);
+  });
+
+  await t.test("2. Email-dependent auth endpoints explicitly return 503 unavailable without leaking existence or creating tokens", async () => {
     const anon = createClient(baseUrl);
     await anon.initCsrf();
 
@@ -169,14 +163,17 @@ test("SMTP Delivery Reliability across Auth & Invitation Flows", async (t) => {
     const forgotKnown = await anon.request("POST", "/api/auth/forgot-password", {
       email: adminEmail,
     });
-    assert.equal(forgotUnknown.status, 200);
-    assert.equal(forgotKnown.status, 200);
+    assert.equal(forgotUnknown.status, 503);
+    assert.equal(forgotKnown.status, 503);
     assert.equal(forgotUnknown.body.message, forgotKnown.body.message);
-    assert.equal(
-      forgotKnown.body.data.emailDeliveryStatus,
-      EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED
+    assert.match(forgotKnown.body.message, /unavailable/i);
+
+    const dbUserAfterForgot = await User.findOne({ email: adminEmail }).select(
+      "+passwordResetTokenHash +emailVerificationTokenHash"
     );
-    assert.doesNotMatch(forgotKnown.body.message, /instructions have been sent/i);
+    assert.equal(dbUserAfterForgot.passwordResetTokenHash, null);
+    assert.equal(dbUserAfterForgot.emailVerificationTokenHash, null);
+    assert.equal(dbUserAfterForgot.isEmailVerified, false);
 
     const resendUnknown = await anon.request("POST", "/api/auth/resend-verification", {
       email: "missing@pressora.org",
@@ -184,202 +181,90 @@ test("SMTP Delivery Reliability across Auth & Invitation Flows", async (t) => {
     const resendKnown = await anon.request("POST", "/api/auth/resend-verification", {
       email: adminEmail,
     });
-    assert.equal(resendUnknown.status, 200);
-    assert.equal(resendKnown.status, 200);
+    assert.equal(resendUnknown.status, 503);
+    assert.equal(resendKnown.status, 503);
     assert.equal(resendUnknown.body.message, resendKnown.body.message);
-    assert.equal(
-      resendKnown.body.data.emailDeliveryStatus,
-      EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED
-    );
+    assert.match(resendKnown.body.message, /unavailable/i);
 
-    // Production without SMTP fails cleanly with 503 and identical non-enumerating responses
-    setEmailRuntimeConfigForTesting({
-      isProduction: true,
-      smtp: { host: "", user: "", password: "", from: "" },
-    });
-    const prodForgotUnknown = await anon.request("POST", "/api/auth/forgot-password", {
-      email: "missing@pressora.org",
-    });
-    const prodForgotKnown = await anon.request("POST", "/api/auth/forgot-password", {
-      email: adminEmail,
-    });
-    assert.equal(prodForgotUnknown.status, 503);
-    assert.equal(prodForgotKnown.status, 503);
-    assert.equal(prodForgotUnknown.body.message, prodForgotKnown.body.message);
+    const dbUserAfterResend = await User.findOne({ email: adminEmail });
+    assert.equal(dbUserAfterResend.isEmailVerified, false);
+  });
 
-    const prodResend = await anon.request("POST", "/api/auth/resend-verification", {
-      email: adminEmail,
-    });
-    assert.equal(prodResend.status, 503);
-
-    // Invitation without SMTP returns accurate SMTP_NOT_CONFIGURED status + safe recovery info (zero raw token)
+  await t.test("3. Invitations report email delivery unavailable and Add Existing User works cleanly", async () => {
     const invRes = await adminClient.request(
       "POST",
       `/api/organizations/${org.id}/invitations`,
-      { email: "invite-unconfigured@pressora.org", fullName: "Unconf User", role: USER_ROLES.EDITOR }
+      {
+        email: "invite-disabled@pressora.org",
+        fullName: "Pending User",
+        role: USER_ROLES.EDITOR,
+      }
     );
     assert.equal(invRes.status, 201);
     assert.equal(invRes.body.data.emailDelivered, false);
-    assert.equal(
-      invRes.body.data.emailDeliveryStatus,
-      EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED
-    );
-    assert.equal(invRes.body.data.deliveryInfo.canResend, true);
-    assert.match(invRes.body.data.deliveryInfo.recoveryAction, /Configure SMTP/i);
+    assert.equal(invRes.body.data.emailDeliveryStatus, "EMAIL_DELIVERY_UNAVAILABLE");
+    assert.equal(invRes.body.data.deliveryInfo.canResend, false);
+    assert.match(invRes.body.data.deliveryInfo.recoveryAction, /Add Existing User/i);
     assert.equal(invRes.body.data.invitation.tokenHash, undefined);
     assert.equal(invRes.body.data.rawToken, undefined);
-  });
 
-  await t.test("2. Successful SMTP delivery returns EMAIL_SENT and preserves enumeration protection", async () => {
-    const sentMessages = [];
-    setEmailRuntimeConfigForTesting(CONFIGURED_SMTP_ENV);
-    setEmailTransportForTesting(async (mail) => {
-      sentMessages.push(mail);
-      return { messageId: `msg-${sentMessages.length}` };
-    });
+    const resendInvRes = await adminClient.request(
+      "POST",
+      `/api/organizations/${org.id}/invitations/${invRes.body.data.invitation.id}/resend`
+    );
+    assert.equal(resendInvRes.status, 200);
+    assert.equal(resendInvRes.body.data.emailDelivered, false);
+    assert.equal(
+      resendInvRes.body.data.emailDeliveryStatus,
+      "EMAIL_DELIVERY_UNAVAILABLE"
+    );
+    assert.equal(resendInvRes.body.data.deliveryInfo.canResend, false);
 
-    const userClient = createClient(baseUrl);
-    await userClient.initCsrf();
-    const regRes = await userClient.request("POST", "/api/auth/register", {
-      fullName: "Verified Flow User",
-      email: unverifiedEmail,
+    // Registered user can be added directly without any invitation email
+    const memberClient = createClient(baseUrl);
+    await memberClient.initCsrf();
+    const memberReg = await memberClient.request("POST", "/api/auth/register", {
+      fullName: "Direct Member",
+      email: directUserEmail,
       password: strongPassword,
       confirmPassword: strongPassword,
       acceptTerms: true,
     });
-    assert.equal(regRes.status, 201);
-    assert.equal(regRes.body.data.verificationEmailSent, true);
-    assert.equal(regRes.body.data.emailDeliveryStatus, EMAIL_DELIVERY_STATUSES.EMAIL_SENT);
-    assert.equal(sentMessages.length, 1);
+    assert.equal(memberReg.status, 201);
 
-    const unknownForgot = await userClient.request("POST", "/api/auth/forgot-password", {
-      email: "nobody@pressora.org",
-    });
-    const knownForgot = await userClient.request("POST", "/api/auth/forgot-password", {
-      email: unverifiedEmail,
-    });
-    assert.equal(unknownForgot.status, 200);
-    assert.equal(knownForgot.status, 200);
-    assert.equal(unknownForgot.body.message, knownForgot.body.message);
-    assert.equal(sentMessages.length, 2);
-
-    const resendUnknown = await userClient.request("POST", "/api/auth/resend-verification", {
-      email: "nobody@pressora.org",
-    });
-    const resendKnown = await userClient.request("POST", "/api/auth/resend-verification", {
-      email: unverifiedEmail,
-    });
-    assert.equal(resendUnknown.status, 200);
-    assert.equal(resendKnown.status, 200);
-    assert.equal(resendUnknown.body.message, resendKnown.body.message);
-    assert.equal(sentMessages.length, 3);
-
-    const invRes = await adminClient.request(
+    const addMemberRes = await adminClient.request(
       "POST",
-      `/api/organizations/${org.id}/invitations`,
-      { email: "invite-sent@pressora.org", fullName: "Sent User", role: USER_ROLES.JOURNALIST }
+      `/api/organizations/${org.id}/members`,
+      { email: directUserEmail, role: ORG_ROLE_KEYS.REPORTER }
     );
-    assert.equal(invRes.status, 201);
-    assert.equal(invRes.body.data.emailDelivered, true);
-    assert.equal(invRes.body.data.emailDeliveryStatus, EMAIL_DELIVERY_STATUSES.EMAIL_SENT);
-    assert.equal(invRes.body.data.deliveryInfo.canResend, false);
-    assert.equal(invRes.body.data.deliveryInfo.recoveryAction, null);
-    assert.equal(sentMessages.length, 4);
+    assert.equal(addMemberRes.status, 201);
+    assert.equal(addMemberRes.body.data.member.role, ORG_ROLE_KEYS.REPORTER);
   });
 
-  await t.test("3. SMTP transport/auth failure returns SMTP_SEND_FAILED cleanly without leaking secrets", async () => {
-    setEmailRuntimeConfigForTesting(CONFIGURED_SMTP_ENV);
-    setEmailTransportForTesting(async () => {
-      const err = new Error(
-        "Invalid login: 535 Authentication failed for smtp://mailer:super-secret-smtp-password@smtp.example.test"
-      );
-      err.code = "EAUTH";
-      throw err;
+  await t.test("4. Contact endpoint accepts enquiry cleanly without SMTP", async () => {
+    const contactRes = await adminClient.request("POST", "/api/v1/contact", {
+      enquiryType: "general",
+      fullName: "Contact Checker",
+      email: "contact-check@pressora.org",
+      subject: "No SMTP enquiry",
+      message: "Confirming contact endpoint operates cleanly without SMTP.",
     });
-
-    const failClient = createClient(baseUrl);
-    await failClient.initCsrf();
-    const failReg = await failClient.request("POST", "/api/auth/register", {
-      fullName: "Fail Mail User",
-      email: "smtp-fail-user@pressora.org",
-      password: strongPassword,
-      confirmPassword: strongPassword,
-      acceptTerms: true,
-    });
-    assert.equal(failReg.status, 201);
-    assert.equal(failReg.body.data.verificationEmailSent, false);
+    assert.equal(contactRes.status, 200);
+    assert.equal(contactRes.body.data.accepted, true);
     assert.equal(
-      failReg.body.data.emailDeliveryStatus,
-      EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED
+      contactRes.body.data.emailDeliveryStatus,
+      "EMAIL_DELIVERY_UNAVAILABLE"
     );
-    assert.doesNotMatch(failReg.body.message, /SMTP is not configured/i);
-    assert.doesNotMatch(JSON.stringify(failReg.body), /super-secret-smtp-password/);
+  });
 
-    // Forgot password failure returns 503, leaves new user reset token null (no phantom token), and never leaks credentials
-    const failForgotNewUser = await failClient.request("POST", "/api/auth/forgot-password", {
-      email: "smtp-fail-user@pressora.org",
-    });
-    assert.equal(failForgotNewUser.status, 503);
-    assert.doesNotMatch(failForgotNewUser.body.message, /have been sent/i);
-    assert.doesNotMatch(JSON.stringify(failForgotNewUser.body), /super-secret-smtp-password|EAUTH/);
-
-    const failUserAfterForgot = await User.findOne({ email: "smtp-fail-user@pressora.org" }).select(
-      "+passwordResetTokenHash +emailVerificationTokenHash"
+  await t.test("5. Platform Super Admin elevation still strictly requires verified email", async () => {
+    await assert.rejects(
+      () =>
+        grantPlatformSuperAdmin({
+          email: adminEmail,
+          actorId: new mongoose.Types.ObjectId(),
+        }),
+      (err) => err?.statusCode === 404
     );
-    assert.equal(failUserAfterForgot.passwordResetTokenHash, null);
-    const prevVerificationHash = failUserAfterForgot.emailVerificationTokenHash;
-
-    // Existing valid reset token on unverifiedEmail is preserved on failed retry
-    const userBeforeRetry = await User.findOne({ email: unverifiedEmail }).select("+passwordResetTokenHash");
-    const failRetryForgot = await failClient.request("POST", "/api/auth/forgot-password", {
-      email: unverifiedEmail,
-    });
-    assert.equal(failRetryForgot.status, 503);
-    const userAfterRetry = await User.findOne({ email: unverifiedEmail }).select("+passwordResetTokenHash");
-    assert.equal(userAfterRetry.passwordResetTokenHash, userBeforeRetry.passwordResetTokenHash);
-
-    // Resend verification failure returns 503 and preserves prior verification token hash
-    const failResend = await failClient.request("POST", "/api/auth/resend-verification", {
-      email: "smtp-fail-user@pressora.org",
-    });
-    assert.equal(failResend.status, 503);
-    assert.doesNotMatch(failResend.body.message, /link has been sent/i);
-    assert.doesNotMatch(JSON.stringify(failResend.body), /super-secret-smtp-password|EAUTH/);
-
-    const userAfterFailedResend = await User.findOne({ email: "smtp-fail-user@pressora.org" }).select(
-      "+emailVerificationTokenHash"
-    );
-    assert.equal(userAfterFailedResend.emailVerificationTokenHash, prevVerificationHash);
-
-    // Invitation create & resend report SMTP_SEND_FAILED accurately without exposing token or password
-    const failInv = await adminClient.request(
-      "POST",
-      `/api/organizations/${org.id}/invitations`,
-      { email: "invite-failed@pressora.org", fullName: "Fail Invite", role: USER_ROLES.EDITOR }
-    );
-    assert.equal(failInv.status, 201);
-    assert.equal(failInv.body.data.emailDelivered, false);
-    assert.equal(
-      failInv.body.data.emailDeliveryStatus,
-      EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED
-    );
-    assert.match(failInv.body.message, /email delivery failed/i);
-    assert.doesNotMatch(failInv.body.message, /SMTP is not configured/i);
-    assert.equal(failInv.body.data.deliveryInfo.canResend, true);
-    assert.match(failInv.body.data.deliveryInfo.recoveryAction, /delivery failed/i);
-    assert.equal(failInv.body.data.invitation.tokenHash, undefined);
-    assert.doesNotMatch(JSON.stringify(failInv.body), /super-secret-smtp-password/);
-
-    const failResendInv = await adminClient.request(
-      "POST",
-      `/api/organizations/${org.id}/invitations/${failInv.body.data.invitation.id}/resend`
-    );
-    assert.equal(failResendInv.status, 200);
-    assert.equal(failResendInv.body.data.emailDelivered, false);
-    assert.equal(
-      failResendInv.body.data.emailDeliveryStatus,
-      EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED
-    );
-    assert.match(failResendInv.body.message, /email delivery failed/i);
   });
 });

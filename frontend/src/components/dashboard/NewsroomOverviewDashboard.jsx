@@ -7,7 +7,6 @@ import {
   ClipboardCheck,
   Crown,
   FilePlus2,
-  MailWarning,
   PenLine,
   RefreshCw,
   Settings,
@@ -29,7 +28,6 @@ import DashboardOverviewSkeleton from "./DashboardOverviewSkeleton.jsx";
 import { useAuth } from "../../hooks/useAuth.js";
 import { useOrganization } from "../../hooks/useOrganization.js";
 import { useEditorialWorkflowActions } from "../../hooks/useEditorialWorkflowActions.js";
-import { resendVerificationEmail } from "../../services/authService.js";
 import { fetchWorkflowArticles } from "../../services/articleWorkflowService.js";
 import {
   fetchDashboardActivity,
@@ -70,9 +68,6 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [createArticleOpen, setCreateArticleOpen] = useState(false);
-
-  const [resending, setResending] = useState(false);
-  const [resendMessage, setResendMessage] = useState("");
 
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
@@ -212,22 +207,6 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
     members,
   });
 
-  const handleResendVerification = async () => {
-    if (!user?.email) return;
-    setResending(true);
-    setResendMessage("");
-    try {
-      const res = await resendVerificationEmail(user.email);
-      setResendMessage(
-        res?.message || "Verification instructions sent if email is unverified."
-      );
-    } catch (err) {
-      setResendMessage(err.message || "Unable to resend verification email.");
-    } finally {
-      setResending(false);
-    }
-  };
-
   const hasOrganization = Boolean(overview?.hasOrganization && activeOrganization);
 
   return (
@@ -240,14 +219,10 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
               <Shield className="h-3 w-3" aria-hidden="true" />
               {effectiveRole} Dashboard
             </span>
-            {user?.isEmailVerified ? (
+            {user?.isEmailVerified && (
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
                 <CheckCircle2 className="h-3 w-3" />
                 Verified Email
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-                Unverified Email
               </span>
             )}
           </div>
@@ -354,33 +329,6 @@ const NewsroomOverviewDashboard = ({ dashboardRole }) => {
           )}
         </div>
       </div>
-
-      {/* Email Verification Pending Banner */}
-      {!user?.isEmailVerified && (
-        <div className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-2.5">
-            <MailWarning className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-            <div>
-              <p className="font-semibold">Email Verification Pending</p>
-              <p className="mt-0.5 text-amber-800">
-                Verify <strong>{user?.email}</strong> to complete your account
-                verification.
-              </p>
-              {resendMessage && (
-                <p className="mt-1 font-medium text-[#0B132B]">{resendMessage}</p>
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleResendVerification}
-            disabled={resending}
-            className="shrink-0 rounded-lg border border-amber-300 bg-white px-3.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60"
-          >
-            {resending ? "Sending..." : "Resend Verification Email"}
-          </button>
-        </div>
-      )}
 
       {/* Empty Organization Onboarding Prompt */}
       {!loading && !hasOrganization && (

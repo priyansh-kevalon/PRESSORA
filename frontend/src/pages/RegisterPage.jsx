@@ -23,7 +23,7 @@ const RegisterPage = () => {
     <AuthLayout
       eyebrow="Create Newsroom Account"
       title="Register for PRESSORA"
-      subtitle="Create your editorial account. All public registrations start with the Journalist role and require email verification."
+      subtitle="Create your editorial account with email and password. New public registrations start with the Journalist role."
     >
       <RegisterForm />
     </AuthLayout>

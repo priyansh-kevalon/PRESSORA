@@ -10,32 +10,21 @@ import User, { USER_ROLES } from "../models/User.js";
 import EditorialActivity from "../models/EditorialActivity.js";
 import { PERMISSIONS, roleHasPermission } from "../config/permissions.js";
 import { generateOpaqueToken, hashToken } from "./tokenService.js";
-import {
-  EMAIL_DELIVERY_STATUSES,
-  sendOrganizationInvitationEmail,
-} from "./emailService.js";
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const INVITATION_EMAIL_UNAVAILABLE_STATUS = "EMAIL_DELIVERY_UNAVAILABLE";
 
-const buildInvitationDeliveryInfo = (mailResult, expiresAt) => {
-  const status =
-    mailResult?.status || EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED;
-  const emailDelivered = status === EMAIL_DELIVERY_STATUSES.EMAIL_SENT;
-  return {
-    emailDelivered,
-    emailDeliveryStatus: status,
-    deliveryInfo: {
-      status,
-      canResend: !emailDelivered,
-      expiresAt,
-      recoveryAction: emailDelivered
-        ? null
-        : status === EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED
-          ? "Invitation saved as Pending. Configure SMTP email settings, then click Resend on this invitation."
-          : "Invitation saved as Pending, but email delivery failed. Verify SMTP settings or connectivity and click Resend.",
-    },
-  };
-};
+const buildInvitationDeliveryInfo = (expiresAt) => ({
+  emailDelivered: false,
+  emailDeliveryStatus: INVITATION_EMAIL_UNAVAILABLE_STATUS,
+  deliveryInfo: {
+    status: INVITATION_EMAIL_UNAVAILABLE_STATUS,
+    canResend: false,
+    expiresAt,
+    recoveryAction:
+      "Automated invitation emails are unavailable because email delivery is disabled. Ask the teammate to register with email and password, then use Add Existing User.",
+  },
+});
 
 export const createOrganizationInvitation = async ({
   organization,
@@ -85,7 +74,7 @@ export const createOrganizationInvitation = async ({
     );
   }
 
-  const { rawToken, tokenHash } = generateOpaqueToken();
+  const { tokenHash } = generateOpaqueToken();
 
   const invitation = await OrganizationInvitation.create({
     organization: organization._id,
@@ -96,15 +85,6 @@ export const createOrganizationInvitation = async ({
     expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
     status: INVITATION_STATUSES.PENDING,
     invitedBy: inviterUser._id,
-  });
-
-  const mailResult = await sendOrganizationInvitationEmail({
-    to: invitation.email,
-    fullName: invitation.fullName,
-    organizationName: organization.name,
-    inviterName: inviterUser.fullName,
-    role: invitation.role,
-    rawToken,
   });
 
   await EditorialActivity.create({
@@ -118,7 +98,7 @@ export const createOrganizationInvitation = async ({
 
   return {
     invitation: invitation.toSafeObject(),
-    ...buildInvitationDeliveryInfo(mailResult, invitation.expiresAt),
+    ...buildInvitationDeliveryInfo(invitation.expiresAt),
   };
 };
 
@@ -176,32 +156,23 @@ export const resendOrganizationInvitation = async ({
     throw new ApiError(400, "Cancelled invitations cannot be resent.");
   }
 
-  const { rawToken, tokenHash } = generateOpaqueToken();
+  const { tokenHash } = generateOpaqueToken();
   invitation.tokenHash = tokenHash;
   invitation.expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
   invitation.status = INVITATION_STATUSES.PENDING;
   await invitation.save();
 
-  const mailResult = await sendOrganizationInvitationEmail({
-    to: invitation.email,
-    fullName: invitation.fullName,
-    organizationName: organization.name,
-    inviterName: actorUser.fullName,
-    role: invitation.role,
-    rawToken,
-  });
-
   await EditorialActivity.create({
     organization: organization._id,
     actor: actorUser._id,
     action: "invitation_resent",
-    summary: `Resent invitation to ${invitation.email}`,
+    summary: `Refreshed pending invitation for ${invitation.email}`,
   });
 
   await invitation.populate("invitedBy", "fullName email");
   return {
     invitation: invitation.toSafeObject(),
-    ...buildInvitationDeliveryInfo(mailResult, invitation.expiresAt),
+    ...buildInvitationDeliveryInfo(invitation.expiresAt),
   };
 };
 

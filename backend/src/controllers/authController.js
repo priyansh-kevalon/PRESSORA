@@ -4,23 +4,12 @@ import asyncHandler from "../utils/asyncHandler.js";
 import User, { USER_ROLES } from "../models/User.js";
 import {
   clearAuthCookie,
-  generateOpaqueToken,
   hashToken,
   issueAuthCookie,
 } from "../services/tokenService.js";
-import {
-  EMAIL_DELIVERY_STATUSES,
-  isProductionEmailMode,
-  isSmtpConfigured,
-  sendPasswordResetEmail,
-  sendVerificationEmail,
-} from "../services/emailService.js";
 import { setCsrfCookie } from "../middlewares/csrfMiddleware.js";
 import { CSRF_COOKIE_NAME } from "../services/tokenService.js";
 import { serializeSafeUserWithMedia } from "../services/mediaService.js";
-
-const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
-const RESET_TTL_MS = 30 * 60 * 1000;
 
 /**
  * GET /api/auth/csrf-token
@@ -47,38 +36,14 @@ export const register = asyncHandler(async (req, res) => {
     throw new ApiError(409, "An account with this email address already exists.");
   }
 
-  const { rawToken, tokenHash } = generateOpaqueToken();
-
+  // Keep isEmailVerified false so Platform Super Admin elevation security remains enforced.
   const user = await User.create({
     fullName,
     email,
     passwordHash: password,
     role: USER_ROLES.JOURNALIST,
     isEmailVerified: false,
-    emailVerificationTokenHash: tokenHash,
-    emailVerificationExpires: new Date(Date.now() + VERIFICATION_TTL_MS),
   });
-
-  const emailStatus = await sendVerificationEmail({
-    to: user.email,
-    fullName: user.fullName,
-    rawToken,
-  });
-
-  const deliveryStatus =
-    emailStatus?.status || EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED;
-  const verificationEmailSent =
-    deliveryStatus === EMAIL_DELIVERY_STATUSES.EMAIL_SENT;
-
-  let registrationMessage =
-    "Registration successful. Please check your email to verify your account.";
-  if (deliveryStatus === EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED) {
-    registrationMessage =
-      "Registration successful. Verification email was not sent because SMTP is not configured.";
-  } else if (deliveryStatus === EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED) {
-    registrationMessage =
-      "Registration successful, but the verification email could not be delivered right now. Please try resending verification later.";
-  }
 
   issueAuthCookie(res, user, false);
   setCsrfCookie(res, req.cookies?.[CSRF_COOKIE_NAME] || null);
@@ -88,10 +53,8 @@ export const register = asyncHandler(async (req, res) => {
       201,
       {
         user: await serializeSafeUserWithMedia(user),
-        verificationEmailSent,
-        emailDeliveryStatus: deliveryStatus,
       },
-      registrationMessage
+      "Registration successful. You can now sign in with your email and password."
     )
   );
 });
@@ -167,63 +130,13 @@ export const getMe = asyncHandler(async (req, res) => {
 
 /**
  * POST /api/auth/forgot-password
- * Generates a hashed password reset token without revealing account existence.
+ * Explicitly unavailable because automated email delivery has been removed.
  */
-export const forgotPassword = asyncHandler(async (req, res) => {
-  const { email } = req.body;
-
-  if (!isSmtpConfigured()) {
-    if (isProductionEmailMode()) {
-      throw new ApiError(
-        503,
-        "Password reset email service is unavailable because SMTP is not configured."
-      );
-    }
-
-    return res.status(200).json(
-      new ApiResponse(
-        200,
-        {
-          emailSent: false,
-          emailDeliveryStatus: EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED,
-        },
-        "Password reset email was not sent because SMTP is not configured in this environment."
-      )
-    );
-  }
-
-  const genericMessage =
-    "If an account with that email exists, password reset instructions have been sent.";
-
-  const user = await User.findOne({ email }).select(
-    "+passwordResetTokenHash +passwordResetExpires"
+export const forgotPassword = asyncHandler(async (_req, _res) => {
+  throw new ApiError(
+    503,
+    "Automated password reset via email is unavailable because email delivery is disabled. Contact your administrator for assistance."
   );
-  if (user && user.isActive) {
-    const prevHash = user.passwordResetTokenHash || null;
-    const prevExpires = user.passwordResetExpires || null;
-    const { rawToken, tokenHash } = generateOpaqueToken();
-    user.passwordResetTokenHash = tokenHash;
-    user.passwordResetExpires = new Date(Date.now() + RESET_TTL_MS);
-    await user.save({ validateBeforeSave: false });
-
-    const mailResult = await sendPasswordResetEmail({
-      to: user.email,
-      fullName: user.fullName,
-      rawToken,
-    });
-
-    if (mailResult.status === EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED) {
-      user.passwordResetTokenHash = prevHash;
-      user.passwordResetExpires = prevExpires;
-      await user.save({ validateBeforeSave: false });
-      throw new ApiError(
-        503,
-        "Unable to deliver password reset email right now. Please try again later."
-      );
-    }
-  }
-
-  return res.status(200).json(new ApiResponse(200, null, genericMessage));
 });
 
 /**
@@ -300,61 +213,11 @@ export const verifyEmail = asyncHandler(async (req, res) => {
 
 /**
  * POST /api/auth/resend-verification
- * Generates a fresh verification token and sends a verification email without enumerating accounts.
+ * Explicitly unavailable because automated email delivery has been removed.
  */
-export const resendVerification = asyncHandler(async (req, res) => {
-  const { email } = req.body;
-
-  if (!isSmtpConfigured()) {
-    if (isProductionEmailMode()) {
-      throw new ApiError(
-        503,
-        "Verification email service is unavailable because SMTP is not configured."
-      );
-    }
-
-    return res.status(200).json(
-      new ApiResponse(
-        200,
-        {
-          emailSent: false,
-          emailDeliveryStatus: EMAIL_DELIVERY_STATUSES.SMTP_NOT_CONFIGURED,
-        },
-        "Verification email was not sent because SMTP is not configured in this environment."
-      )
-    );
-  }
-
-  const genericMessage =
-    "If an unverified account matches that email, a new verification link has been sent.";
-
-  const user = await User.findOne({ email }).select(
-    "+emailVerificationTokenHash +emailVerificationExpires"
+export const resendVerification = asyncHandler(async (_req, _res) => {
+  throw new ApiError(
+    503,
+    "Verification email delivery is unavailable because automated email service is disabled. Normal accounts can sign in directly with email and password."
   );
-  if (user && user.isActive && !user.isEmailVerified) {
-    const prevHash = user.emailVerificationTokenHash || null;
-    const prevExpires = user.emailVerificationExpires || null;
-    const { rawToken, tokenHash } = generateOpaqueToken();
-    user.emailVerificationTokenHash = tokenHash;
-    user.emailVerificationExpires = new Date(Date.now() + VERIFICATION_TTL_MS);
-    await user.save({ validateBeforeSave: false });
-
-    const mailResult = await sendVerificationEmail({
-      to: user.email,
-      fullName: user.fullName,
-      rawToken,
-    });
-
-    if (mailResult.status === EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED) {
-      user.emailVerificationTokenHash = prevHash;
-      user.emailVerificationExpires = prevExpires;
-      await user.save({ validateBeforeSave: false });
-      throw new ApiError(
-        503,
-        "Unable to deliver verification email right now. Please try again later."
-      );
-    }
-  }
-
-  return res.status(200).json(new ApiResponse(200, null, genericMessage));
 });

@@ -1,6 +1,5 @@
 import ApiResponse from "../utils/ApiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
-import { EMAIL_DELIVERY_STATUSES } from "../services/emailService.js";
 import {
   addMemberToOrganization,
   createOrganizationForUser,
@@ -288,14 +287,15 @@ export const createInvitation = asyncHandler(async (req, res) => {
     role: req.body.role,
   });
 
-  const message =
-    result.emailDeliveryStatus === EMAIL_DELIVERY_STATUSES.EMAIL_SENT
-      ? "Invitation email sent successfully."
-      : result.emailDeliveryStatus === EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED
-        ? "Invitation saved as Pending, but email delivery failed. Please verify SMTP settings and resend."
-        : "Invitation saved as Pending, but email was not sent because SMTP is not configured.";
-
-  res.status(201).json(new ApiResponse(201, result, message));
+  res
+    .status(201)
+    .json(
+      new ApiResponse(
+        201,
+        result,
+        "Invitation saved as Pending. Automated email delivery is disabled; ask the user to register and add them via Add Existing User."
+      )
+    );
 });
 
 /**
@@ -308,14 +308,15 @@ export const resendInvitation = asyncHandler(async (req, res) => {
     actorUser: req.user,
   });
 
-  const message =
-    result.emailDeliveryStatus === EMAIL_DELIVERY_STATUSES.EMAIL_SENT
-      ? "Invitation resent successfully."
-      : result.emailDeliveryStatus === EMAIL_DELIVERY_STATUSES.SMTP_SEND_FAILED
-        ? "Invitation link refreshed, but email delivery failed. Please verify SMTP settings and resend."
-        : "Invitation link refreshed, but email was not sent because SMTP is not configured.";
-
-  res.status(200).json(new ApiResponse(200, result, message));
+  res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        result,
+        "Invitation record refreshed, but automated email delivery is disabled. Ask the user to register and add them via Add Existing User."
+      )
+    );
 });
 
 /**

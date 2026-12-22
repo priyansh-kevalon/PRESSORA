@@ -6,7 +6,6 @@ import {
   Eye,
   History,
   Mail,
-  RotateCcw,
   Search,
   Trash2,
   UserCheck,
@@ -29,7 +28,6 @@ import {
   fetchOrganizationInvitations,
   fetchOrganizationMembers,
   removeOrganizationMember,
-  resendOrganizationInvitation,
   updateOrganizationMember,
 } from "../services/organizationService.js";
 import { fetchDashboardActivity } from "../services/dashboardService.js";
@@ -265,25 +263,6 @@ const UserManagementPage = () => {
         }
       },
     });
-  };
-
-  const handleResendInvitation = async (invitation) => {
-    try {
-      const res = await resendOrganizationInvitation(
-        targetSingleOrgId,
-        invitation.id
-      );
-      const delivered = res?.data?.emailDelivered !== false;
-      const recoveryAction = res?.data?.deliveryInfo?.recoveryAction;
-      const message =
-        !delivered && recoveryAction
-          ? `${res?.message || "Invitation updated."} ${recoveryAction}`
-          : res?.message || "Invitation resent.";
-      showFeedback(delivered ? "success" : "warning", message);
-      await loadUserManagementData();
-    } catch (err) {
-      showFeedback("error", err.message || "Unable to resend invitation.");
-    }
   };
 
   const openCancelInvitationConfirm = (invitation) => {
@@ -759,7 +738,8 @@ const UserManagementPage = () => {
                 Organization Invitations
               </h2>
               <p className="text-xs text-slate-500">
-                Track pending, accepted, expired, and cancelled email invitations
+                Track pending, accepted, expired, and cancelled invitations (automated email
+                delivery is disabled — use Add Existing User for registered accounts)
               </p>
             </div>
           </div>
@@ -822,15 +802,10 @@ const UserManagementPage = () => {
                       <td className="py-3.5 text-right">
                         {(inv.status === "pending" ||
                           inv.status === "expired") && (
-                          <div className="inline-flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleResendInvitation(inv)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-[#0B132B] hover:bg-slate-50"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              <span>Resend</span>
-                            </button>
+                          <div className="inline-flex items-center gap-2">
+                            <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+                              Email Disabled
+                            </span>
                             <button
                               type="button"
                               onClick={() => openCancelInvitationConfirm(inv)}
