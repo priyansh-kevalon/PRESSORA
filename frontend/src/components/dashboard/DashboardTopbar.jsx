@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth.js";
 import { useOrganization } from "../../hooks/useOrganization.js";
+import { ORG_SETTINGS_ROLES } from "../../data/dashboardNavData.js";
 import NotificationBellMenu from "./NotificationBellMenu.jsx";
 
 const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
@@ -24,6 +25,9 @@ const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
     switchOrganization,
   } = useOrganization();
   const navigate = useNavigate();
+
+  const effectiveRole = activeRole || user?.role || "Journalist";
+  const canAccessOrgSettings = ORG_SETTINGS_ROLES.includes(effectiveRole);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
@@ -283,14 +287,16 @@ const DashboardTopbar = ({ onOpenMobileSidebar, onOpenCreateOrg }) => {
                     <User className="h-3.5 w-3.5" />
                     <span>My Profile</span>
                   </Link>
-                  <Link
-                    to="/dashboard/settings/organization"
-                    onClick={() => setProfileOpen(false)}
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 hover:bg-slate-100"
-                  >
-                    <Settings className="h-3.5 w-3.5" />
-                    <span>Organization Settings</span>
-                  </Link>
+                  {canAccessOrgSettings && (
+                    <Link
+                      to="/dashboard/settings/organization"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 hover:bg-slate-100"
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                      <span>Organization Settings</span>
+                    </Link>
+                  )}
                   <Link
                     to="/"
                     onClick={() => setProfileOpen(false)}

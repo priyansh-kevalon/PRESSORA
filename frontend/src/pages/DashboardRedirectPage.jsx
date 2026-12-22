@@ -1,11 +1,13 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 import { useOrganization } from "../hooks/useOrganization.js";
+import { resolvePostLoginDashboardTarget } from "../utils/loginRedirect.js";
 
 const DashboardRedirectPage = () => {
   const { loading, isAuthenticated, getDashboardPathForRole } = useAuth();
-  const { activeRole, loading: orgLoading } = useOrganization();
+  const { activeOrganization, activeRole, loading: orgLoading } = useOrganization();
+  const location = useLocation();
 
   if (loading || (isAuthenticated && orgLoading)) {
     return (
@@ -19,7 +21,14 @@ const DashboardRedirectPage = () => {
     return <Navigate to="/login" replace />;
   }
 
-  return <Navigate to={getDashboardPathForRole(activeRole)} replace />;
+  const targetPath = resolvePostLoginDashboardTarget({
+    intendedFrom: location.state?.intendedFrom,
+    activeRole,
+    isOwner: activeOrganization?.isOwner === true,
+    fallbackPath: getDashboardPathForRole(activeRole),
+  });
+
+  return <Navigate to={targetPath} replace />;
 };
 
 export default DashboardRedirectPage;

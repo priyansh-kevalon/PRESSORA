@@ -8,7 +8,7 @@ import PlatformSuperAdminRoute from "../components/platform/PlatformSuperAdminRo
 import PlatformSuperAdminLayout from "../components/platform/PlatformSuperAdminLayout.jsx";
 import OrganizationOwnerRoute from "../components/dashboard/OrganizationOwnerRoute.jsx";
 import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
-import { LEGACY_WORKSPACE_ROLES } from "../data/dashboardNavData.js";
+import { LEGACY_WORKSPACE_ROLES, ORG_SETTINGS_ROLES } from "../data/dashboardNavData.js";
 import { AudienceProvider } from "../context/AudienceContext.jsx";
 
 import HomePage from "../pages/HomePage.jsx";
@@ -503,16 +503,12 @@ const AppRouter = () => (
         />
         <Route
           path="profile"
-          element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
-              <UserProfilePage />
-            </RoleProtectedRoute>
-          }
+          element={<UserProfilePage />}
         />
         <Route
           path="settings/organization"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
+            <RoleProtectedRoute allowedRoles={ORG_SETTINGS_ROLES}>
               <OrganizationSettingsPage />
             </RoleProtectedRoute>
           }

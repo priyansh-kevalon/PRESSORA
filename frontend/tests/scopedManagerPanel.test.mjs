@@ -82,13 +82,11 @@ test("legacy newsroom routes are directly protected while verification panels re
 
   assert.match(
     router,
-    /import \{ LEGACY_WORKSPACE_ROLES \} from "\.\.\/data\/dashboardNavData\.js"/
+    /import \{ LEGACY_WORKSPACE_ROLES, ORG_SETTINGS_ROLES \} from "\.\.\/data\/dashboardNavData\.js"/
   );
 
   const editorialAndChiefPaths = [
     "analytics",
-    "profile",
-    "settings/organization",
     "ai-newsroom",
     "ai-generator",
     "sources",
@@ -108,6 +106,15 @@ test("legacy newsroom routes are directly protected while verification panels re
     );
     assert.match(router, pattern, `${routePath} must be role-protected`);
   }
+
+  assert.match(
+    router,
+    /path="profile"\s+element=\{<UserProfilePage \/>\}/
+  );
+  assert.match(
+    router,
+    /path="settings\/organization"[\s\S]{0,320}?allowedRoles=\{ORG_SETTINGS_ROLES\}/
+  );
 
   assert.match(
     router,

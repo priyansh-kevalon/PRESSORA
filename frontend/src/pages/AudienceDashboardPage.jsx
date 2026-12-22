@@ -144,8 +144,11 @@ const AudienceDashboardPage = () => {
     discover: "Discover published news",
     bookmarks: "Your bookmarks",
     history: "Reading history",
-    profile: "Reader preferences",
-  }[section]), [section]);
+    profile:
+      account?.accountType === "Participant"
+        ? "Participant preferences"
+        : "Reader preferences",
+  }[section]), [account?.accountType, section]);
 
   const handleRead = async (article) => {
     setError("");

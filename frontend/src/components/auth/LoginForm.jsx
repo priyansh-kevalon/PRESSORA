@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import PasswordInput from "./PasswordInput.jsx";
 import { useAuth } from "../../hooks/useAuth.js";
+import { resolveStaffLoginRedirect } from "../../utils/loginRedirect.js";
 
 const LoginForm = () => {
   const { login } = useAuth();
@@ -50,11 +51,14 @@ const LoginForm = () => {
         message: response?.message || "Signed in successfully.",
       });
 
-      const fromPath = location.state?.from?.pathname;
-      const destination =
-        fromPath && fromPath !== "/login" ? fromPath : "/dashboard";
+      const { to: destination, state: redirectState } =
+        resolveStaffLoginRedirect(location.state?.from);
 
-      navigate(destination, { replace: true });
+      if (redirectState) {
+        navigate(destination, { replace: true, state: redirectState });
+      } else {
+        navigate(destination, { replace: true });
+      }
     } catch (err) {
       setStatus({
         type: "error",

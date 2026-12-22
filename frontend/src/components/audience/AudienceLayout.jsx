@@ -7,6 +7,10 @@ const AudienceLayout = () => {
   const { account, logout } = useAudience();
   const [logoutError, setLogoutError] = useState("");
   const navigate = useNavigate();
+  const workspaceBase =
+    account?.accountType === "Participant"
+      ? "/dashboard/participant"
+      : "/dashboard/reader";
 
   const handleLogout = async () => {
     setLogoutError("");
@@ -22,26 +26,26 @@ const AudienceLayout = () => {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
-          <Link to="/dashboard/reader" className="flex items-center gap-2 font-bold text-slate-900">
+          <Link to={workspaceBase} className="flex items-center gap-2 font-bold text-slate-900">
             <BookOpen className="h-5 w-5 text-blue-700" aria-hidden="true" />
             PRESSORA Reader
           </Link>
           <nav aria-label="Reader workspace" className="flex flex-wrap items-center gap-2">
             <NavLink
-              to={account?.accountType === "Participant" ? "/dashboard/participant" : "/dashboard/reader"}
+              to={workspaceBase}
               end
               className={({ isActive }) => `rounded-lg px-3 py-2 text-sm font-medium ${isActive ? "bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-100"}`}
             >
               Discover
             </NavLink>
             <NavLink
-              to={`${account?.accountType === "Participant" ? "/dashboard/participant" : "/dashboard/reader"}/bookmarks`}
+              to={`${workspaceBase}/bookmarks`}
               className={({ isActive }) => `rounded-lg px-3 py-2 text-sm font-medium ${isActive ? "bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-100"}`}
             >
               Bookmarks
             </NavLink>
             <NavLink
-              to={`${account?.accountType === "Participant" ? "/dashboard/participant" : "/dashboard/reader"}/history`}
+              to={`${workspaceBase}/history`}
               className={({ isActive }) => `rounded-lg px-3 py-2 text-sm font-medium ${isActive ? "bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-100"}`}
             >
               Reading history

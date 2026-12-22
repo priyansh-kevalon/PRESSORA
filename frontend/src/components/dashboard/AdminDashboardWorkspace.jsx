@@ -671,7 +671,7 @@ const AdminDashboardWorkspace = ({
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
               {activeOrganization
-                ? `Workspace slug: ${activeOrganization.slug} · Manage organization profile, billing status, and access rules.`
+                ? `Workspace slug: ${activeOrganization.slug} · Manage organization profile, workspace status, and access rules.`
                 : "Configure workspace profile and team administration policies."}
             </p>
           </div>

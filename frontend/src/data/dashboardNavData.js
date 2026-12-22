@@ -1,4 +1,5 @@
 ﻿export const LEGACY_WORKSPACE_ROLES = ["Admin", "Editor", "Journalist"];
+export const ORG_SETTINGS_ROLES = [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"];
 
 export const DASHBOARD_NAV_GROUPS = [
   {
@@ -147,7 +148,7 @@ export const DASHBOARD_NAV_GROUPS = [
         label: "Organization Settings",
         to: "/dashboard/settings/organization",
         icon: "Settings",
-        roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"],
+        roles: ORG_SETTINGS_ROLES,
       },
       {
         id: "owner-controls",

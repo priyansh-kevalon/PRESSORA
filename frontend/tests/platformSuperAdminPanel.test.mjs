@@ -54,14 +54,48 @@ test("platform super admin routes use a separate authorization gate and layout",
   assert.doesNotMatch(guard, /RoleProtectedRoute/);
 });
 
-test("unauthenticated platform visits retain their destination through normal login", () => {
+test("unauthenticated platform visits retain their destination through normal login", async () => {
   const guard = readSource("src/components/platform/PlatformSuperAdminRoute.jsx");
   const loginForm = readSource("src/components/auth/LoginForm.jsx");
+  const loginPage = readSource("src/pages/LoginPage.jsx");
+  const { isPlatformSuperAdminPath, resolveStaffLoginRedirect } =
+    await viteServer.ssrLoadModule("/src/utils/loginRedirect.js");
 
   assert.match(guard, /useLocation/);
   assert.match(guard, /<Navigate to="\/login" state=\{\{ from: location \}\} replace \/>/);
-  assert.match(loginForm, /location\.state\?\.from\?\.pathname/);
+  assert.match(loginForm, /resolveStaffLoginRedirect\(location\.state\?\.from\)/);
   assert.match(loginForm, /navigate\(destination, \{ replace: true \}\)/);
+  assert.match(loginPage, /resolveStaffLoginRedirect\(location\.state\?\.from\)/);
+
+  // Exact boundary check for Platform Super Admin paths
+  assert.equal(isPlatformSuperAdminPath("/platform/super-admin"), true);
+  assert.equal(isPlatformSuperAdminPath("/platform/super-admin/organizations"), true);
+  assert.equal(isPlatformSuperAdminPath("/platform/super-admin-fake"), false);
+  assert.equal(isPlatformSuperAdminPath("/platform/super-administrator"), false);
+
+  assert.deepEqual(resolveStaffLoginRedirect("/platform/super-admin"), {
+    to: "/platform/super-admin",
+    state: null,
+  });
+  assert.deepEqual(
+    resolveStaffLoginRedirect({
+      pathname: "/platform/super-admin/organizations",
+      search: "?status=active",
+      hash: "#list",
+    }),
+    {
+      to: "/platform/super-admin/organizations?status=active#list",
+      state: null,
+    }
+  );
+  assert.deepEqual(resolveStaffLoginRedirect("/platform/super-admin-fake"), {
+    to: "/dashboard",
+    state: null,
+  });
+  assert.deepEqual(resolveStaffLoginRedirect("//evil.com/platform/super-admin"), {
+    to: "/dashboard",
+    state: null,
+  });
 });
 
 test("platform navigation is separate and does not link to newsroom content", () => {
