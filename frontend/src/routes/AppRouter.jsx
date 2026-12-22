@@ -408,7 +408,7 @@ const AppRouter = () => (
         <Route
           path="review"
           element={
-            <RoleProtectedRoute allowedRoles={["Admin", "Editor"]}>
+            <RoleProtectedRoute allowedRoles={["Admin", "Editor", "ChiefEditor"]}>
               <DashboardReviewPage />
             </RoleProtectedRoute>
           }
@@ -416,7 +416,7 @@ const AppRouter = () => (
         <Route
           path="verification"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationWorkbenchPage initialTab="overview" />
             </RoleProtectedRoute>
           }
@@ -424,7 +424,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationWorkbenchPage initialTab="reports" />
             </RoleProtectedRoute>
           }
@@ -432,7 +432,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports/:reportId"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationReportWorkspacePage section="overview" />
             </RoleProtectedRoute>
           }
@@ -440,7 +440,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports/:reportId/claims"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationReportWorkspacePage section="claims" />
             </RoleProtectedRoute>
           }
@@ -448,7 +448,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports/:reportId/evidence"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationReportWorkspacePage section="evidence" />
             </RoleProtectedRoute>
           }
@@ -456,7 +456,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports/:reportId/disagreements"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationReportWorkspacePage section="disagreements" />
             </RoleProtectedRoute>
           }
@@ -464,7 +464,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports/:reportId/requests"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationReportWorkspacePage section="requests" />
             </RoleProtectedRoute>
           }
@@ -472,7 +472,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports/:reportId/editorial-review"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationReportWorkspacePage section="editorial-review" />
             </RoleProtectedRoute>
           }
@@ -480,7 +480,7 @@ const AppRouter = () => (
         <Route
           path="verification/reports/:reportId/history"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"]}>
               <VerificationReportWorkspacePage section="history" />
             </RoleProtectedRoute>
           }
@@ -488,7 +488,7 @@ const AppRouter = () => (
         <Route
           path="analytics"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <DashboardAnalyticsPage />
             </RoleProtectedRoute>
           }
@@ -504,7 +504,7 @@ const AppRouter = () => (
         <Route
           path="profile"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <UserProfilePage />
             </RoleProtectedRoute>
           }
@@ -512,7 +512,7 @@ const AppRouter = () => (
         <Route
           path="settings/organization"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <OrganizationSettingsPage />
             </RoleProtectedRoute>
           }
@@ -529,7 +529,7 @@ const AppRouter = () => (
         <Route
           path="ai-newsroom"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <AiNewsroomPage />
             </RoleProtectedRoute>
           }
@@ -537,7 +537,7 @@ const AppRouter = () => (
         <Route
           path="ai-generator"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <Navigate to="/dashboard/ai-newsroom" replace />
             </RoleProtectedRoute>
           }
@@ -545,7 +545,7 @@ const AppRouter = () => (
         <Route
           path="sources"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <Navigate to="/dashboard/news-sources" replace />
             </RoleProtectedRoute>
           }
@@ -553,7 +553,7 @@ const AppRouter = () => (
         <Route
           path="news-sources"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <NewsSourcesPage />
             </RoleProtectedRoute>
           }
@@ -561,7 +561,7 @@ const AppRouter = () => (
         <Route
           path="news-sources/:id"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <NewsSourceDetailPage />
             </RoleProtectedRoute>
           }
@@ -569,7 +569,7 @@ const AppRouter = () => (
         <Route
           path="news-sources/:id/history"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <NewsSourceHistoryPage />
             </RoleProtectedRoute>
           }
@@ -577,7 +577,7 @@ const AppRouter = () => (
         <Route
           path="collected-news"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <CollectedNewsPage />
             </RoleProtectedRoute>
           }
@@ -585,7 +585,7 @@ const AppRouter = () => (
         <Route
           path="news-import"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <NewsImportPage />
             </RoleProtectedRoute>
           }
@@ -593,7 +593,7 @@ const AppRouter = () => (
         <Route
           path="newspapers"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"]}>
               <NewspapersPage />
             </RoleProtectedRoute>
           }
@@ -601,7 +601,7 @@ const AppRouter = () => (
         <Route
           path="newspapers/:newspaperId"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"]}>
               <NewspaperDetailsPage />
             </RoleProtectedRoute>
           }
@@ -609,7 +609,7 @@ const AppRouter = () => (
         <Route
           path="editions"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"]}>
               <EditionsPage />
             </RoleProtectedRoute>
           }
@@ -617,7 +617,7 @@ const AppRouter = () => (
         <Route
           path="editions/create"
           element={
-            <RoleProtectedRoute allowedRoles={["Admin", "Editor"]}>
+            <RoleProtectedRoute allowedRoles={["Admin", "Editor", "ChiefEditor"]}>
               <CreateEditionPage />
             </RoleProtectedRoute>
           }
@@ -625,7 +625,7 @@ const AppRouter = () => (
         <Route
           path="editions/:editionId/pages"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer"]}>
               <NewspaperPageDesignerPage />
             </RoleProtectedRoute>
           }
@@ -633,7 +633,7 @@ const AppRouter = () => (
         <Route
           path="templates"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer"]}>
               <NewspaperTemplatesPage />
             </RoleProtectedRoute>
           }
@@ -641,7 +641,7 @@ const AppRouter = () => (
         <Route
           path="editions/:editionId/print"
           element={
-            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"]}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"]}>
               <EditionPrintPreviewPage />
             </RoleProtectedRoute>
           }
@@ -649,7 +649,7 @@ const AppRouter = () => (
         <Route
           path="editions/:editionId"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <EditionDetailPage />
             </RoleProtectedRoute>
           }
@@ -657,7 +657,7 @@ const AppRouter = () => (
         <Route
           path="media"
           element={
-            <RoleProtectedRoute allowedRoles={LEGACY_WORKSPACE_ROLES}>
+            <RoleProtectedRoute allowedRoles={[...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]}>
               <MediaLibraryPage />
             </RoleProtectedRoute>
           }

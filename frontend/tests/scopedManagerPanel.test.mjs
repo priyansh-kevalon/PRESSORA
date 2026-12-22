@@ -85,7 +85,7 @@ test("legacy newsroom routes are directly protected while verification panels re
     /import \{ LEGACY_WORKSPACE_ROLES \} from "\.\.\/data\/dashboardNavData\.js"/
   );
 
-  const legacyPaths = [
+  const editorialAndChiefPaths = [
     "analytics",
     "profile",
     "settings/organization",
@@ -101,10 +101,10 @@ test("legacy newsroom routes are directly protected while verification panels re
     "media",
   ];
 
-  for (const routePath of legacyPaths) {
+  for (const routePath of editorialAndChiefPaths) {
     const escaped = routePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const pattern = new RegExp(
-      `path="${escaped}"[\\s\\S]{0,320}?allowedRoles=\\{LEGACY_WORKSPACE_ROLES\\}`
+      `path="${escaped}"[\\s\\S]{0,320}?allowedRoles=\\{\\[\\.\\.\\.LEGACY_WORKSPACE_ROLES, "ChiefEditor"\\]\\}`
     );
     assert.match(router, pattern, `${routePath} must be role-protected`);
   }
@@ -112,6 +112,10 @@ test("legacy newsroom routes are directly protected while verification panels re
   assert.match(
     router,
     /path="newsroom"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "ChiefEditor"\]\}/
+  );
+  assert.match(
+    router,
+    /path="review"[\s\S]{0,320}?allowedRoles=\{\["Admin", "Editor", "ChiefEditor"\]\}/
   );
   assert.match(
     router,
@@ -135,17 +139,18 @@ test("legacy newsroom routes are directly protected while verification panels re
   for (const routePath of verificationPaths) {
     const escaped = routePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const pattern = new RegExp(
-      `path="${escaped}"[\\s\\S]{0,400}?allowedRoles=\\{\\[\\.\\.\\.LEGACY_WORKSPACE_ROLES, "VerificationOfficer", "VerificationSupervisor"\\]\\}`
+      `path="${escaped}"[\\s\\S]{0,400}?allowedRoles=\\{\\[\\.\\.\\.LEGACY_WORKSPACE_ROLES, "ChiefEditor", "VerificationOfficer", "VerificationSupervisor"\\]\\}`
     );
     assert.match(router, pattern, `${routePath} must use verification role guards`);
   }
 
-  assert.match(router, /path="newspapers"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"\]\}/);
-  assert.match(router, /path="newspapers\/:newspaperId"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"\]\}/);
-  assert.match(router, /path="editions"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"\]\}/);
-  assert.match(router, /path="editions\/:editionId\/pages"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "Designer"\]\}/);
-  assert.match(router, /path="templates"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "Designer"\]\}/);
-  assert.match(router, /path="editions\/:editionId\/print"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"\]\}/);
+  assert.match(router, /path="newspapers"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"\]\}/);
+  assert.match(router, /path="newspapers\/:newspaperId"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"\]\}/);
+  assert.match(router, /path="editions"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"\]\}/);
+  assert.match(router, /path="editions\/create"[\s\S]{0,320}?allowedRoles=\{\["Admin", "Editor", "ChiefEditor"\]\}/);
+  assert.match(router, /path="editions\/:editionId\/pages"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer"\]\}/);
+  assert.match(router, /path="templates"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer"\]\}/);
+  assert.match(router, /path="editions\/:editionId\/print"[\s\S]{0,320}?allowedRoles=\{\[\.\.\.LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"\]\}/);
 });
 
 test("sidebar exposes role-specific scoped workspaces and hides legacy modules from scoped roles", () => {
@@ -219,7 +224,7 @@ test("RoleProtectedRoute aligns ChiefEditor and Reporter access with sidebar nav
 
   assert.deepEqual(newsroomNav.roles, [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]);
   assert.deepEqual(articlesNav.roles, [...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Reporter"]);
-  assert.deepEqual(verificationNav.roles, LEGACY_WORKSPACE_ROLES);
+  assert.deepEqual(verificationNav.roles, [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"]);
 
   const renderGuard = (activeRole, allowedRoles, initialEntry) =>
     renderToStaticMarkup(

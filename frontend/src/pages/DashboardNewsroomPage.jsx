@@ -6,6 +6,7 @@ import LoadingSpinner from "../components/common/LoadingSpinner.jsx";
 import { useOrganization } from "../hooks/useOrganization.js";
 import { fetchDashboardActivity } from "../services/dashboardService.js";
 import { fetchOrganizationMembers } from "../services/organizationService.js";
+import { PERMISSIONS, hasRolePermission } from "../utils/permissions.js";
 
 const DashboardNewsroomPage = () => {
   const { activeOrganization, activeRole } = useOrganization();
@@ -23,8 +24,9 @@ const DashboardNewsroomPage = () => {
     }
 
     setLoading(true);
+    const canViewMembers = hasRolePermission(activeRole, PERMISSIONS.ORG_MEMBERS_VIEW);
     const requests = [fetchDashboardActivity({ organizationId: orgId, limit: 15 })];
-    if (activeRole === "Admin" || activeRole === "Editor") {
+    if (canViewMembers) {
       requests.push(fetchOrganizationMembers(orgId));
     }
 
@@ -97,7 +99,7 @@ const DashboardNewsroomPage = () => {
               </h2>
             </div>
 
-            {activeRole === "Journalist" ? (
+            {!hasRolePermission(activeRole, PERMISSIONS.ORG_MEMBERS_VIEW) ? (
               <p className="mt-4 text-xs text-slate-600">
                 Full member directories are visible to Editors and Organization
                 Administrators.

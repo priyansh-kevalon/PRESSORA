@@ -161,7 +161,7 @@ test("1 & 2. Role-based review route access & Journalist access restriction", ()
   const coreGroup = DASHBOARD_NAV_GROUPS.find((g) => g.group === "Core Workspace");
   const reviewItem = coreGroup?.items.find((i) => i.id === "review");
   assert.ok(reviewItem);
-  assert.deepEqual(reviewItem.roles, ["Admin", "Editor"]);
+  assert.deepEqual(reviewItem.roles, ["Admin", "Editor", "ChiefEditor"]);
 
   const routerSrc = fs.readFileSync(
     path.join(frontendRoot, "src/routes/AppRouter.jsx"),
@@ -170,14 +170,14 @@ test("1 & 2. Role-based review route access & Journalist access restriction", ()
   assert.match(routerSrc, /path="review"/);
   assert.match(
     routerSrc,
-    /path="review"[\s\S]*?<RoleProtectedRoute allowedRoles=\{\["Admin", "Editor"\]\}>[\s\S]*?<DashboardReviewPage \/>/
+    /path="review"[\s\S]*?<RoleProtectedRoute allowedRoles=\{\["Admin", "Editor", "ChiefEditor"\]\}>[\s\S]*?<DashboardReviewPage \/>/
   );
   assert.match(routerSrc, /path="articles\/:articleId"/);
 
   const adminReviewHtml = renderWithProviders(
     React.createElement(
       RoleProtectedRoute,
-      { allowedRoles: ["Admin", "Editor"] },
+      { allowedRoles: reviewItem.roles },
       React.createElement("div", null, "Review Desk Content")
     ),
     { role: "Admin" }
@@ -187,17 +187,27 @@ test("1 & 2. Role-based review route access & Journalist access restriction", ()
   const editorReviewHtml = renderWithProviders(
     React.createElement(
       RoleProtectedRoute,
-      { allowedRoles: ["Admin", "Editor"] },
+      { allowedRoles: reviewItem.roles },
       React.createElement("div", null, "Review Desk Content")
     ),
     { role: "Editor" }
   );
   assert.match(editorReviewHtml, /Review Desk Content/);
 
+  const chiefEditorReviewHtml = renderWithProviders(
+    React.createElement(
+      RoleProtectedRoute,
+      { allowedRoles: reviewItem.roles },
+      React.createElement("div", null, "Review Desk Content")
+    ),
+    { role: "ChiefEditor" }
+  );
+  assert.match(chiefEditorReviewHtml, /Review Desk Content/);
+
   const journalistReviewHtml = renderWithProviders(
     React.createElement(
       RoleProtectedRoute,
-      { allowedRoles: ["Admin", "Editor"] },
+      { allowedRoles: reviewItem.roles },
       React.createElement("div", null, "Review Desk Content")
     ),
     { role: "Journalist" }

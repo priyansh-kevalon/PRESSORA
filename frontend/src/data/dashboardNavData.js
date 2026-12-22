@@ -12,14 +12,14 @@ export const DASHBOARD_NAV_GROUPS = [
         label: "Editorial Review",
         to: "/dashboard/review",
         icon: "ClipboardCheck",
-        roles: ["Admin", "Editor"],
+        roles: ["Admin", "Editor", "ChiefEditor"],
       },
       {
         id: "verification",
         label: "Verification",
         to: "/dashboard/verification",
         icon: "ShieldCheck",
-        roles: LEGACY_WORKSPACE_ROLES,
+        roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"],
       },
     ],
   },
@@ -122,19 +122,19 @@ export const DASHBOARD_NAV_GROUPS = [
   {
     group: "Automation & Print",
     items: [
-      { id: "ai-newsroom", label: "AI Newsroom", to: "/dashboard/ai-newsroom", icon: "Sparkles", roles: LEGACY_WORKSPACE_ROLES },
-      { id: "sources", label: "News Sources", to: "/dashboard/news-sources", icon: "Rss", roles: LEGACY_WORKSPACE_ROLES },
-      { id: "collected-news", label: "Collected News", to: "/dashboard/collected-news", icon: "Newspaper", roles: LEGACY_WORKSPACE_ROLES },
-      { id: "newspapers", label: "Newspapers", to: "/dashboard/newspapers", icon: "Newspaper", roles: [...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"] },
-      { id: "editions", label: "Editions", to: "/dashboard/editions", icon: "Layers", roles: [...LEGACY_WORKSPACE_ROLES, "Designer", "PrepressOperator"] },
-      { id: "templates", label: "Templates", to: "/dashboard/templates", icon: "LayoutTemplate", roles: [...LEGACY_WORKSPACE_ROLES, "Designer"] },
-      { id: "media", label: "Media Library", to: "/dashboard/media", icon: "Image", roles: [...LEGACY_WORKSPACE_ROLES, "Designer"] },
+      { id: "ai-newsroom", label: "AI Newsroom", to: "/dashboard/ai-newsroom", icon: "Sparkles", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"] },
+      { id: "sources", label: "News Sources", to: "/dashboard/news-sources", icon: "Rss", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"] },
+      { id: "collected-news", label: "Collected News", to: "/dashboard/collected-news", icon: "Newspaper", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"] },
+      { id: "newspapers", label: "Newspapers", to: "/dashboard/newspapers", icon: "Newspaper", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"] },
+      { id: "editions", label: "Editions", to: "/dashboard/editions", icon: "Layers", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer", "PrepressOperator"] },
+      { id: "templates", label: "Templates", to: "/dashboard/templates", icon: "LayoutTemplate", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer"] },
+      { id: "media", label: "Media Library", to: "/dashboard/media", icon: "Image", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer"] },
     ],
   },
   {
     group: "Insights & Administration",
     items: [
-      { id: "analytics", label: "Analytics", to: "/dashboard/analytics", icon: "BarChart3", roles: LEGACY_WORKSPACE_ROLES },
+      { id: "analytics", label: "Analytics", to: "/dashboard/analytics", icon: "BarChart3", roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"] },
       {
         id: "users",
         label: "User Management",
@@ -147,7 +147,7 @@ export const DASHBOARD_NAV_GROUPS = [
         label: "Organization Settings",
         to: "/dashboard/settings/organization",
         icon: "Settings",
-        roles: LEGACY_WORKSPACE_ROLES,
+        roles: [...LEGACY_WORKSPACE_ROLES, "ChiefEditor"],
       },
       {
         id: "owner-controls",

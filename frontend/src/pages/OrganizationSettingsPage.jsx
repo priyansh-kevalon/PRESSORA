@@ -101,7 +101,10 @@ const OrganizationSettingsPage = () => {
   );
 
   const loadMembers = useCallback(async () => {
-    if (!activeOrganization?.id || (activeRole !== "Admin" && activeRole !== "Editor")) {
+    if (
+      !activeOrganization?.id ||
+      !hasRolePermission(activeRole, PERMISSIONS.ORG_MEMBERS_VIEW)
+    ) {
       setMembers([]);
       return;
     }
@@ -428,7 +431,7 @@ const OrganizationSettingsPage = () => {
               </div>
             ) : members.length === 0 ? (
               <p className="mt-5 text-xs text-slate-500">
-                {activeRole === "Journalist"
+                {!hasRolePermission(activeRole, PERMISSIONS.ORG_MEMBERS_VIEW)
                   ? "Member management requires Editor or Admin organization permissions."
                   : "No members found."}
               </p>

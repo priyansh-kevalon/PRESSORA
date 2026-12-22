@@ -190,6 +190,10 @@ const ROLE_SUBTITLES = {
   Admin: "Administrative shortcuts across organization governance and resources",
   Editor:
     "Editorial desk shortcuts for article review, edition planning, and page production",
+  ChiefEditor:
+    "Senior editorial shortcuts for article review, edition planning, verification, and page production",
+  "Chief Editor":
+    "Senior editorial shortcuts for article review, edition planning, verification, and page production",
   Journalist:
     "Personal reporting shortcuts for drafting stories, wire feeds, and editor feedback",
   Reporter:
@@ -264,16 +268,18 @@ const QuickActionsBar = ({
   recentEditionId = "",
   role = "Journalist",
 }) => {
+  const isSeniorEditorialRole =
+    role === "Editor" || role === "Chief Editor" || role === "ChiefEditor";
   const shortcuts =
     role === "Admin"
       ? ADMIN_SHORTCUTS
-      : role === "Editor"
+      : isSeniorEditorialRole
         ? buildEditorShortcuts(recentEditionId)
         : role === "Reporter"
           ? REPORTER_SHORTCUTS
           : JOURNALIST_SHORTCUTS;
 
-  const showHeaderCreateButton = role === "Editor" && Boolean(onCreateArticle);
+  const showHeaderCreateButton = isSeniorEditorialRole && Boolean(onCreateArticle);
 
   return (
     <section

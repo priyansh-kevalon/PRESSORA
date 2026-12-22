@@ -526,10 +526,10 @@ const ChiefEditorDashboardWorkspace = ({
               <div><p className="text-sm font-semibold text-[#0B132B]">Page Templates</p><p className="text-[11px] text-slate-500">Reusable print layouts</p></div>
             </div>
           </Link>
-          <Link to="/dashboard/page-designer" className="group rounded-2xl border border-slate-200 bg-slate-50/60 p-4 transition hover:border-blue-200 hover:bg-blue-50/40">
+          <Link to={recentEditionId ? `/dashboard/editions/${recentEditionId}/pages` : "/dashboard/editions"} className="group rounded-2xl border border-slate-200 bg-slate-50/60 p-4 transition hover:border-blue-200 hover:bg-blue-50/40">
             <div className="flex items-center gap-3">
               <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white text-blue-700 shadow-sm ring-1 ring-slate-200"><Layers className="h-5 w-5" aria-hidden="true" /></span>
-              <div><p className="text-sm font-semibold text-[#0B132B]">Page Designer</p><p className="text-[11px] text-slate-500">Build edition pages visually</p></div>
+              <div><p className="text-sm font-semibold text-[#0B132B]">Page Designer</p><p className="text-[11px] text-slate-500">{recentEditionId ? "Open latest edition layout" : "Select an edition layout"}</p></div>
             </div>
           </Link>
           <Link to={recentEditionId ? `/dashboard/editions/${recentEditionId}/print` : "/dashboard/editions"} className="group rounded-2xl border border-slate-200 bg-slate-50/60 p-4 transition hover:border-blue-200 hover:bg-blue-50/40">

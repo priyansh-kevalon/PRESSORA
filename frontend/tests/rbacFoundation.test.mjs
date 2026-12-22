@@ -137,8 +137,8 @@ test("route guards and nav still preserve legacy role boundaries", () => {
   );
 
   assert.match(routerSource, /allowedRoles=\{\["Admin"\]\}/);
-  assert.match(routerSource, /allowedRoles=\{\["Admin", "Editor"\]\}/);
-  assert.match(navSource, /roles: \["Admin", "Editor"\]/);
+  assert.match(routerSource, /allowedRoles=\{\["Admin", "Editor", "ChiefEditor"\]\}/);
+  assert.match(navSource, /roles: \["Admin", "Editor", "ChiefEditor"\]/);
   assert.match(roleGuardSource, /allowedRoles\.includes\(effectiveRole\)/);
 });
 
@@ -156,7 +156,7 @@ test("Designer and Prepress routes expose only their assigned workspaces", () =>
 
   assert.match(routerSource, /path="designer"[\s\S]*?allowedRoles=\{\["Designer"\]\}/);
   assert.match(routerSource, /path="prepress"[\s\S]*?allowedRoles=\{\["PrepressOperator"\]\}/);
-  assert.match(routerSource, /path="editions\/:editionId\/pages"[\s\S]*?LEGACY_WORKSPACE_ROLES, "Designer"/);
+  assert.match(routerSource, /path="editions\/:editionId\/pages"[\s\S]*?LEGACY_WORKSPACE_ROLES, "ChiefEditor", "Designer"/);
   assert.match(routerSource, /path="editions\/:editionId\/print"[\s\S]*?"Designer", "PrepressOperator"/);
   assert.match(designerPermissions, /ASSIGNED_PAGES_MANAGE/);
   assert.match(designerPermissions, /PRODUCTION_REPORTS_VIEW/);

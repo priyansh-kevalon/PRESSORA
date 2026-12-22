@@ -21,7 +21,7 @@ export const REVIEW_QUEUE_TABS = Object.freeze([
 
 export const ARTICLE_STATUS_FILTERS = Object.freeze(["", ...WORKFLOW_STATUSES]);
 
-export const EDITORIAL_REVIEWER_ROLES = new Set(["Admin", "Editor"]);
+export const EDITORIAL_REVIEWER_ROLES = new Set(["Admin", "Editor", "ChiefEditor"]);
 
 export const getWorkflowEntityId = (ref) => {
   if (!ref) return "";
