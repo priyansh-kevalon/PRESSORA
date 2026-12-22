@@ -1,9 +1,7 @@
 import { body, param, validationResult } from "express-validator";
 import ApiError from "../utils/ApiError.js";
 import { ASSIGNABLE_ORG_ROLES } from "../config/roles.js";
-
-const STRONG_PASSWORD_REGEX =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
+import { hasRequiredPasswordComplexity } from "../services/passwordService.js";
 
 export const handleValidationErrors = (req, _res, next) => {
   const result = validationResult(req);
@@ -36,7 +34,7 @@ export const validateRegister = [
   body("password")
     .notEmpty()
     .withMessage("Password is required")
-    .matches(STRONG_PASSWORD_REGEX)
+    .custom((value) => hasRequiredPasswordComplexity(value, { minLength: 8 }))
     .withMessage(
       "Password must be at least 8 characters and include uppercase, lowercase, number, and special character"
     ),
@@ -87,7 +85,7 @@ export const validateResetPassword = [
   body("password")
     .notEmpty()
     .withMessage("New password is required")
-    .matches(STRONG_PASSWORD_REGEX)
+    .custom((value) => hasRequiredPasswordComplexity(value, { minLength: 8 }))
     .withMessage(
       "Password must be at least 8 characters and include uppercase, lowercase, number, and special character"
     ),
@@ -96,6 +94,33 @@ export const validateResetPassword = [
     .withMessage("Password confirmation is required")
     .custom((value, { req }) => value === req.body.password)
     .withMessage("Passwords do not match"),
+  handleValidationErrors,
+];
+
+export const validateChangePassword = [
+  body("currentPassword")
+    .isString()
+    .withMessage("Current password is required")
+    .notEmpty()
+    .withMessage("Current password is required"),
+  body("newPassword")
+    .isString()
+    .withMessage("New password is required")
+    .notEmpty()
+    .withMessage("New password is required")
+    .custom((value) => hasRequiredPasswordComplexity(value, { minLength: 8 }))
+    .withMessage(
+      "Password must be at least 8 characters and include uppercase, lowercase, number, and special character"
+    )
+    .custom((value, { req }) => value !== req.body.currentPassword)
+    .withMessage("New password must be different from your current password."),
+  body("confirmPassword")
+    .isString()
+    .withMessage("Password confirmation is required")
+    .notEmpty()
+    .withMessage("Password confirmation is required")
+    .custom((value, { req }) => value === req.body.newPassword)
+    .withMessage("Password confirmation does not match."),
   handleValidationErrors,
 ];
 

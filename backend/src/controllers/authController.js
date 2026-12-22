@@ -10,6 +10,7 @@ import {
 import { setCsrfCookie } from "../middlewares/csrfMiddleware.js";
 import { CSRF_COOKIE_NAME } from "../services/tokenService.js";
 import { serializeSafeUserWithMedia } from "../services/mediaService.js";
+import { updateAccountPassword } from "../services/passwordService.js";
 
 /**
  * GET /api/auth/csrf-token
@@ -165,6 +166,35 @@ export const resetPassword = asyncHandler(async (req, res) => {
   user.tokenVersion = (user.tokenVersion ?? 0) + 1;
 
   await user.save();
+  clearAuthCookie(res);
+
+  res.status(200).json(
+    new ApiResponse(
+      200,
+      null,
+      "Password updated successfully. Please sign in with your new password."
+    )
+  );
+});
+
+/**
+ * POST /api/auth/change-password
+ * Verifies current password for authenticated staff user, updates password,
+ * bumps tokenVersion to revoke active sessions, and clears session cookie.
+ */
+export const changePassword = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword, confirmPassword } = req.body;
+  const user = await User.findById(req.user._id).select("+passwordHash");
+
+  await updateAccountPassword({
+    account: user,
+    currentPassword,
+    newPassword,
+    confirmPassword,
+    minLength: 8,
+    trackPasswordChangedAt: true,
+  });
+
   clearAuthCookie(res);
 
   res.status(200).json(

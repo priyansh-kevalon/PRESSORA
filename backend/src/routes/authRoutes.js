@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  changePassword,
   forgotPassword,
   getCsrfToken,
   getMe,
@@ -17,6 +18,7 @@ import {
   loginRateLimiter,
 } from "../middlewares/rateLimitMiddleware.js";
 import {
+  validateChangePassword,
   validateEmailOnly,
   validateLogin,
   validateRegister,
@@ -44,6 +46,14 @@ router.post(
   login
 );
 router.post("/logout", verifyCsrf, attachOptionalUser, logout);
+router.post(
+  "/change-password",
+  verifyCsrf,
+  protect,
+  authActionRateLimiter,
+  validateChangePassword,
+  changePassword
+);
 router.post(
   "/forgot-password",
   verifyCsrf,

@@ -8,6 +8,10 @@ import {
   clearAudienceCookie,
   issueAudienceCookie,
 } from "../services/audienceTokenService.js";
+import {
+  assertStrongPassword,
+  updateAccountPassword,
+} from "../services/passwordService.js";
 
 const validateCredentials = ({ fullName, email, password, accountType }) => {
   const safeName = String(fullName || "").trim();
@@ -21,20 +25,7 @@ const validateCredentials = ({ fullName, email, password, accountType }) => {
   if (!AUDIENCE_ACCOUNT_TYPES.includes(accountType)) {
     throw new ApiError(400, "Choose Reader or Participant account type.");
   }
-  if (
-    typeof password !== "string" ||
-    password.length < 10 ||
-    password.length > 128 ||
-    !/[a-z]/.test(password) ||
-    !/[A-Z]/.test(password) ||
-    !/[0-9]/.test(password) ||
-    !/[^A-Za-z0-9]/.test(password)
-  ) {
-    throw new ApiError(
-      400,
-      "Password must be 10-128 characters and include lower/upper case, a number, and a symbol."
-    );
-  }
+  assertStrongPassword(password, { minLength: 10 });
   return { fullName: safeName, email: safeEmail };
 };
 
@@ -136,5 +127,31 @@ export const updateAudienceProfileController = asyncHandler(async (req, res) => 
   await account.save();
   res.status(200).json(
     new ApiResponse(200, { account: account.toSafeObject() }, "Audience profile updated.")
+  );
+});
+
+export const changeAudiencePasswordController = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword, confirmPassword } = req.body;
+  const account = await AudienceAccount.findById(req.audienceAccount._id).select(
+    "+passwordHash"
+  );
+
+  await updateAccountPassword({
+    account,
+    currentPassword,
+    newPassword,
+    confirmPassword,
+    minLength: 10,
+    trackPasswordChangedAt: false,
+  });
+
+  clearAudienceCookie(res);
+
+  res.status(200).json(
+    new ApiResponse(
+      200,
+      null,
+      "Password updated successfully. Please sign in with your new password."
+    )
   );
 });

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  changeAudiencePasswordController,
   getAudienceAccountController,
   loginAudienceAccountController,
   logoutAudienceAccountController,
@@ -48,6 +49,14 @@ router.patch(
   protectAudience,
   authorizeAudiencePermission(PERMISSIONS.AUDIENCE_PROFILE_MANAGE),
   updateAudienceProfileController
+);
+router.post(
+  "/change-password",
+  verifyCsrf,
+  protectAudience,
+  authorizeAudiencePermission(PERMISSIONS.AUDIENCE_PROFILE_MANAGE),
+  authActionRateLimiter,
+  changeAudiencePasswordController
 );
 
 router.get(
